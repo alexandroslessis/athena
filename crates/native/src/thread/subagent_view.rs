@@ -304,7 +304,7 @@ fn rows(card: &Timeline, block: &Block, palette: &Palette, cx: &App) -> Vec<AnyE
                 .id("subagent-summary")
                 .min_w_0()
                 .text_color(match failed {
-                    true => palette.destructive.hsla(),
+                    true => palette.destructive_foreground.hsla(),
                     false => palette.foreground.hsla(),
                 })
                 .child(match run.answer() {
@@ -338,7 +338,7 @@ fn tool_line(
 ) -> AnyElement {
     let name = HighlightStyle {
         color: Some(match tool.failed {
-            true => palette.destructive.hsla(),
+            true => palette.destructive_foreground.hsla(),
             false => palette.secondary_label.hsla(),
         }),
         ..Default::default()
@@ -356,7 +356,8 @@ fn tool_line(
 }
 
 /// A message of the user's to the subagent: a bubble at the right, under what it is when it was not
-/// just the next message; faint while it has not been read.
+/// just the next message. While it has not been read, its bubble is fainter and its words muted;
+/// not the whole of it faded (the line over it was 2.3:1 on the panel, CP12.7).
 fn message(
     id: ElementId,
     label: Option<&'static str>,
@@ -368,7 +369,6 @@ fn message(
 ) -> AnyElement {
     div()
         .id(id)
-        .when(unread, |d| d.opacity(0.6))
         .flex()
         .flex_col()
         .items_end()
@@ -392,8 +392,16 @@ fn message(
                 .px(px(12.))
                 .py(px(8.))
                 .rounded(px(16.))
-                .bg(palette.message_surface.hsla())
-                .text_color(palette.message_foreground.hsla())
+                .bg(if unread {
+                    palette.message_surface.fade(128).hsla()
+                } else {
+                    palette.message_surface.hsla()
+                })
+                .text_color(if unread {
+                    palette.muted_foreground.hsla()
+                } else {
+                    palette.message_foreground.hsla()
+                })
                 .child(markdown::user_message(TextView::markdown(text_id, said.clone()), cx)),
         )
         .probe_text(label.unwrap_or_default())

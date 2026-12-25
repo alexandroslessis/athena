@@ -458,7 +458,7 @@ fn a_failed_call_says_why_in_the_error_colour_and_a_failed_command_shows_its_exi
     let _ = (exit, row);
     let destructive = rig
         .cx
-        .update(|cx| cx.design_theme().palette.destructive.hsla());
+        .update(|cx| cx.design_theme().palette.destructive_foreground.hsla());
     let mut check = layout.check();
     check.text_color(&format!("exit-code:{}", entries[0]), destructive);
     check.assert();

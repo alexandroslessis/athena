@@ -324,8 +324,6 @@ fn repo(
 fn info(git: GitState) -> HeaderInfo {
     HeaderInfo {
         cwd: r"C:\work\structure".into(),
-        model: "openrouter/free".into(),
-        provider: "openrouter".into(),
         archived: false,
         git,
         agent: None,
@@ -513,7 +511,6 @@ fn very_long_titles_names_and_branches_never_overflow() {
                     "t1",
                     HeaderInfo {
                         cwd: format!(r"C:\work\{}", "deeply\\nested\\".repeat(30)),
-                        model: "provider/".to_string() + &"huge-model-name-".repeat(10),
                         ..info(repo(&branch, 12, 345, 7, 123_456, 7_890))
                     },
                 );
@@ -530,10 +527,6 @@ fn very_long_titles_names_and_branches_never_overflow() {
                 check.inside("header-git", "thread-header");
                 check.same_row("header-git", "header-title");
             }
-            if l.get("header-model").is_ok() {
-                check.inside("header-model", "thread-header");
-                check.same_row("header-model", "header-title");
-            }
             check.assert();
             let b = |name: &str| l.bounds(name);
             assert!(
@@ -548,7 +541,6 @@ fn very_long_titles_names_and_branches_never_overflow() {
             // project name).
             let shown = Chips {
                 git: l.get("header-git").is_ok(),
-                model: l.get("header-model").is_ok(),
             };
             // The room the frame told the header (its estimate of the bar's free width).
             let header = rig.header_entity();
@@ -580,33 +572,24 @@ fn very_long_titles_names_and_branches_never_overflow() {
     }
 }
 
-/// The chips leave when the room is short, git last: none in the smallest window, both in a
-/// roomy one, and the title bar never has more than the room says.
+/// The git chip leaves when the room is short, and the title bar never names the model (CP12.7:
+/// the message box does).
 #[core::prelude::v1::test]
-fn the_git_and_model_chips_come_and_go_with_the_room() {
+fn the_git_chip_comes_and_goes_with_the_room() {
     let mut small = rig(SMALL, true);
     let l = small.layout();
-    assert!(l.get("header-git").is_err() && l.get("header-model").is_err());
-    // 1200 px wide: the block of buttons at the right (CP10.9) takes 69 px more than it did, so the
-    // model chip, which needs 560 px of room, no longer fits beside an open sidebar at 1100.
-    let mut medium = rig((1200., 700.), true);
-    let l = medium.layout();
-    assert!(l.get("header-git").is_ok() && l.get("header-model").is_ok());
-    let mut check = l.check();
-    check
-        .same_row("header-title", "header-git")
-        .same_row("header-title", "header-model")
-        .inside("header-git", "thread-header")
-        .inside("header-model", "thread-header");
-    check.assert();
-    // Between: room for the branch, not for the model.
-    let mut mid = rig((1040., 600.), true);
-    let l = mid.layout();
-    assert!(l.get("header-git").is_ok());
-    assert!(
-        l.get("header-model").is_err(),
-        "the model chip needs more room"
-    );
+    assert!(l.get("header-git").is_err());
+    for window in [(1040., 600.), (1200., 700.), (1600., 900.)] {
+        let mut roomy = rig(window, true);
+        let l = roomy.layout();
+        assert!(l.get("header-git").is_ok(), "{window:?}");
+        assert!(l.get("header-model").is_err(), "{window:?}: the model is in the composer");
+        let mut check = l.check();
+        check
+            .same_row("header-title", "header-git")
+            .inside("header-git", "thread-header");
+        check.assert();
+    }
 }
 
 // --- the git chip -------------------------------------------------------------------------------
@@ -1395,16 +1378,6 @@ mod core_backend {
         let backend = CoreBackend::new(core.clone());
 
         let header = backend.header_info(&record.id).unwrap();
-        assert_eq!(header.model, "mock-model");
-        // No endpoint of that id is configured: the id is all there is to say.
-        assert_eq!(header.provider, "mock");
-        std::fs::write(
-            config_dir.path().join("config.json"),
-            r#"{"providers": [{"id": "mock", "name": "Mock endpoint", "base_url": "http://x"}]}"#,
-        )
-        .unwrap();
-        let named = backend.header_info(&record.id).unwrap();
-        assert_eq!(named.provider, "Mock endpoint");
         assert!(!header.archived);
         assert!(!header.cwd.is_empty());
         // The temp folder is not a repository.
@@ -1529,7 +1502,7 @@ mod core_backend {
         let backend = CoreBackend::new(core.clone());
         let record = backend.header_record(&id).unwrap();
         assert_eq!(record.git, GitState::Pending, "no git was run");
-        assert_eq!((record.model.as_str(), record.provider.as_str()), ("mock-model", "mock"));
+        assert_eq!(record.cwd, work.path().display().to_string().replace('\\', "/"));
         let whole = backend.header_info(&id).unwrap();
         assert_eq!(backend.header_git(&record.cwd), whole.git);
         assert_eq!(whole.cwd, record.cwd);
@@ -2809,7 +2782,7 @@ mod details {
         assert!(l.get("details-branch").is_err(), "no git rows yet");
         assert!(l.get("details-push").is_err());
         assert!(l.get("details-git-refreshing").is_err());
-        // The header's model chip and the context row (the composer's) never waited for git.
+        // The context row (the composer's) never waited for git.
         assert!(l.get("context-fill").is_ok());
         let reads = rig.backend.git_reads();
         // Git arrives.

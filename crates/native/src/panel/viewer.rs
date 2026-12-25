@@ -41,11 +41,12 @@
 //! Not copied: editing and saving, PDF / office / audio / font / notebook / table previews, the
 //! breadcrumb menus, comments on lines.
 
+use crate::design::tokens::TextWeight as _;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::{
-    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FontWeight,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter,
     InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Render, RenderImage,
     SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window,
     assets::IconName,
@@ -1025,7 +1026,7 @@ impl FileView {
                     } else {
                         palette.foreground.hsla()
                     })
-                    .font_weight(FontWeight::MEDIUM)
+                    .weight_medium()
                     .child(MiddleTruncate::new("file-path-text", path).tail(24))
                     .probe(),
             )

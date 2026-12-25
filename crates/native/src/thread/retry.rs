@@ -134,7 +134,7 @@ pub fn retry_row(
                 .child(if waits {
                     icon(IconName::TriangleAlert)
                         .with_size(KitSize::Size(px(14.)))
-                        .text_color(palette.warning.hsla())
+                        .text_color(palette.warning_foreground.hsla())
                         .into_any_element()
                 } else {
                     motion::spinner(("request-retry-ring", key as usize), 14.).into_any_element()

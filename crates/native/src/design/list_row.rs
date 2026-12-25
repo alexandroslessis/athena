@@ -18,6 +18,7 @@
 //!
 //! Not copied: pinned/unpin affordance, hover actions (Phase 3), the status pulse animation.
 
+use crate::design::tokens::TextWeight as _;
 use gpui_kit::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, assets::IconName,
@@ -146,6 +147,7 @@ impl RenderOnce for ListRow {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
+                    .weight_medium()
                     .child(self.label)
                     .probe(),
             )
@@ -411,7 +413,7 @@ impl RenderOnce for ThreadRow {
                                     .child(
                                         div()
                                             .id("word")
-                                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                            .weight_medium()
                                             .child(status.label())
                                             .probe_text(status.label()),
                                     )
@@ -436,7 +438,7 @@ impl RenderOnce for ThreadRow {
                     .h(px(20.))
                     .text_size(text::SM.size())
                     .line_height(text::SM.line_height())
-                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .weight_medium()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()

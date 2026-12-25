@@ -80,7 +80,7 @@ pub fn background_line(
                 .flex()
                 .justify_center()
                 .text_color(match failed {
-                    true => palette.destructive.hsla(),
+                    true => palette.destructive_foreground.hsla(),
                     false => palette.icon_muted.hsla(),
                 })
                 .child(sized(

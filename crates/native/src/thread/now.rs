@@ -19,7 +19,7 @@
 //! while rows come and go. A change of its height has that row measured again; the list follows its
 //! end, so the end of the thread stays in view while the line grows.
 //!
-//! t3code: `apps/web/src/components/chat/ThreadNow.tsx` (the line: icon, title, faint names, then
+//! t3code: `apps/web/src/components/chat/ThreadNow.tsx` (the line: icon, title, muted names, then
 //! the actions as text), `ThreadActivityBanners.tsx` (`backgroundWorkNowItem`, `childInputNowItem`:
 //! the words and the icons).
 
@@ -516,11 +516,9 @@ impl ThreadNow {
             .iter()
             .map(|a| (a.name.as_str(), false))
             .chain(commands.iter().map(|c| (c.name.as_str(), true)));
-        let faint = muted.opacity(match cx.design_theme().appearance.is_dark() {
-            true => 0.7,
-            false => 0.85,
-        });
-        let names = names_text(names, faint, cx.theme().mono_font_family.clone());
+        // Muted and not fainter still: they are read (t3code fades them; 4.5:1, CP12.7). The
+        // mono font tells them from the words.
+        let names = names_text(names, muted, cx.theme().mono_font_family.clone());
         let words = work_words(live, agents.len(), commands.len());
         let glyph = match agents.is_empty() {
             true => IconName::SquareTerminal,

@@ -21,6 +21,7 @@
 //!
 //! Not copied: the stacked-card peek animation and the swipe to dismiss.
 
+use crate::design::tokens::TextWeight as _;
 use std::time::Duration;
 
 use gpui_kit::{
@@ -313,11 +314,12 @@ impl Toast {
 impl RenderOnce for Toast {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = cx.design_theme().palette;
+        // The kind's icon, in the status words' colours: the bright ones hardly show on white.
         let accent = match self.kind {
-            Kind::Info => palette.info,
-            Kind::Success => palette.success,
-            Kind::Warning => palette.warning,
-            Kind::Error => palette.destructive,
+            Kind::Info => palette.info_foreground,
+            Kind::Success => palette.success_foreground,
+            Kind::Warning => palette.warning_foreground,
+            Kind::Error => palette.destructive_foreground,
             Kind::Loading => palette.muted_foreground,
         };
         let surface = palette.panel_surface.over(palette.background).hsla();
@@ -364,7 +366,7 @@ impl RenderOnce for Toast {
                     .child(
                         div()
                             .id("title")
-                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .weight_medium()
                             .child(self.title)
                             .probe(),
                     )

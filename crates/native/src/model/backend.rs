@@ -1738,10 +1738,6 @@ impl Backend for CoreBackend {
                 }),
             archived: self.core.archive().is_archived(session),
             cwd: record.cwd,
-            model: record.model,
-            // By name, as every place a person reads an endpoint (its id is the store's).
-            provider: athena_core::endpoints::EndpointNames::load(self.core.data_dir())
-                .name(&record.provider),
         })
     }
 
@@ -3145,8 +3141,6 @@ impl FixtureBackend {
         let thread = state.threads.iter().find(|t| t.id == session)?;
         Some(HeaderInfo {
             cwd: thread.cwd.clone(),
-            model: "fixture-model".to_string(),
-            provider: "fixture".to_string(),
             archived: false,
             agent: None,
             git: match &thread.branch {

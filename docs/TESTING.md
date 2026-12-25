@@ -316,6 +316,14 @@ powershell -NoProfile -File scripts/native/check.ps1 -Update   # accept the rend
 It builds into `target/claude`, sets `ATHENA_HOME=target/native-test`, opens no window, and
 prints only failures, the `*.diff.png` / `*.actual.png` paths to look at, and a summary line.
 
+**Contrast** (with the unit tests, `theme/contrast_tests.rs`): every text colour against each
+surface it is used on (4.5:1) and every control and state (3:1), in each theme Athena ships, plus
+that hover, open and chosen grow in strength. A new colour use goes into `uses()`; what fails and
+stays goes into `ALLOWED` with its reason (a stale entry fails too). Zed themes' faint colours are
+corrected when they load (`theme/zed.rs`, `legible`). The bright status colours are fills and tints
+only (text and icons take the `_foreground` ones): a test reads the views for that, and a new fill
+is listed in `BRIGHT_FILLS`.
+
 **1. Layout checks (text; every change).** Name the elements a check needs with `.probe()` (any
 element with an id; Kit's own controls such as `Button` are named by their id already;
 `.probe_text(text)` on a one-line label also records the width its text needs). A test opens the
@@ -431,7 +439,7 @@ core on a synthetic folder with `--dev --dev-provider http://127.0.0.1:47900/v1`
 **The header.** `thread/header_tests.rs` renders a `Workspace` over a `FixtureBackend` with a thread open
 and checks the header in the title bar at 640, 1100 and 1920 px with the sidebar open and collapsed (one row
 with the toggles and caption buttons, the drag zone keeps 24 px, the title and its menu keep 40 px) with a
-300-character title, project, branch and model and a folder 30 levels deep (`no_overflow("thread-header")`; the
+300-character title, project and branch and a folder 30 levels deep (`no_overflow("thread-header")`; the
 title shows an ellipsis); the chips that leave when room is short; renaming (the test helpers always say
 "one click": `double_click` dispatches `click_count: 2` events itself); the toggles and keymap-built tooltips;
 every menu entry's backend operation (`FixtureBackend::ops` / `thread_ops` / `exports`); the "git is read in the

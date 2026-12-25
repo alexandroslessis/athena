@@ -24,6 +24,7 @@
 //!
 //! Not copied: the preview pane and the "Back" footer.
 
+use crate::design::tokens::TextWeight as _;
 use crate::design::menu;
 use crate::menu::FieldMenu as _;
 use std::ops::Range;
@@ -542,6 +543,7 @@ impl FileFinder {
                 div()
                     .id(("found-name", ix))
                     .flex_shrink_0()
+                    .weight_medium()
                     .child(highlighted(&super::fs::shown_name(&name), &name_positions))
                     .probe(),
             )

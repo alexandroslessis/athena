@@ -22,6 +22,7 @@ use gpui_kit::{
 };
 
 use super::change_kinds::Kind;
+use super::cards::count_ink;
 use super::header_data::{ChangesRow, thousands};
 use crate::design::{
     Palette,
@@ -100,13 +101,27 @@ pub fn table(row: &ChangesRow, cx: &App) -> AnyElement {
     for (kind, a, r) in &rows {
         let name = kind_id(*kind);
         kinds.push(cell(format!("kind-{name}"), kind.label().to_string(), label_color, false));
-        ups.push(cell(format!("added-{name}"), signed('+', *a), added, true));
-        downs.push(cell(format!("removed-{name}"), signed('-', *r), removed, true));
+        let (up, down) = (
+            count_ink(*a, added, &palette),
+            count_ink(*r, removed, &palette),
+        );
+        ups.push(cell(format!("added-{name}"), signed('+', *a), up, true));
+        downs.push(cell(format!("removed-{name}"), signed('-', *r), down, true));
     }
     let total = (
         cell("kind-total".into(), "Total".into(), label_color, false),
-        cell("added-total".into(), signed('+', row.added), added, true),
-        cell("removed-total".into(), signed('-', row.removed), removed, true),
+        cell(
+            "added-total".into(),
+            signed('+', row.added),
+            count_ink(row.added, added, &palette),
+            true,
+        ),
+        cell(
+            "removed-total".into(),
+            signed('-', row.removed),
+            count_ink(row.removed, removed, &palette),
+            true,
+        ),
     );
     div()
         .id("changes-table")

@@ -9,6 +9,7 @@
 //! the nearest in the references is the "Done" status of a thread row in `app-empty-dark.png`.
 //! Gallery story: `badge`.
 
+use crate::design::tokens::TextWeight as _;
 use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString,
     Styled as _, div, px,
@@ -183,6 +184,7 @@ impl RenderOnce for Badge {
             .child(
                 div()
                     .id("label")
+                    .weight_medium()
                     .child(self.label.clone())
                     .probe_text(self.label),
             )

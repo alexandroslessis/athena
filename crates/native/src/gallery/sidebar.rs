@@ -113,10 +113,12 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
             _ => sidebar,
         }
     });
+    // The column and the rows gallery stories pass both stay in the cell: "No project" and its
+    // thread are at the very bottom (flaw 35: at 600 px its row was cut off).
     div()
         .id("sidebar-frame")
         .w(px(256.))
-        .h(px(600.))
+        .h(px(680.))
         .child(sidebar)
         .probe()
         .into_any_element()
@@ -128,7 +130,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
 pub static SIDEBAR: Story = Story {
     name: "sidebar",
     title: "Sidebar",
-    size: (1400., 640.),
+    size: (1400., 720.),
     themes: Themes::T3AndDelta,
     states: &ROW_STATES,
     render: cell,
@@ -139,7 +141,7 @@ pub static SIDEBAR: Story = Story {
 pub static SIDEBAR_MORE: Story = Story {
     name: "sidebar-more",
     title: "Sidebar, more states",
-    size: (1130., 640.),
+    size: (1130., 720.),
     themes: Themes::T3,
     states: &MORE_STATES,
     render: cell,
@@ -157,7 +159,7 @@ const CORNER_STATES: [State; 1] = [State {
 pub static SIDEBAR_CORNERS: Story = Story {
     name: "sidebar-corners",
     title: "Sidebar, the open row under the pointer",
-    size: (300., 640.),
+    size: (300., 720.),
     themes: Themes::T3,
     states: &CORNER_STATES,
     render: cell,
@@ -263,7 +265,7 @@ const REMOVE_STATES: [State; 4] = [
 pub static SIDEBAR_REMOVE: Story = Story {
     name: "sidebar-remove",
     title: "Sidebar: removing a project",
-    size: (1130., 640.),
+    size: (1130., 720.),
     themes: Themes::T3,
     states: &REMOVE_STATES,
     render: remove_cell,

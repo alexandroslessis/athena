@@ -36,6 +36,7 @@
 //! `app-terminal-open.png` (output colours). The cards and the footer were not in a screenshot:
 //! they follow the source (docs/native-ui/reference/t3code/README.md).
 
+use crate::design::tokens::TextWeight as _;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -242,7 +243,7 @@ fn calls_view(
         .when(summary.failed, |d| {
             d.child(
                 div()
-                    .text_color(palette.destructive.hsla())
+                    .text_color(palette.destructive_foreground.hsla())
                     .child(sized(IconName::Close, 12.)),
             )
         })
@@ -316,9 +317,21 @@ fn calls_view(
 
 // --- one card ---------------------------------------------------------------------------------
 
+/// The colour of a count of lines: `ink`, or grey for none, everywhere the same (CP12.7: the
+/// header's `-0` was red while the details card's was grey).
+pub(crate) fn count_ink(count: u64, ink: Hsla, palette: &Palette) -> Hsla {
+    if count == 0 {
+        palette.muted_foreground.hsla()
+    } else {
+        ink
+    }
+}
+
 /// t3code's `DiffStatLabel`, `layout="inline"` (`gap-1`, the text size of its line).
 fn stat(additions: u32, deletions: u32, palette: &Palette, mono: &SharedString) -> AnyElement {
     let (add, del) = diff_colors(palette);
+    let add = count_ink(additions.into(), add, palette);
+    let del = count_ink(deletions.into(), del, palette);
     div()
         .flex()
         .gap(px(4.))
@@ -347,6 +360,8 @@ fn stat_aligned(
     mono: &SharedString,
 ) -> AnyElement {
     let (add, del) = diff_colors(palette);
+    let add = count_ink(additions.into(), add, palette);
+    let del = count_ink(deletions.into(), del, palette);
     let col = |s: String, color: Hsla| {
         div()
             .w(px(26.))
@@ -397,7 +412,7 @@ pub fn entry_view(
     let muted = palette.muted_foreground.hsla();
 
     let icon_color = if failed {
-        palette.destructive.hsla()
+        palette.destructive_foreground.hsla()
     } else {
         palette.icon_muted.hsla()
     };
@@ -476,7 +491,7 @@ pub fn entry_view(
                     .truncate()
                     .text_size(text::XS.size())
                     .text_color(if failed {
-                        palette.destructive.hsla()
+                        palette.destructive_foreground.hsla()
                     } else {
                         muted
                     })
@@ -503,7 +518,7 @@ pub fn entry_view(
                     .flex_shrink_0()
                     .font_family(mono.clone())
                     .text_size(text::XS.size())
-                    .text_color(palette.destructive.hsla())
+                    .text_color(palette.destructive_foreground.hsla())
                     .child(format!("exit {code}"))
                     .probe(),
             )
@@ -521,7 +536,7 @@ pub fn entry_view(
         .when(failed && card.subtitle.is_empty(), |d| {
             d.child(
                 div()
-                    .text_color(palette.destructive.hsla())
+                    .text_color(palette.destructive_foreground.hsla())
                     .child(sized(IconName::Close, 12.)),
             )
         })
@@ -1249,7 +1264,7 @@ pub fn footer_row(model: &Entity<ThreadModel>, row: &Row, footer: &Footer, cx: &
                             .items_center()
                             .gap(px(12.))
                             .text_size(text::XS.size())
-                            .font_weight(FontWeight::MEDIUM)
+                            .weight_medium()
                             .text_color(palette.foreground.hsla())
                             .child(format!(
                                 "{} changed file{}",

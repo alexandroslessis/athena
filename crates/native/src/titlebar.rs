@@ -26,6 +26,7 @@
 //! caption buttons) and `button-sidebar_toggle-hover.png` (caption buttons, a hovered ghost
 //! toggle with its tooltip). Gallery story: `title-bar`.
 
+use crate::design::tokens::TextWeight as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
@@ -255,7 +256,7 @@ impl RenderOnce for TitleBar {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                .weight_medium()
                                 .child(title)
                                 .probe(),
                         )

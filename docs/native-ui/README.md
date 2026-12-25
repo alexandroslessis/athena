@@ -55,7 +55,8 @@ OpenAI-compatible endpoint. Nothing hosted, no accounts.
 | Platform | Windows only | Nothing here is tested elsewhere. |
 
 Other choices that hold across the app: fuzzy matching is a crates.io matcher; logging is `tracing`; Inter is bundled and
-Consolas is used for code (`theme/fonts.rs`); themes are Zed theme JSON files read by our own
+Consolas is used for code (`theme/fonts.rs`; Inter's variable build, one family for every weight); text and controls keep their contrast in
+every shipped theme (`theme/contrast_tests.rs`); themes are Zed theme JSON files read by our own
 code (`theme/zed.rs`) and mapped onto t3code's tokens (`design/tokens.rs`), with t3code's light and
 the bundled Delta as the light and dark defaults (t3code's dark until v0.5.2) and the user's folder
 `<data>/themes/` watched while the app runs.

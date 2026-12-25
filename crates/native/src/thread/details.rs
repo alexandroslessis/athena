@@ -14,7 +14,7 @@
 //!   Cursor) in the theme's. [`editor_logo`] chooses for the button and the menu row alike; an
 //!   editor t3code has no logo for keeps the code glyph.
 //! - **Two stages (CP10.8):** the card draws from the thread model's header in two steps: the
-//!   record (folder, model, "Open in" and the editors) is there at once and git follows
+//!   record (folder, "Open in" and the editors) is there at once and git follows
 //!   ([`GitState::Pending`] until it arrives). The folder's last git state of this run is shown
 //!   meanwhile, dimmed ([`REFRESHING_OPACITY`]) once the read has taken longer than
 //!   [`super::model::GIT_DIM_AFTER`] (the quick read after every turn and refocus would otherwise
@@ -85,6 +85,7 @@
 //! with its shortcut). References: `thread-details-card-dark.jpg`,
 //! `app-thread-details_open-maximized-dark.jpg`, `details-*`. Gallery story: `thread-details`.
 
+use crate::design::tokens::TextWeight as _;
 use crate::design::kit_menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, Hsla,
@@ -914,7 +915,7 @@ fn subagent_row(ix: usize, row: &SubagentRow, fill: Hsla, palette: &Palette) -> 
     let (name, facts) = (row.name.clone(), SharedString::from(row.facts.clone()));
     let color = match row.look {
         Look::Waiting => palette.warning_foreground.hsla(),
-        Look::Failed => palette.destructive.hsla(),
+        Look::Failed => palette.destructive_foreground.hsla(),
         _ => palette.muted_foreground.hsla(),
     };
     let icon = div()
@@ -961,7 +962,7 @@ fn subagent_row(ix: usize, row: &SubagentRow, fill: Hsla, palette: &Palette) -> 
                 .truncate()
                 .text_size(row_text())
                 .line_height(text::SM.line_height())
-                .font_weight(FontWeight::MEDIUM)
+                .weight_medium()
                 .text_color(palette.foreground.hsla().opacity(0.8))
                 .child(name.clone())
                 .probe_text(name),
@@ -1029,7 +1030,7 @@ fn row_frame(id: &'static str, palette: &Palette) -> gpui_kit::Stateful<gpui_kit
         .rounded(radius::LG)
         .text_size(row_text())
         .line_height(text::SM.line_height())
-        .font_weight(FontWeight::MEDIUM)
+        .weight_medium()
         .text_color(palette.foreground.hsla().opacity(0.8))
 }
 
@@ -1329,13 +1330,15 @@ impl ThreadDetails {
             }))
             .child(icons::python_logo(16., palette.muted_foreground.hsla()))
             .child(
+                // Cut at its end: the name and the version say which it is (CP12.7: cut in the
+                // middle, a suggestion read "Suggested: P…  7 (athena; uv)" in the heavier text).
                 div()
                     .id("details-python-name")
-                    .flex()
                     .flex_1()
                     .min_w_0()
-                    .child(MiddleTruncate::new("name", label))
-                    .probe(),
+                    .truncate()
+                    .child(SharedString::from(label.clone()))
+                    .probe_text(label),
             )
             .probe();
         let chevron = div()
@@ -1646,7 +1649,7 @@ impl ThreadDetails {
                         .truncate()
                         .text_size(row_text())
                         .line_height(text::SM.line_height())
-                        .font_weight(FontWeight::MEDIUM)
+                        .weight_medium()
                         .text_color(palette.foreground.hsla().opacity(0.8))
                         .child(name.clone())
                         .probe_text(name),
@@ -1697,7 +1700,7 @@ impl ThreadDetails {
                 div()
                     .id("requests-number")
                     .flex_shrink_0()
-                    .font_weight(FontWeight::MEDIUM)
+                    .weight_medium()
                     .text_color(palette.foreground.hsla())
                     .child(number.clone())
                     .probe_text(number),
@@ -1763,7 +1766,7 @@ impl ThreadDetails {
                 div()
                     .id("context-numbers")
                     .flex_shrink_0()
-                    .font_weight(FontWeight::MEDIUM)
+                    .weight_medium()
                     .text_color(if hot {
                         palette.warning_foreground.hsla()
                     } else {

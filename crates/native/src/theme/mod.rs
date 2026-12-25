@@ -26,6 +26,8 @@ pub mod folder;
 pub(crate) mod fonts;
 pub mod kit;
 pub mod zed;
+#[cfg(test)]
+mod contrast_tests;
 
 use std::{path::PathBuf, rc::Rc};
 

@@ -32,7 +32,7 @@
 //! sizes: `icon-micro` and `micro` h-5, `xs` h-6, `sm` h-7, `default` h-8, `lg` h-9 on desktop).
 //! Screenshot check of the dark values: the native Phase 2 note.
 
-use gpui_kit::{Hsla, Pixels, Rgba, px, rgba};
+use gpui_kit::{FontWeight, Hsla, Pixels, Rgba, Styled, px, rgba};
 
 /// An sRGB colour with alpha, 8 bits a channel. A plain value so palettes are `const`-friendly and
 /// tests can compare exact numbers; [`Color::hsla`] converts it for GPUI.
@@ -318,7 +318,8 @@ palette! {
     sidebar_secondary_label,
     /// Buttons and search field fill in the sidebar.
     sidebar_control_surface,
-    /// A sidebar row under the pointer.
+    /// A sidebar row under the pointer: the first of the three steps of a state (hover, the open
+    /// row, the chosen part), which grow in strength in every theme (CP12.7).
     sidebar_row_hover,
     /// The sidebar row of the open thread (`SidebarThreadRow.tsx`: `isActive`).
     sidebar_row_active,
@@ -326,6 +327,9 @@ palette! {
     sidebar_row_selected,
     /// The sidebar's edge.
     sidebar_border,
+    /// The chosen part of a two or three way choice, a toggle that is on, a button whose menu is
+    /// open: the strongest of the three states ([`Self::sidebar_row_hover`]).
+    chosen,
     /// The track of a switch that is off. t3code's is `--input`, a border's colour, which can
     /// hardly be seen as a fill (1.07:1 against the card): this one has 3:1, the least for a
     /// control, against everything a switch stands on ([`Palette::switch_surfaces`]).
@@ -353,9 +357,12 @@ impl Palette {
         // #2b7fff, blue-700 #1447e6, emerald-500 #00bc7d, emerald-700 #007a55, amber-500
         // #fe9a00, amber-700 #bb4d00.
         let foreground = Color::rgb(0x18181b);
-        let muted_foreground = Color::rgb(0x71717b);
+        // t3code's `--muted-foreground` is zinc-500 (#71717b), 3.8:1 on the open row; darkened to
+        // 4.5:1 on every surface (CP12.7, `theme/contrast_tests.rs`).
+        let muted_foreground = Color::rgb(0x63636b);
         let primary = Color::rgb(0x1b4ed8); // oklch(0.488 0.217 264)
-        let error = Color::rgb(0xfb2c36);
+        // t3code's red-500 gives white text 3.8:1; red-600 (CP12.7).
+        let error = Color::rgb(0xe7000b);
         let border = Color::rgb(0xe4e4e7);
         Self {
             background: Color::rgb(0xfcfcfc),
@@ -394,15 +401,16 @@ impl Palette {
             error,
             error_foreground: Color::rgb(0xc10007),
             // error at 8%.
-            error_surface: Color::rgba(0xfb2c3614),
+            error_surface: Color::rgba(0xe7000b14),
             destructive: error,
             destructive_foreground: Color::rgb(0xc10007),
             info: Color::rgb(0x2b7fff),
             info_foreground: Color::rgb(0x1447e6),
             success: Color::rgb(0x00bc7d),
-            success_foreground: Color::rgb(0x007a55),
+            // t3code's #007a55 and #bb4d00 are under 4.5:1 on the open row (CP12.7).
+            success_foreground: Color::rgb(0x007352),
             warning: Color::rgb(0xfe9a00),
-            warning_foreground: Color::rgb(0xbb4d00),
+            warning_foreground: Color::rgb(0xaa4500),
             // warning at 8%.
             warning_surface: Color::rgba(0xfe9a0014),
             update: primary,
@@ -415,8 +423,10 @@ impl Palette {
             // CP8.3 ([28]): t3code's `#fcfcfc` on the `#fafafa` sidebar could not be seen; a
             // step darker than the sidebar, as the dark theme's 8% of ink is lighter than its own.
             sidebar_row_hover: Color::rgb(0xefeff1),
-            sidebar_row_active: Color::rgb(0xffffff),
-            sidebar_row_selected: Color::rgb(0xffffff),
+            // CP12.7: the open row darker than a hovered one (t3code's white was fainter).
+            sidebar_row_active: Color::rgb(0xe4e4e7),
+            sidebar_row_selected: Color::rgb(0xe4e4e7),
+            chosen: Color::rgb(0xd4d4d8),
             sidebar_border: border,
             sidebar_input: Color::rgb(0xd4d4d8),
             sidebar_accent: Color::rgb(0xf4f4f5),
@@ -436,8 +446,8 @@ impl Palette {
         let foreground = Color::rgb(0xf5f5f5);
         let muted_foreground = Color::rgb(0xa1a1a1);
         let primary = Color::rgb(0x346bf1); // oklch(0.571 0.21 264)
-        // red-500 at 90% over white.
-        let error = Color::rgb(0xfb414a);
+        // t3code's red-500 at 90% over white gives white text 3.5:1; red-600 (CP12.7).
+        let error = Color::rgb(0xdc2626);
         // Sidebar scope (`[data-app-sidebar]` dark): foreground #f1f3f7 and its row tints.
         let sidebar_ink = Color::rgb(0xf1f3f7);
         let white_8 = Color::rgba(0xffffff14);
@@ -463,12 +473,13 @@ impl Palette {
             placeholder: muted_foreground,
             icon_muted: muted_foreground,
             secondary_label: muted_foreground,
-            accent: Color::rgba(0xffffff0a),
+            // CP12.7: t3code's 4% hardly showed under an icon button; 8%.
+            accent: Color::rgba(0xffffff14),
             accent_foreground: foreground,
             // white at 8% and at 11%.
             border: white_8,
             input: Color::rgba(0xffffff1c),
-            switch_track: Color::rgb(0x6a6a6a),
+            switch_track: Color::rgb(0x707070),
             ring: primary,
             // neutral-950 at 92% over white.
             message_surface: Color::rgb(0x1e1e1e),
@@ -480,7 +491,7 @@ impl Palette {
             error,
             error_foreground: Color::rgb(0xff6467),
             // error at 16%.
-            error_surface: Color::rgba(0xfb414a29),
+            error_surface: Color::rgba(0xdc262629),
             destructive: error,
             destructive_foreground: Color::rgb(0xff6467),
             info: Color::rgb(0x2b7fff),
@@ -499,10 +510,11 @@ impl Palette {
             sidebar_muted_foreground: Color::rgb(0xa3a3a3),
             sidebar_secondary_label: Color::rgb(0x8f8f8f),
             sidebar_control_surface: Color::rgb(0x0a0a0a),
-            // sidebar ink at 8%, 11% and 7%.
+            // sidebar ink at 8% and 14% (CP12.7: t3code's 11% and 7% were too close to hover).
             sidebar_row_hover: sidebar_ink.with_alpha(0x14),
-            sidebar_row_active: sidebar_ink.with_alpha(0x1c),
-            sidebar_row_selected: sidebar_ink.with_alpha(0x12),
+            sidebar_row_active: sidebar_ink.with_alpha(0x24),
+            sidebar_row_selected: sidebar_ink.with_alpha(0x24),
+            chosen: Color::rgba(0xffffff33),
             sidebar_border: white_8,
             // white at 18%.
             sidebar_input: Color::rgba(0xffffff2e),
@@ -796,6 +808,19 @@ pub mod text {
     pub const CODE: TextSize = TextSize::code(px(13.), px(20.));
 }
 
+/// The weights of the interface's text, so that alike things cannot differ again (CP12.7). t3code
+/// writes `font-medium` on buttons, badges, menu rows, row labels and thread titles, and leaves
+/// messages and answers at the normal weight. The bundled Inter has every weight
+/// ([`crate::theme::fonts`]).
+pub trait TextWeight: Styled + Sized {
+    /// Medium text: titles, buttons, chips, menu rows and row labels.
+    fn weight_medium(self) -> Self {
+        self.font_weight(FontWeight::MEDIUM)
+    }
+}
+
+impl<T: Styled> TextWeight for T {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -851,7 +876,8 @@ mod tests {
         // conversion at review): `--primary` oklch(0.488 0.217 264) and oklch(0.571 0.21 264).
         assert_eq!(light.primary.hex(), "#1b4ed8");
         assert_eq!(dark.primary.hex(), "#346bf1");
-        assert_eq!(light.muted_foreground.hex(), "#71717b");
+        // Darker than the CSS's zinc-500: 4.5:1 on the open row (CP12.7).
+        assert_eq!(light.muted_foreground.hex(), "#63636b");
         assert_eq!(dark.muted_foreground.hex(), "#a1a1a1");
         // The sidebar scope's `--input` is white at 18%, not the page's 11%.
         assert_eq!(dark.sidebar_input.hex(), "#ffffff2e");
@@ -874,9 +900,10 @@ mod tests {
         assert_eq!(panel, Color::rgb(0x0e0e0e));
         assert_eq!(dark.panel_edge.over(panel), Color::rgb(0x25_25_25));
         assert_eq!(dark.panel_surface.a, (PANEL_ALPHA * 255.).round() as u8);
-        // The open thread's row (`sidebar.png`, ~#1e1e1e over the ~#030303 grain).
+        // The open thread's row: t3code's is ~#1e1e1e over its grain (`sidebar.png`); ours is a
+        // step stronger (14%, CP12.7), so that it stands over a hovered row.
         let row = dark.sidebar_row_active.over(Color::rgb(0x030303));
-        assert!((0x1d..=0x20).contains(&row.r), "{}", row.hex());
+        assert!((0x22..=0x28).contains(&row.r), "{}", row.hex());
     }
 
     #[test]

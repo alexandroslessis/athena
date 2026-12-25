@@ -337,9 +337,14 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   `icon.muted` when its `text.muted` equals its `text`, so Delta's secondary labels are `#94989a`.
 - **Fonts: name only installed families.** `Fonts::install` adds the bundled Inter and picks the
   first installed family of each stack (`theme/fonts.rs`); Windows draws weight 500 of a family
-  that has no Medium as the next heavier face (Segoe: SemiBold), Inter's static files draw 500
-  as Regular and 600 as Bold. Headless test apps (`#[gpui_kit::test]`) have no fonts, so
-  `resolve` falls back to `.SystemUIFont`.
+  that has no Medium as the next heavier face (Segoe: SemiBold), and a static family with only
+  Regular and Bold draws 500 as Regular and 600 as Bold. So Inter is bundled as its variable
+  builds, which DirectWrite names "Inter Variable Text" (not "Inter Variable"), and every weight
+  is real. Headless test apps (`#[gpui_kit::test]`) have no fonts, so `resolve` falls back to
+  `.SystemUIFont`.
+- **Only Kit's `Root` names the app's font.** What is drawn outside it gets the system's: a drag
+  preview (`on_drag`'s view) sets `.font_family(cx.theme().font_family.clone())` itself, and the
+  gallery's `StoryCell` does what `Root` does, or the snapshots show a font the app never does.
 - **Kit's `ElementSnapshot::focused()` panics** when an element can take focus but no focus
   binding was observed (its way of flagging `.test_support()` placed after `.track_focus()`). The
   dump reads focus without panicking; a disabled Kit `Button` tracks no focus at all (`None`).

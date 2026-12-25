@@ -1,5 +1,6 @@
 // Copied from gpui-component 0.10.0, src/menu/popup_menu.rs (Apache-2.0, (c) Longbridge); changes are
 // listed in `super` (crates/native/src/design/kit_menu/mod.rs).
+use crate::design::tokens::TextWeight as _;
 use crate::design::icons::EditorLogo;
 use super::menu_item::MenuItemElement;
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectUp};
@@ -1299,6 +1300,8 @@ impl PopupMenu {
         let this = MenuItemElement::new(ix)
             .relative()
             .text_sm()
+            // Athena: menu rows are medium (t3code's labels; CP12.7).
+            .weight_medium()
             .py_0()
             .px(INNER_PADDING)
             .rounded(radius)

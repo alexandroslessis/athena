@@ -17,6 +17,7 @@
 //! `components/chat/ComposerBanner.tsx`'s and the menus are `ProviderModelPicker.tsx`'s, as cited
 //! in [`super::panel`] and [`super::view`].
 
+use crate::design::tokens::TextWeight as _;
 use athena_core::{ModelPick, ModelTask};
 use gpui_kit::{
     Anchor, AnyElement, ClickEvent, Context, ElementId, FontWeight, InteractiveElement as _,
@@ -434,6 +435,8 @@ impl ComposerView {
                     } else {
                         -CELL_PAD
                     }))
+                    // The effort's button ends where "Start" does; the narrow card needs that room.
+                    .mr(px(-CELL_PAD / 2.))
                     .child(model)
                     .child(effort),
             )
@@ -519,7 +522,7 @@ impl ComposerView {
                             }
                         })
                     })
-                    .child(div().min_w_0().truncate().child(SharedString::from(label)))
+                    .child(div().min_w_0().truncate().weight_medium().child(SharedString::from(label)))
                     .child(
                         div()
                             .flex_shrink_0()
@@ -586,6 +589,7 @@ impl ComposerView {
                 .rounded(menu::LIST.row_radius())
                 .cursor_pointer()
                 .text_size(text::SM.size())
+                .weight_medium()
                 .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
                 .when(at == self.nav.effort_at, |d| d.bg(palette.accent.hsla()))
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {

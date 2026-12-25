@@ -8,6 +8,7 @@
 //! t3code: `components/settings/SettingsSidebarNav.tsx`, `settingsLayout.tsx` (`SettingsRow`,
 //! `SettingsSection`), `SettingsGroup.tsx`, `ui/switch.tsx`, `ui/select.tsx`.
 
+use crate::design::tokens::TextWeight as _;
 use crate::design::menu::{self, MenuStyle as _};
 use crate::menu::FieldMenu as _;
 use crate::design::a11y::AccessibleExt as _;
@@ -108,7 +109,7 @@ impl SettingsView {
             .rounded(radius::LG)
             .cursor_pointer()
             .text_size(text::SM.size())
-            .font_weight(FontWeight::MEDIUM)
+            .weight_medium()
             .text_color(if active { palette.sidebar_foreground } else { palette.sidebar_muted_foreground }.hsla())
             .when(active, |d| d.bg(palette.sidebar_row_active.hsla()))
             .hover(move |s| s.bg(hover))
@@ -171,7 +172,7 @@ impl SettingsView {
                             div()
                                 .truncate()
                                 .text_size(text::SM.size())
-                                .font_weight(FontWeight::MEDIUM)
+                                .weight_medium()
                                 .text_color(palette.sidebar_foreground.hsla())
                                 .child(hit.title.clone()),
                         )
@@ -214,7 +215,7 @@ impl SettingsView {
                             .pt(px(12.))
                             .pb(px(4.))
                             .text_size(text::XS.size())
-                            .font_weight(FontWeight::MEDIUM)
+                            .weight_medium()
                             .text_color(palette.sidebar_muted_foreground.hsla())
                             .when(rail, |d| d.h(px(1.)).overflow_hidden())
                             .child("Athena")
@@ -381,7 +382,7 @@ impl SettingsView {
                     } else {
                         div().into_any_element()
                     }))
-                    .child(div().truncate().child(option.label.clone()))
+                    .child(div().truncate().weight_medium().child(option.label.clone()))
                     .probe()
                     .into_any_element()
             }))
@@ -413,8 +414,15 @@ impl SettingsView {
                     .border_color(palette.border.hsla())
                     .children(options.iter().map(|option| {
                         let (key, pick) = (key.clone(), option.value.clone());
+                        // The parts not chosen are muted, so the chosen one stands out by its
+                        // text as well as its fill (flaw 33).
+                        let part = if option.value == selected {
+                            Variant::Ghost
+                        } else {
+                            Variant::GhostMuted
+                        };
                         Button::new(id(format!("choice:{}:{}", row.id, option.value)), option.label.clone())
-                            .variant(Variant::Ghost)
+                            .variant(part)
                             .size(button::Size::Xs)
                             .selected(option.value == selected)
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -759,7 +767,7 @@ impl SettingsView {
                                 .id(id(format!("value:{key}:{at}")))
                                 .text_size(text::BASE.size())
                                 .line_height(text::BASE.line_height())
-                                .font_weight(FontWeight::MEDIUM)
+                                .weight_medium()
                                 .child(stat.value.clone())
                                 .probe_text(stat.value.clone()),
                         )
@@ -927,9 +935,9 @@ impl SettingsView {
         let status = match &state {
             Some(RowState::Saving) => Some(("Saving…".to_string(), palette.muted_foreground)),
             Some(RowState::Working(what)) => Some((what.to_string(), palette.muted_foreground)),
-            Some(RowState::Saved(message)) if message.is_empty() => Some(("Saved".to_string(), palette.success)),
-            Some(RowState::Saved(message)) => Some((message.clone(), palette.success)),
-            Some(RowState::Failed(why)) => Some((why.clone(), palette.error)),
+            Some(RowState::Saved(message)) if message.is_empty() => Some(("Saved".to_string(), palette.success_foreground)),
+            Some(RowState::Saved(message)) => Some((message.clone(), palette.success_foreground)),
+            Some(RowState::Failed(why)) => Some((why.clone(), palette.error_foreground)),
             None if dirty => Some(("Unsaved. Enter saves, Esc undoes.".to_string(), palette.muted_foreground)),
             None => None,
         };
@@ -987,7 +995,7 @@ impl SettingsView {
                                                 .truncate()
                                                 .text_size(text::SM.size())
                                                 .line_height(text::SM.line_height())
-                                                .font_weight(FontWeight::MEDIUM)
+                                                .weight_medium()
                                                 .child(spec.title.clone())
                                                 .probe_text(spec.title.clone()),
                                         )

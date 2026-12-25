@@ -251,6 +251,9 @@ impl StoryCell {
 
 impl Render for StoryCell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // As Kit's `Root` does in the app's window: a rem is the theme's text size, so that the
+        // spacing that is written in rems is the app's too.
+        window.set_rem_size(cx.theme().font_size);
         // The story's element takes the size of its content (the crop), not the window's.
         div()
             .size_full()
@@ -266,6 +269,7 @@ impl Render for StoryCell {
 pub fn story_cell(story: &Story, state: usize, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = cx.theme();
     let (background, foreground) = (theme.background, theme.foreground);
+    let font = theme.font_family.clone();
     div()
         .id("story")
         .flex()
@@ -273,6 +277,9 @@ pub fn story_cell(story: &Story, state: usize, window: &mut Window, cx: &mut App
         .p_3()
         .bg(background)
         .text_color(foreground)
+        // The app's window has Kit's `Root` under it, which names this font; a story has none,
+        // and would be drawn in the system's.
+        .font_family(font)
         .child((story.render)(&story.states[state], window, cx))
         .probe()
         .into_any_element()
@@ -359,5 +366,48 @@ fn element_id(id: &'static str) -> gpui_kit::ElementId {
             gpui_kit::ElementId::NamedInteger(name.into(), n.parse().unwrap_or_default())
         }
         _ => id.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    use gpui_kit::canvas;
+
+    thread_local!(static DRAWN_IN: RefCell<Option<(gpui_kit::SharedString, gpui_kit::Pixels)>> = const { RefCell::new(None) });
+
+    /// A story that only reports the font family its text would be drawn in, and its rem.
+    static FONT_PROBE: Story = Story {
+        name: "font-probe",
+        title: "Font probe",
+        size: (100., 100.),
+        themes: Themes::T3,
+        states: &[State {
+            name: "normal",
+            interaction: Interaction::None,
+        }],
+        render: |_, _, _| {
+            canvas(
+                |_, window, _| {
+                    let drawn_in = (window.text_style().font_family, window.rem_size());
+                    DRAWN_IN.with(|drawn| *drawn.borrow_mut() = Some(drawn_in));
+                },
+                |_, _, _, _| {},
+            )
+            .size_full()
+            .into_any_element()
+        },
+    };
+
+    #[test]
+    fn a_story_is_drawn_in_the_apps_font_and_rem() {
+        let mut cx = crate::testing::headless_app();
+        open_story(&mut cx, &FONT_PROBE, 0, crate::theme::ThemeChoice::T3Dark);
+        let (family, rem) = DRAWN_IN.with(|drawn| drawn.borrow().clone()).expect("painted");
+        assert_eq!(family.as_ref(), crate::theme::fonts::INTER);
+        // What Kit's `Root` sets in the app's window (`theme::kit`'s `font.size`).
+        assert_eq!(rem, crate::design::tokens::text::BODY.size());
     }
 }

@@ -6,8 +6,9 @@
 //!
 //! t3code: none (its approval drawer has no such control; `ui/button.tsx`'s ghost is the look).
 
+use crate::design::tokens::TextWeight as _;
 use gpui_kit::{
-    ElementId, FontWeight, InteractiveElement as _, ParentElement as _, Stateful,
+    ElementId, InteractiveElement as _, ParentElement as _, Stateful,
     StatefulInteractiveElement as _, Styled as _,
     assets::IconName,
     component::{Sizable as _, Size as KitSize},
@@ -39,7 +40,7 @@ pub fn details_toggle(
         .cursor_pointer()
         .text_size(text::XS.size())
         .line_height(text::XS.line_height())
-        .font_weight(FontWeight::MEDIUM)
+        .weight_medium()
         .text_color(palette.foreground.hsla())
         .hover(move |s| s.bg(hover_fill))
         .child("Details")

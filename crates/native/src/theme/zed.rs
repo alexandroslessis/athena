@@ -20,7 +20,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
 use crate::design::button::contrast;
-use crate::design::tokens::{Appearance, Color, PANEL_ALPHA, Palette};
+use crate::design::tokens::{Appearance, Color, GLASS_OPACITY, PANEL_ALPHA, Palette};
 
 /// A colour field: the string if the value is one, nothing for `null` or anything else (a theme
 /// with one broken key keeps the rest of its colours).
@@ -69,6 +69,7 @@ zed_style! {
     surface_background: "surface.background",
     element_background: "element.background",
     element_hover: "element.hover",
+    element_selected: "element.selected",
     ghost_element_hover: "ghost_element.hover",
     ghost_element_active: "ghost_element.active",
     ghost_element_selected: "ghost_element.selected",
@@ -132,7 +133,8 @@ struct RawTheme {
 /// Which token takes which Zed `style` key (token, Zed key). The first token listed for a key is
 /// the main one; several tokens share a surface where t3code's CSS does (`--input` and
 /// `--border` are one colour in Zed's). Tokens that no key is listed for keep the default
-/// palette's value, or are derived in [`map_style`] (`message_action_hover`, `switch_track`).
+/// palette's value, or are derived in [`map_style`] (`message_action_hover`, `switch_track`, and
+/// what [`state_steps`] and [`legible`] change).
 pub const MAPPING: &[(&str, &str)] = &[
     ("background", "editor.background"),
     ("foreground", "text"),
@@ -181,6 +183,7 @@ pub const MAPPING: &[(&str, &str)] = &[
     ("sidebar_row_hover", "ghost_element.hover"),
     ("sidebar_row_active", "ghost_element.active"),
     ("sidebar_row_selected", "ghost_element.selected"),
+    ("chosen", "element.selected"),
     ("sidebar_border", "border.variant"),
     ("sidebar_input", "border"),
     ("sidebar_accent", "element.hover"),
@@ -236,8 +239,231 @@ pub fn map_style(appearance: Appearance, style: &Style) -> Palette {
         .popover
         .with_alpha((PANEL_ALPHA * 255.).round() as u8);
     palette.panel_edge = palette.foreground.with_alpha(25);
+    state_steps(&mut palette);
+    legible(&mut palette, appearance);
+    // After the states: the track is seen against the washes too.
     palette.switch_track = switch_track(&palette);
     palette
+}
+
+/// Every surface text stands on, opaque, as the views paint it. The contrast check
+/// (`contrast_tests.rs`) measures against these, and [`legible`] solves for them.
+pub(crate) struct Surfaces {
+    pub page: Color,
+    pub card: Color,
+    pub popover: Color,
+    pub panel: Color,
+    pub composer: Color,
+    pub message: Color,
+    pub code: Color,
+    pub muted: Color,
+    pub menu_hover: Color,
+    pub chosen: Color,
+    pub sidebar: Color,
+    pub sidebar_hover: Color,
+    pub sidebar_open: Color,
+}
+
+pub(crate) fn surfaces(palette: &Palette, appearance: Appearance) -> Surfaces {
+    let page = palette.background;
+    let popover = palette.popover.over(page);
+    let sidebar = palette.sidebar.over(page);
+    // `ComposerSurface.tsx`: the glass of `surface_raised` in the dark theme, the card in light.
+    let composer = if appearance.is_dark() {
+        palette
+            .surface_raised
+            .with_alpha((GLASS_OPACITY * 255.).round() as u8)
+            .over(page)
+    } else {
+        palette.card.over(page)
+    };
+    Surfaces {
+        page,
+        card: palette.card.over(page),
+        popover,
+        panel: palette.panel_surface.over(page),
+        composer,
+        message: palette.message_surface.over(page),
+        code: palette.code_background.over(page),
+        muted: palette.muted.over(page),
+        menu_hover: palette.accent.over(popover),
+        chosen: palette.chosen.over(popover),
+        sidebar,
+        sidebar_hover: palette.sidebar_row_hover.over(sidebar),
+        sidebar_open: palette.sidebar_row_active.over(sidebar),
+    }
+}
+
+/// The alphas views draw faded text at, over the surface it stands on.
+pub(crate) mod faded {
+    /// A sidebar title that recedes (75%).
+    pub const RECEDED: u8 = 191;
+    /// Tool output and names in the details card (80%).
+    pub const QUIET: u8 = 204;
+    /// What a subagent was told, folded away (70%).
+    pub const CONTEXT: u8 = 179;
+}
+
+/// Zed's themes colour some text faintly (Ayu Light's warning is 1.6:1 on a card). t3code solves
+/// its colours for contrast (`themePalette.ts`), and so do we: each colour of text is moved towards
+/// black in a light theme, white in a dark one, only as far as it needs for 4.5:1 on every surface
+/// it is used on, and each control's for 3:1. A colour that has it already is left as it is.
+fn legible(palette: &mut Palette, appearance: Appearance) {
+    let pole = if appearance.is_dark() {
+        Color::rgb(0xffffff)
+    } else {
+        Color::rgb(0x000000)
+    };
+    let s = surfaces(palette, appearance);
+    let solve = |ink: Color, alpha: u8, on: &[Color], least: f32| {
+        let enough = |ink: Color| {
+            on.iter()
+                .all(|&fill| contrast(ink.with_alpha(alpha).over(fill), fill) >= least)
+        };
+        if enough(ink.over(s.page)) {
+            return ink;
+        }
+        (1..=40)
+            .map(|step| ink.over(s.page).mix(pole, step as f32 * 0.025))
+            .find(|ink| enough(*ink))
+            .unwrap_or(pole)
+    };
+    let body = [
+        s.page,
+        s.card,
+        s.popover,
+        s.panel,
+        s.composer,
+        s.message,
+        s.code,
+        s.muted,
+        s.menu_hover,
+    ];
+    let status = [s.page, s.card, s.popover, s.panel];
+    let side = [s.sidebar, s.sidebar_hover, s.sidebar_open];
+    let mut foreground_on = body.to_vec();
+    foreground_on.push(s.chosen);
+    palette.foreground = solve(palette.foreground, faded::QUIET, &foreground_on, 4.5);
+    // The status word "Waiting" is muted text on the sidebar's rows.
+    let mut muted_on = body.to_vec();
+    muted_on.extend([s.sidebar, s.sidebar_hover, s.sidebar_open]);
+    palette.muted_foreground = solve(palette.muted_foreground, 255, &muted_on, 4.5);
+    palette.placeholder = solve(
+        palette.placeholder,
+        255,
+        &[s.composer, s.popover, s.card],
+        4.5,
+    );
+    palette.secondary_label = solve(palette.secondary_label, 255, &[s.page, s.panel], 4.5);
+    palette.popover_foreground = solve(
+        palette.popover_foreground,
+        255,
+        &[s.popover, s.panel, s.menu_hover],
+        4.5,
+    );
+    palette.card_foreground = solve(palette.card_foreground, 255, &[s.card], 4.5);
+    palette.secondary_foreground = solve(
+        palette.secondary_foreground,
+        255,
+        &[palette.secondary.over(s.page)],
+        4.5,
+    );
+    palette.accent_foreground = solve(palette.accent_foreground, 255, &[s.menu_hover], 4.5);
+    palette.message_foreground =
+        solve(palette.message_foreground, faded::CONTEXT, &[s.message], 4.5);
+    palette.code_foreground = solve(palette.code_foreground, 255, &[s.code], 4.5);
+    // Status words and icons stand on the page's surfaces, in cards and code, and in the
+    // sidebar's rows.
+    let mut words = status.to_vec();
+    words.extend([s.composer, s.code, s.muted]);
+    words.extend(side);
+    let tinted = |tint: Color| {
+        let mut on = words.clone();
+        on.push(tint.over(s.page));
+        on
+    };
+    palette.success_foreground = solve(palette.success_foreground, 255, &words, 4.5);
+    palette.info_foreground = solve(palette.info_foreground, 255, &words, 4.5);
+    palette.warning_foreground = solve(
+        palette.warning_foreground,
+        255,
+        &tinted(palette.warning_surface),
+        4.5,
+    );
+    palette.error_foreground = solve(
+        palette.error_foreground,
+        255,
+        &tinted(palette.error_surface),
+        4.5,
+    );
+    palette.destructive_foreground = solve(
+        palette.destructive_foreground,
+        255,
+        &tinted(palette.error_surface),
+        4.5,
+    );
+    palette.sidebar_foreground = solve(palette.sidebar_foreground, faded::RECEDED, &side, 4.5);
+    palette.sidebar_muted_foreground = solve(palette.sidebar_muted_foreground, 255, &side, 4.5);
+    palette.sidebar_secondary_label = solve(palette.sidebar_secondary_label, 255, &side, 4.5);
+    // A primary button: its label on it, and it on what it stands on.
+    let on_primary = palette.primary_foreground;
+    let primary_ok = |primary: Color| {
+        contrast(on_primary.over(primary), primary) >= 4.5
+            && status.iter().all(|&fill| contrast(primary, fill) >= 3.)
+    };
+    let primary = palette.primary.over(s.page);
+    if let Some(found) = (0..=40)
+        .map(|step| primary.mix(pole, step as f32 * 0.025))
+        .find(|c| primary_ok(*c))
+    {
+        palette.primary = found;
+    }
+    // A destructive button has white text.
+    let destructive = palette.destructive.over(s.page);
+    if let Some(found) = (0..=40)
+        .map(|step| destructive.mix(Color::rgb(0x000000), step as f32 * 0.025))
+        .find(|c| contrast(Color::rgb(0xffffff), *c) >= 4.5)
+    {
+        palette.destructive = found;
+    }
+    let controls = [s.page, s.card, s.popover, s.panel];
+    let mut ring_on = controls.to_vec();
+    ring_on.push(s.sidebar);
+    palette.ring = solve(palette.ring, 255, &ring_on, 3.);
+    palette.icon_muted = solve(palette.icon_muted, 255, &controls, 3.);
+}
+
+/// How much stronger each state's fill is than the one before it, as a contrast ratio with the
+/// surface.
+const STEP: f32 = 1.06;
+
+/// The least strength of a hover fill.
+const HOVER_STRENGTH: f32 = 1.08;
+
+/// The three states grow in strength in every theme (CP12.7): a theme's own hover, open-row and
+/// chosen colours are kept where they do, and replaced by a wash of its text where they do not.
+/// Zed has no key for a chosen part; `element.selected` is used when the theme has it.
+fn state_steps(palette: &mut Palette) {
+    let ink = palette.foreground.over(palette.background);
+    let strength = |fill: Color, surface: Color| contrast(fill.over(surface), surface);
+    // The fill, or else the lightest wash of the text that is at least `least` strong.
+    let at_least = |fill: Color, surface: Color, least: f32| {
+        if strength(fill, surface) >= least {
+            return fill;
+        }
+        (1..=40)
+            .map(|step| ink.with_alpha((step * 6).min(255) as u8))
+            .find(|wash| strength(*wash, surface) >= least)
+            .unwrap_or(fill)
+    };
+    let (sidebar, page) = (palette.sidebar, palette.background);
+    palette.sidebar_row_hover = at_least(palette.sidebar_row_hover, sidebar, HOVER_STRENGTH);
+    let hover = strength(palette.sidebar_row_hover, sidebar);
+    palette.sidebar_row_active = at_least(palette.sidebar_row_active, sidebar, hover * STEP);
+    palette.sidebar_row_selected = at_least(palette.sidebar_row_selected, sidebar, hover * STEP);
+    palette.accent = at_least(palette.accent, page, HOVER_STRENGTH);
+    let open = strength(palette.sidebar_row_active, sidebar).max(strength(palette.accent, page));
+    palette.chosen = at_least(palette.chosen, page, open * STEP);
 }
 
 /// The least contrast of a switch's track with what it stands on (WCAG 1.4.11, a control).
@@ -548,7 +774,8 @@ mod tests {
         let one = parse_family(ONE).expect("parses");
         assert_eq!(
             theme(&one, "One Dark").palette.muted_foreground.hex(),
-            "#a9afbc"
+            // Lightened only as far as 4.5:1 on a hovered menu row needs (CP12.7).
+            "#b4b9c4"
         );
         // Equal, but no muted icon colour to fall back on: left as the theme wrote it.
         let json = r##"{"name": "Flat", "themes": [{"name": "Flat", "appearance": "dark",

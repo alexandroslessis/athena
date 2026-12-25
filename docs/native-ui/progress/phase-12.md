@@ -1027,3 +1027,179 @@ Go on with a subagent that has ended:
 How it looks:
 
 20. Go through 2, 7, 10, 11, 13 and 18 in both themes, with the window and the panel at their narrowest: nothing is cut without an ellipsis, overlaps or is out of line.
+
+## CP12.7 — Sidebar, title bar, text weights, the contrast check
+
+Model: Sonnet 5.6, effort high (subagent)
+
+### What changed
+
+1. **Weights.** `design/tokens.rs` has `weight_medium()` (`TextWeight`): weight 500 of Inter's variable build (the same 4.001, from the `cosmic-text` crate; DirectWrite names it "Inter Variable Text"), which is the
+   family of the whole interface, upright and italic, so every weight is really drawn (see the review). Titles of threads that stand out, buttons, badges, chips, menu rows, palette and finder titles, branch names, model and effort rows, select options and row labels use it; every
+   `FontWeight::MEDIUM` but those of the diff page went through it. Answers and messages stay Regular. Semibold is now a true 600 (the static files drew it as Bold).
+2. **No project (flaw 10).** One sign, `no_project_sign` (the speech bubble), in the folder header, pinned rows and the title bar.
+3. **Title bar (flaw 11).** The model chip is gone, and with it `HeaderInfo`'s model and provider. The message box names the model.
+4. **`-0` (flaw 15).** `count_ink`: a count of none is grey in the header, the tool cards, the changes tooltip and the details card.
+5. **States (flaws 32, 33).** New token `chosen`: a selected ghost or outline button, the chosen part of a choice and of the mode control. Dark `accent` and open row are stronger, the light open row is grey
+   (it was white, fainter than a hovered row). Hover < open < chosen holds in every shipped theme (tested); Zed themes whose own colours are too faint get washes of their text (`state_steps`). The parts of a
+   choice that are not chosen are muted.
+6. **Flaws 34 to 36.** A tab cut at an edge of the bar fades out there. An empty group says "All threads are pinned" when they are (it never could), else "No threads yet"; the sidebar stories are 680 px high so
+   "No project" is inside them. Signs are the first two letters, or the first of two words (AT, SR); a new project without a name shows a folder in its colour, not the letters of "Project".
+7. **Sidebar.** Times, statuses, chevrons and the hovered row's last button share one right edge (tested at 256 and 208 px). A title keeps 48 px; where a pin, a count and a status word leave no room, the word
+   wraps out of sight and the status icon stays. The space between groups is t3code's already.
+8. **Contrast (item 6).** `theme/contrast_tests.rs`, with the unit tests: text 4.5:1 and controls 3:1 on every surface, both default palettes and the shipped Zed themes; `ALLOWED` lists what stays, with the
+   reason (input borders, the chosen, open and hover washes, the navigator's marks); a stale entry fails.
+   - Defaults: light muted text `#63636b` (t3code `#71717b`), success `#007352`, warning `#aa4500`, red `#e7000b`; dark red `#dc2626` (white on it 4.8:1).
+   - Zed themes: `legible` in `theme/zed.rs` darkens or lightens each text and control colour only as far as it needs.
+   - Views no longer fade text: the sidebar's pin and notes, dimmed file names, the background line's names, the time beside "Compacted", a stopped subagent's dot, and a message not yet read (a fainter bubble
+     with muted words; "Steer · read at its next step" was 2.3:1).
+
+### Tests
+
+- New: `theme/contrast_tests.rs` (2), `theme/fonts.rs` `medium_is_heavier_than_regular`, `sidebar/tests.rs` (the right edge in every state at 256 and 208 px; an empty group's words).
+- Changed for the new look: the header tests and stories without the model, the ghost button's selected fill, the tooltip's grey `-0`, the token and theme values, the signs' names.
+- **Results:** `cargo build -p athena --all-targets` ok. `cargo test -p athena` (in check.ps1, on the final code): 1,395 passed, 0 failed, 6 ignored. `scripts/native/check.ps1`: build, tests, names and docs ok; snapshots differ (below). `cargo build --workspace` was not run: only `crates/native` changed. Live checks and `a11y-check.ps1` were not run.
+
+### Snapshot differences (not accepted)
+
+202 of 217: the text and colour changes reach almost every story. All in `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\`, as `<name>.diff.png` and `<name>.actual.png`. I did not look at the pictures. Nothing was accepted. A bare name is both `-t3-light` and `-t3-dark`; `build`, `tests`, the names check and the docs check passed.
+
+`app-frame` (t3-light, t3-dark, delta), `app-frame-tabs`, `athena-agents`, `athena-learned`, `athena-memory`, `athena-skills`, `athena-staging`, `badge`, `branch-selector`,
+`button-default`, `button-destructive`, `button-ghost-muted`, `button-ghost`, `button-outline`, `button-sizes`, `composer-agents`, `composer-asks`, `composer-attachments`,
+`composer-commands`, `composer-drop`, `composer-mentions`, `composer-menus`, `composer-models`, `composer-new`, `composer-queue`, `composer-reason`, `composer-skills`,
+`composer-subagent-asks`, `composer`, `context-menus`, `empty-state`, `empty-states`, `file-finder`, `icon-button`, `kbd` (t3-light), `list-row`, `palette`, `panel-diff-divider`,
+`panel-diff`, `panel-files-edit`, `panel-files`, `panel-folders`, `panel-skill`, `panel-subagent`, `panel-subagents-narrow`, `panel-subagents`, `panel`, `project-dialog`, `python-selector`,
+`section-header`, `settings-import`, `settings-modal-narrow`, `settings-modal`, `settings`, `settings-updates`, `sidebar-containers`, `sidebar-corners`,
+`sidebar` (t3-light, t3-dark, delta), `sidebar-more`, `sidebar-remove`, `sidebar-waiting`, `tab-bar`, `thread-activity` (t3-light), `thread-background`, `thread-background-told`,
+`thread-compaction`, `thread` (t3-light, t3-dark, delta), `thread-details-agent`, `thread-details-skills`, `thread-details-subagents`, `thread-details`, `thread-edge`, `thread-edit`,
+`thread-files` (t3-light), `thread-find`, `thread-header`, `thread-live-output` (t3-light), `thread-live`, `thread-loaded`, `thread-navigator`, `thread-now`, `thread-retry`,
+`thread-row-status`, `thread-row`, `thread-skills`, `thread-subagents`, `thread-subagents-waiting`, `thread-timeline`, `thread-tools-agent`, `thread-tools-command`, `thread-tools-edit`,
+`thread-tools-footer`, `thread-tools-group`, `thread-tools-long`, `thread-tools-lookup`, `title-bar`, `toast`, `tokens-swatches` (light, dark), `tool-selection` (t3-light), `tree-menus`,
+`usage`, `welcome`
+
+### For the reviewer
+
+Choices the plan did not settle, or that differ from t3code:
+- **The font files** (changed in the review): the two variable builds in place of four static files, 2.1 MB of fonts in the binary (1.4 MB before this checkpoint; the static Bold stays for the taskbar badge).
+- **The themes' colours are changed** where they were under 4.5:1 (Ayu most). The other way would be a long list of exceptions.
+- **Flaw 34 is a fade, not "…"**: the tabs scroll, so a cut tab is not shortened text.
+- **The status word goes** (icon alone) on a narrow row with a pin and a count; t3code keeps the word and cuts the title.
+- Flaw 35 as pictured was the row cut off at the bottom of the story: the app only lists "No project" when a thread is in it.
+- The nav marks at 25% and the input borders are on the list, not fixed; say if one should be.
+
+To look at:
+- Every snapshot with text changes: Medium is wider than what drew before (Regular), so look for new cuts at the narrow widths.
+- The dark theme's washes are stronger everywhere `accent` is used.
+- The diff page keeps `FontWeight::MEDIUM` (out of scope), so it draws as before.
+
+### Checklist for the user
+
+1. Sidebar, both themes: point at a row, open a thread, pin one. The pointed row is faint, the open one stronger; times and statuses end where the folders' arrows do.
+2. Make the sidebar as narrow as it goes with a pinned thread that has subagents: its status is an icon, the title still shows a few letters.
+3. A project's sign is two letters (AT). "No project" has a speech bubble in the sidebar and in the title bar.
+4. The title bar no longer names the model; the message box does. A file count of `-0` is grey.
+5. Settings ▸ General: the chosen part of a two or three way choice stands out, in both themes.
+6. Open more tabs than fit: the cut one fades at the edge, on the left too once scrolled.
+7. Thread titles, buttons and menu rows are a little heavier than the answers.
+8. Switch to Ayu Light: the yellow and grey texts are darker and readable.
+
+### Visual check (Sonnet 5.6)
+
+202 images: 182 expected, 20 unexpected. "Expected" sets flaw 1 aside, which touches nearly every story. Where only the theme differs (most thread, tool-card and panel states) some light twins and repeated states were not opened; every story was.
+
+Unexpected, one line per image (x positions are in the image's own pixels):
+
+- `composer-models-t3-dark`: unexpected — narrow state (x≈7600–8200): "fixture-mo..." on rows 1 and 3 (was "fixture-model") with free room before "Model default"; "fixture-model-with..." cut earlier than before.
+- `composer-models-t3-light`: unexpected — the same.
+- `composer-attachments-t3-dark`: unexpected — narrow state (last): model button "fixture-mod..." (was "fixture-model...").
+- `composer-attachments-t3-light`: unexpected — the same.
+- `composer-mentions-t3-dark`: unexpected — narrow state: "fixture-mod..." (was "fixture-model...").
+- `composer-mentions-t3-light`: unexpected — the same.
+- `composer-skills-t3-dark`: unexpected — narrow state: "fixture-mod..." (was "fixture-model...").
+- `composer-skills-t3-light`: unexpected — the same.
+- `python-selector-t3-dark`: unexpected — states 3: "Suggested: P...  7 (athena; uv)" (was "Suggested: Pyth...7"), with a hole before "7".
+- `python-selector-t3-light`: unexpected — the same.
+- `settings-t3-light`: unexpected — "Saved" (Budget and Maintenance states) is pale green #00bc7d on white, about 2.4:1.
+- `composer-agents-t3-light`: unexpected — open menu: "Its model sonnet is not set up here." is amber #fe9a00 on white, about 2.1:1.
+- `button-destructive-t3-dark`: unexpected — the third state (#cc3b3b) is lighter than the hovered one (#c62222): the steps go back.
+- `button-destructive-t3-light`: unexpected — hover (#e91923) can hardly be told from rest (#e7000b).
+- `thread-loaded-t3-dark`: unexpected — the skill links sit about 2 px higher than "Skills loaded:" (were level).
+- `thread-loaded-t3-light`: unexpected — the same.
+- `thread-skills-t3-dark`: unexpected — the skill chips in the bubbles are off the baseline of the words around them.
+- `thread-skills-t3-light`: unexpected — the same.
+- `thread-header-t3-dark`: unexpected — "athena /" and "structure /" sit about 2 px lower than the title.
+- `thread-header-t3-light`: unexpected — the same.
+
+Expected, by story group:
+
+- `sidebar`, `sidebar-containers`, `sidebar-corners`, `sidebar-more`, `sidebar-remove`, `sidebar-waiting`: expected — right edges line up, two-letter signs, speech bubble, open row stronger than hovered in both themes.
+- `title-bar`, `app-frame`, `app-frame-tabs`: expected — no model chip.
+- `thread-row`, `thread-row-status`, `list-row`, `section-header`, `badge`, `kbd`, `tool-selection`: expected.
+- `button-default`, `button-ghost`, `button-ghost-muted`, `button-outline`, `button-sizes`, `icon-button`: expected — steps grow.
+- `tab-bar`, `panel`: expected — the cut tab fades (flaw 34).
+- `panel-files`, `panel-files-edit`, `panel-folders`, `panel-skill`, `panel-subagent`, `panel-subagents`, `panel-subagents-narrow`, `panel-diff`, `panel-diff-divider`: expected.
+- `composer`, `composer-new`, `composer-asks`, `composer-subagent-asks`, `composer-reason`, `composer-queue`, `composer-menus`, `composer-commands`, `composer-drop`, `composer-agents-t3-dark`: expected.
+- `thread`, `thread-activity`, `thread-background`, `thread-background-told`, `thread-compaction`, `thread-edge`, `thread-edit`, `thread-files`, `thread-find`, `thread-live`, `thread-live-output`, `thread-navigator`, `thread-now`, `thread-retry`, `thread-subagents`, `thread-subagents-waiting`, `thread-timeline`: expected.
+- `thread-tools-agent`, `-command`, `-edit`, `-footer`, `-group`, `-long`, `-lookup`; `thread-details`, `-agent`, `-skills`, `-subagents`: expected — `-0` grey.
+- `settings-t3-dark`, `settings-import`, `settings-modal`, `settings-modal-narrow`, `settings-updates`, `usage`, `welcome`: expected — the chosen part stands out.
+- `athena-agents`, `athena-learned`, `athena-memory`, `athena-skills`, `athena-staging`: expected.
+- `branch-selector`, `project-dialog`, `file-finder`, `palette`, `toast`, `context-menus`, `tree-menus`, `empty-state`, `empty-states`, `tokens-swatches`: expected.
+
+Flaws (CP12.7):
+
+1. **Two typefaces in one line, in every story with text.** Medium draws in Inter Variable; everything else in the stories draws in Segoe UI. Seen as baselines that differ (header, skill links), a row title that changes face when its thread is opened or unread, and titles beside summaries, labels beside descriptions. Likely cause (from reading the code, not run): the app wraps its window in gpui-component's `Root`, which applies the theme's Inter (app.rs), and the snapshot window does not (gallery/mod.rs `open_story`), so the app may look consistent while the baselines do not. Check this in our own build before accepting any snapshot.
+2. Medium widens text enough to cut more: the narrow composer's model button and model picker rows, the Python row of the details card (and one long row title, "decide..." for "decided...").
+3. Settings "Saved" and other row results use `palette.success` and `palette.error` as text ink (settings/render.rs, about line 938), not the `_foreground` colours the contrast work solved.
+4. The agent menu's "model is not set up" note uses `palette.warning` as text ink (thread/composer/view.rs, about line 2495). The contrast test does not see either use.
+5. The destructive button's hover and third state do not grow in strength in either theme.
+6. Minor, not measured by the test as far as seen: the light theme's bright marks used as the only sign (green check, amber dot, about 2.1–2.5:1, under 3:1).
+
+Outside CP12.7:
+
+- CP12.9: the narrow composer hint is cut ("type a message to queu", flaw 20); "openrouter…" (flaw 51); raw backticks in "Deletes the `build` folder", and "31 more lines" beside "more … is left out than is counted here" (flaw 48).
+- CP12.10: menu icons nearly touch their words (context, tree, project and "Open in" menus; flaw 22).
+- CP12.11: the sidebar's rename field has its text on the left border (`sidebar-more`, state 3); "Color" (flaw 67); the "secondary" badge's ground is almost invisible; the welcome page breaks "/v1" as "/" + "v1"; a middle-cut folder path in Import leaves an odd gap; the drop card wraps "thread's / folder."; "2 subagents need input" beside a button "Open approval".
+
+### Review (Sonnet 5.6)
+
+**The two typefaces.** The gallery draws a story without Kit's `Root`, which is what names Inter in the app's window, so
+everything in a snapshot was the system's font (Segoe) except what named a family itself, as Medium did. The running app
+was in Inter, but for the two drag previews (a sidebar row, a tab), which GPUI draws outside `Root`; and Medium and the
+rest were two builds of Inter there. Fixed: the interface is one variable family at every weight (measured: Regular and
+Italic are as wide as the static files were), the story cell names the font and sets the rem (`Root`'s 14 px; stories
+had 16, so rem spacing was 14 % wider than the app's), and the drag previews name the font. A test holds the story to
+the app's font and rem. Our own fixture instance was captured: Inter throughout.
+
+**Also found and fixed**
+- Bright status colours as text or as the only mark ("Saved", the agent's "not set up" note, errors, dots, check marks,
+  toast icons; the new dark red was 4.1:1 as text): all take the `_foreground` colours. The palette check cannot see
+  this, so a test reads the views (`BRIGHT_FILLS` in `theme/contrast_tests.rs`); the status words are also checked on
+  the composer, code and muted surfaces, for the Zed themes' solver too.
+- The destructive button's hover and pressed fills grow darker in both themes.
+- The tab bar's right fade lay over the last tab when nothing was cut.
+- The narrow models card cut "fixture-model" by 3 px (Medium): the effort's button now ends where "Start" does.
+- The Python row is cut at its end, not in the middle ("Suggested: P…  7 (athena; uv)").
+- Docs: fonts (notices, `vendor/SOURCES.md`, PITFALLS), FEATURES, TESTING.
+
+**The user's answers** (to the orchestrator): keep the colour changes to the Zed themes; input borders and the 25 %
+navigator marks stay below 3:1, on the list; a cut tab keeps the fade, not "…".
+
+**Left**
+- CP12.8: the Python row still leads with "Suggested:" (step 3 rewrites it); "Details: no room"; the details card cuts
+  "Uncommitted" ("Uncommit...") beside four-digit line counts.
+- CP12.9: in a 352 px composer the mode's name "Auto" goes although there is room (`LABEL_MIN`, 36 px, is wider than
+  the name, so the least shrink wraps it away), and the model's name is cut for the room that is left ("fixture-mod…",
+  a letter or two earlier in Medium). `MiddleTruncate` leaves a gap between the ellipsis and the tail. The placeholder
+  "Answer above, or type a message to queue" is cut there with no ellipsis.
+- CP12.10, CP12.11: the visual check's lines above stand (menu icon gaps are smaller still at the app's own rem).
+- CP12.11: a settings page scrolled down passes under the modal's close button; adding a Python environment, the
+  Subproject scope's sentence is cut ("...you're current...").
+  Cuts like these three were in the app all along; the stories show them now that they draw in the app's font.
+- The contrast check is of the palettes: the syntax colours of code (Delta's comments are faint) and the diff page's
+  colours are not in it; a theme's syntax colours are its own. A file the tree dims (ignored) has its icon at 60 %.
+
+**Tests:** `cargo test -p athena`: 1397 passed, 0 failed, 6 ignored. `cargo build --workspace --locked`: clean.
+`scripts/native/check.ps1 -Update`: all ok, names and docs checks included; 215 baselines replaced (all but the two
+button-states images, mostly by the font). Against the renders looked at before accepting, only the models card and
+Python selector images differ (the two last fixes). `scripts/native/a11y-check.ps1` on our own instance: ok.
+

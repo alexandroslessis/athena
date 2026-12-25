@@ -21,8 +21,9 @@
 //! (the model in medium weight, the effort muted). Reference: `subagents-*.png`. Gallery stories:
 //! `panel-subagent`, `panel-subagents-narrow`.
 
+use crate::design::tokens::TextWeight as _;
 use gpui_kit::{
-    AnyElement, App, Context, Focusable as _, FontWeight, InteractiveElement as _, IntoElement as _,
+    AnyElement, App, Context, Focusable as _, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, Styled as _, Window,
     assets::IconName, component::Size as KitSize, div, prelude::FluentBuilder as _, px,
 };
@@ -68,7 +69,7 @@ pub(crate) fn runs_on(model: &str, effort: &str, palette: &Palette) -> AnyElemen
             div()
                 .min_w_0()
                 .truncate()
-                .font_weight(FontWeight::MEDIUM)
+                .weight_medium()
                 .text_color(palette.foreground.hsla())
                 .child(model),
         )
@@ -187,7 +188,7 @@ impl ComposerView {
                     .pb(px(8.))
                     .text_size(text::XS.size())
                     .line_height(text::XS.line_height())
-                    .text_color(palette.destructive.hsla())
+                    .text_color(palette.destructive_foreground.hsla())
                     // A path stands on a line of its own.
                     .children(why.lines().map(|line| div().child(line.to_string())))
                     .probe_text(why.replace('\n', " "))

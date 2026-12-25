@@ -323,9 +323,6 @@ pub fn thousands(n: u64) -> String {
 pub struct HeaderInfo {
     /// The folder the thread works in (the store's `cwd`).
     pub cwd: String,
-    /// The model the thread talks to, as stored, and its endpoint by name (empty: none chosen).
-    pub model: String,
-    pub provider: String,
     /// The thread is in the archive (the list leaves archived threads out, so only a thread
     /// archived from elsewhere while it is open shows it).
     pub archived: bool,
@@ -341,22 +338,6 @@ pub struct ThreadAgent {
     pub description: String,
     /// The file it was read from.
     pub file: String,
-}
-
-impl HeaderInfo {
-    /// The model's name for the chip: the stored model, or `None` when none is set.
-    pub fn model_label(&self) -> Option<&str> {
-        Some(self.model.trim()).filter(|m| !m.is_empty())
-    }
-
-    /// The model chip's tooltip.
-    pub fn model_tooltip(&self) -> String {
-        let model = self.model_label().unwrap_or("none");
-        match self.provider.trim() {
-            "" => format!("Model: {model}"),
-            provider => format!("Model: {model} · endpoint {provider}"),
-        }
-    }
 }
 
 /// A saved conversation, ready for the save dialog.
@@ -501,37 +482,30 @@ pub fn menu_entries(state: &MenuState) -> Vec<MenuEntry> {
     entries
 }
 
-/// How many breadcrumb chips fit: the header shows what it has room for, most useful first.
-/// `room` is the width the header may use, in logical pixels.
+/// Which breadcrumb chips fit: `room` is the width the header may use, in logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chips {
     pub git: bool,
-    pub model: bool,
 }
 
-/// Below [`GIT_ROOM`] the branch chip would take the title's width; below [`MODEL_ROOM`] the
-/// model's would.
+/// Below this the branch chip would take the title's width.
 pub const GIT_ROOM: f32 = 380.;
-pub const MODEL_ROOM: f32 = 560.;
 
 /// The widest the git chip gets (it never shrinks below its content: icon, arrows, counts and the
-/// branch, the branch cut in the middle past 160 px), and the least the model chip keeps.
+/// branch, the branch cut in the middle past 160 px).
 pub const GIT_CHIP_MAX: f32 = 220.;
-pub const MODEL_CHIP_MIN: f32 = 56.;
 
 impl Chips {
     /// The width the shown chips may hold on to when the bar is short: the title's claim
     /// ([`title_min_width`]) is a share of what is left.
     pub fn reserved(&self) -> f32 {
         f32::from(u8::from(self.git)) * GIT_CHIP_MAX
-            + f32::from(u8::from(self.model)) * MODEL_CHIP_MIN
     }
 
     /// The chips that fit in `room` pixels.
     pub fn for_room(room: f32) -> Self {
         Self {
             git: room >= GIT_ROOM,
-            model: room >= MODEL_ROOM,
         }
     }
 }
@@ -691,27 +665,6 @@ mod tests {
     }
 
     #[core::prelude::v1::test]
-    fn the_model_chip_names_the_model_and_its_endpoint() {
-        let mut info = HeaderInfo {
-            cwd: "C:/work".into(),
-            model: "openrouter/free".into(),
-            provider: "openrouter".into(),
-            archived: false,
-            git: GitState::NoRepo,
-            agent: None,
-        };
-        assert_eq!(info.model_label(), Some("openrouter/free"));
-        assert_eq!(
-            info.model_tooltip(),
-            "Model: openrouter/free · endpoint openrouter"
-        );
-        info.model = "  ".into();
-        info.provider = String::new();
-        assert_eq!(info.model_label(), None);
-        assert_eq!(info.model_tooltip(), "Model: none");
-    }
-
-    #[core::prelude::v1::test]
     fn committing_a_title_follows_t3codes_rules() {
         assert_eq!(
             rename_outcome("New name", "Old"),
@@ -804,9 +757,8 @@ mod tests {
         assert_eq!(title_min_width(&long, 400.), 160.);
         assert_eq!(title_min_width(&long, 2000.), 240.);
         assert_eq!(title_min_width(&long, f32::INFINITY), 240.);
-        // The chips' hold comes off the room first.
-        let both = Chips::for_room(MODEL_ROOM);
-        assert_eq!(both.reserved(), GIT_CHIP_MAX + MODEL_CHIP_MIN);
+        // The git chip's hold comes off the room first.
+        assert_eq!(Chips::for_room(GIT_ROOM).reserved(), GIT_CHIP_MAX);
         assert_eq!(Chips::for_room(0.).reserved(), 0.);
         // A tiny room: never under 40 px.
         assert_eq!(title_min_width(&long, 50.), TITLE_MIN);
@@ -815,26 +767,7 @@ mod tests {
 
     #[core::prelude::v1::test]
     fn chips_leave_when_the_room_is_short() {
-        assert_eq!(
-            Chips::for_room(100.),
-            Chips {
-                git: false,
-                model: false
-            }
-        );
-        assert_eq!(
-            Chips::for_room(GIT_ROOM),
-            Chips {
-                git: true,
-                model: false
-            }
-        );
-        assert_eq!(
-            Chips::for_room(MODEL_ROOM),
-            Chips {
-                git: true,
-                model: true
-            }
-        );
+        assert_eq!(Chips::for_room(100.), Chips { git: false });
+        assert_eq!(Chips::for_room(GIT_ROOM), Chips { git: true });
     }
 }

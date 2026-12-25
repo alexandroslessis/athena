@@ -12,8 +12,9 @@
 //! 14 px tick, a cross, a stop sign or the ring). The icon's place is the conversation's own
 //! ([`super::edge`]).
 
+use crate::design::tokens::TextWeight as _;
 use gpui_kit::{
-    AnyElement, App, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement as _,
+    AnyElement, App, Entity, Hsla, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     assets::IconName, div, prelude::FluentBuilder as _, px, relative,
 };
@@ -64,11 +65,11 @@ impl Look {
     /// The colour of its dot.
     pub fn dot(self, palette: &Palette) -> Hsla {
         match self {
-            Look::Running => palette.info.hsla(),
-            Look::Waiting => palette.warning.hsla(),
-            Look::Done => palette.success.hsla(),
-            Look::Failed => palette.destructive.hsla(),
-            Look::Stopped => palette.muted_foreground.hsla().opacity(0.6),
+            Look::Running => palette.info_foreground.hsla(),
+            Look::Waiting => palette.warning_foreground.hsla(),
+            Look::Done => palette.success_foreground.hsla(),
+            Look::Failed => palette.destructive_foreground.hsla(),
+            Look::Stopped => palette.muted_foreground.hsla(),
         }
     }
 
@@ -109,7 +110,7 @@ fn preview(child: &Child, look: Look, now_ms: i64, palette: &Palette) -> Option<
         Look::Waiting => (look.word().to_string(), warning),
         // Its failed request waits or is tried again (CP11.14).
         Look::Running => (super::retry::subtask_line(task.retry.as_ref()?, now_ms), warning),
-        Look::Failed => (tools::first_line(task.why()?), palette.destructive.hsla()),
+        Look::Failed => (tools::first_line(task.why()?), palette.destructive_foreground.hsla()),
         Look::Done | Look::Stopped => {
             (child.run.preview(task)?, palette.muted_foreground.hsla())
         }
@@ -204,7 +205,7 @@ fn line(
                 // A long title leaves room for what follows it.
                 .when(preview.is_some(), |d| d.max_w(relative(0.6)))
                 .truncate()
-                .font_weight(FontWeight::MEDIUM)
+                .weight_medium()
                 .text_color(palette.foreground.hsla())
                 .child(name.clone())
                 .probe_text(name),
@@ -234,7 +235,7 @@ fn line(
                     d.child(
                         div()
                             .when(look == Look::Failed, |d| {
-                                d.text_color(palette.destructive.hsla())
+                                d.text_color(palette.destructive_foreground.hsla())
                             })
                             .child(word),
                     )
@@ -258,8 +259,8 @@ fn line(
                         .into_any_element(),
                     // Nothing turns while it waits.
                     Look::Waiting => dot(look, 8., &palette),
-                    Look::Done => mark(IconName::Check, palette.success.hsla()),
-                    Look::Failed => mark(IconName::X, palette.destructive.hsla()),
+                    Look::Done => mark(IconName::Check, palette.success_foreground.hsla()),
+                    Look::Failed => mark(IconName::X, palette.destructive_foreground.hsla()),
                     Look::Stopped => mark(IconName::CircleStop, palette.icon_muted.hsla()),
                 })
                 .probe(),

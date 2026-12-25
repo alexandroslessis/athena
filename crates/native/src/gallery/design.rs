@@ -591,7 +591,8 @@ mod tests {
                     }
                     // Held down: a step past the hover (CP8.6, [18]).
                     "pressed" => {
-                        let held = crate::design::button::pressed_fill(
+                        let held = crate::design::button::held_fill(
+                            variant,
                             colors.hover_background,
                             colors.hover_foreground,
                             palette,
@@ -641,7 +642,7 @@ mod tests {
     }
 
     #[core::prelude::v1::test]
-    fn the_ghost_icon_button_hovers_and_selects_with_the_accent() {
+    fn the_ghost_icon_button_hovers_with_the_accent_and_is_chosen_more_strongly() {
         each_state(&ICON_BUTTON, |state, layout, check, _, palette| {
             check.no_overflow("button");
             let bounds = layout.bounds("button");
@@ -653,8 +654,11 @@ mod tests {
                 "normal" | "focused" => {
                     check.background("button", color(Color::rgba(0)));
                 }
-                "hover" | "selected" => {
+                "hover" => {
                     check.background("button", color(palette.accent));
+                }
+                "selected" => {
+                    check.background("button", color(palette.chosen));
                 }
                 "disabled" => {
                     check.state("button", None, None, Some(true));
@@ -948,7 +952,7 @@ mod tests {
                         }
                     }
                     "ended" => {
-                        check.text_color(&preview(1), color(palette.destructive));
+                        check.text_color(&preview(1), color(palette.destructive_foreground));
                     }
                     "hover" => {
                         let line = crate::gallery::thread::SUBAGENT_HOVERED;

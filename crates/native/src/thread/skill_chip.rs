@@ -14,10 +14,11 @@
 //! name in the accent ink, medium weight, no fill, in the composer and in the sent message). The
 //! "Skill loaded" line is this app's own: t3code shows no such line.
 
+use crate::design::tokens::TextWeight as _;
 use std::ops::Range;
 
 use gpui_kit::{
-    AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
     assets::IconName,
     base::text::{InlineElement, InlineRenderContext},
@@ -223,7 +224,7 @@ pub fn loaded_line(key: u64, names: &[SharedString], cx: &App) -> Stateful<Div> 
             .px(px(1.))
             .rounded(radius::SM)
             .text_color(ink)
-            .font_weight(FontWeight::MEDIUM)
+            .weight_medium()
             .hover(move |s| s.bg(ink.opacity(0.12)))
             .on_click(move |_, window, cx| {
                 window.dispatch_action(

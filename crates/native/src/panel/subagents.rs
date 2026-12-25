@@ -30,12 +30,13 @@
 //! border-b pl-2 pr-1.5 gap-1.5`, the arrow back, the icon, the title in `text-xs` medium, the state
 //! and time, Stop). References: `subagents-*.png`. Gallery stories: `panel-subagents-*`.
 
+use crate::design::tokens::TextWeight as _;
 use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Task,
     Window,
     assets::IconName,
@@ -559,7 +560,7 @@ impl SubagentsPanel {
         let word = match look {
             Look::Running => palette.info_foreground.hsla(),
             Look::Waiting => palette.warning_foreground.hsla(),
-            Look::Failed => palette.destructive.hsla(),
+            Look::Failed => palette.destructive_foreground.hsla(),
             Look::Done | Look::Stopped => palette.muted_foreground.hsla(),
         };
         let stop = can_stop(child).then(|| {
@@ -593,7 +594,7 @@ impl SubagentsPanel {
                         .truncate()
                         .text_size(text::XS.size())
                         .line_height(text::XS.line_height())
-                        .font_weight(FontWeight::MEDIUM)
+                        .weight_medium()
                         .text_color(palette.foreground.hsla())
                         .tip({
                             let name = name.clone();
@@ -799,7 +800,7 @@ fn row(
     let word = (look != Look::Done).then_some((look.word(), match look {
         Look::Running => palette.info_foreground.hsla(),
         Look::Waiting => palette.warning_foreground.hsla(),
-        Look::Failed => palette.destructive.hsla(),
+        Look::Failed => palette.destructive_foreground.hsla(),
         Look::Done | Look::Stopped => muted,
     }));
     let time = elapsed(task, now_ms);
@@ -866,7 +867,7 @@ fn row(
                                 .truncate()
                                 .text_size(text::SM.size())
                                 .line_height(text::SM.line_height())
-                                .font_weight(FontWeight::MEDIUM)
+                                .weight_medium()
                                 .text_color(palette.foreground.hsla())
                                 .child(name.clone())
                                 .probe_text(name),
@@ -915,7 +916,7 @@ fn row(
                                 .min_w_0()
                                 .truncate()
                                 .when(failed, |d| {
-                                    d.text_color(palette.destructive.hsla().opacity(0.9))
+                                    d.text_color(palette.destructive_foreground.hsla())
                                 })
                                 .child(match model.is_empty() {
                                     true => preview.clone(),

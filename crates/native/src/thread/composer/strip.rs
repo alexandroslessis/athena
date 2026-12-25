@@ -10,8 +10,9 @@
 //! screenshots: `app-hover_reply_closeup-dark.png` (the thumbnails of a sent message); the strip
 //! and the chip have no capture in `docs/native-ui/reference/t3code/`, see its README.
 
+use crate::design::tokens::TextWeight as _;
 use gpui_kit::{
-    AnyElement, Context, Div, ElementId, FontWeight, Hsla, ImageSource, InteractiveElement as _,
+    AnyElement, Context, Div, ElementId, Hsla, ImageSource, InteractiveElement as _,
     IntoElement, ObjectFit, ParentElement as _, Pixels, SharedString,
     StatefulInteractiveElement as _, Styled as _,
     StyledImage as _, Window,
@@ -282,7 +283,7 @@ pub fn chip_body(kind: ChipKind, label: SharedString, line: Pixels, ink: Hsla) -
         .gap(px(3.))
         .h(line)
         .text_color(ink)
-        .font_weight(FontWeight::MEDIUM)
+        .weight_medium()
         .child(
             div()
                 .flex_shrink_0()

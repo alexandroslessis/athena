@@ -13,6 +13,7 @@
 //!
 //! Not copied: the backdrop blur.
 
+use crate::design::tokens::TextWeight as _;
 use gpui_kit::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement, RenderOnce, SharedString,
     StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
@@ -134,7 +135,7 @@ impl RenderOnce for Panel {
                         .border_b_1()
                         .border_color(palette.border.hsla())
                         .text_size(text::SM.size())
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .weight_medium()
                         .when_some(self.title, |h, title| {
                             h.child(
                                 div()

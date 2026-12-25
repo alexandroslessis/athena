@@ -10,7 +10,8 @@ several, sometimes none.
 
 **To add a project:** press **New project** (the folder icon at the top of the sidebar). Give it a
 **Name**, choose an **Icon** (a glyph, **Choose picture…** for an image of your own, or
-**Monogram**), and press **Add folder…** under **Folders** for each folder it covers. The first
+**Monogram**: the first two letters of the name, or the first letter of each of its first two
+words), and press **Add folder…** under **Folders** for each folder it covers. The first
 folder is the **Primary** one: new threads start there (**Make primary** changes it). Press
 **Create**.
 
@@ -148,7 +149,7 @@ double-click the title to rename it. The menu (also a right click there) has **R
   thread again. Everything above it is still there for you; only the model reads the summary
   instead.
 - **Thread details:** the first button of the title bar (**Toggle thread details**) shows a card
-  with the thread's folder, branch, model, and **Open in** to open the
+  with the thread's folder, branch and **Open in** to open the
   folder in your editor (`Ctrl+O`). The arrow beside it lists every editor found on this PC and
   File Explorer, to open the folder in another one this once (see
   [Your editor](panes.md#your-editor)). Each editor is shown with its logo; one without a logo has

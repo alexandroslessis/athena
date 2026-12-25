@@ -45,6 +45,7 @@
 //! 46rem`). References: `app-thread-dark.png` (the thread), `app-hover_reply_closeup-dark.png`
 //! (the reply's hover footer: copy, time), `app-codeblock_closeup-dark.png` (code).
 
+use crate::design::tokens::TextWeight as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     MouseDownEvent,
@@ -759,7 +760,7 @@ impl ThreadView {
                         .child(
                             div()
                                 .id("nav-card-title")
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                .weight_medium()
                                 .text_color(palette.popover_foreground.hsla())
                                 .truncate()
                                 .child(title)
@@ -1791,7 +1792,7 @@ fn notice_row(
 ) -> AnyElement {
     let palette = cx.design_theme().palette;
     let color = if error {
-        palette.destructive
+        palette.destructive_foreground
     } else {
         palette.muted_foreground
     };
@@ -1965,7 +1966,7 @@ fn compaction_row(
                 )
                 .child(label)
                 .when_some(time, |d, time| {
-                    d.child(div().opacity(0.7).child(format!("\u{00B7} {time}")))
+                    d.child(div().child(format!("\u{00B7} {time}")))
                 })
                 .probe(),
         )

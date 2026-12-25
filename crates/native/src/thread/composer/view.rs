@@ -50,6 +50,7 @@
 //! meter is not here: it moved to the
 //! thread details card, as in t3code (CP8.2, [`crate::thread::details`]).
 
+use crate::design::tokens::TextWeight as _;
 use crate::design::menu;
 use crate::menu::FieldMenu as _;
 use std::cell::Cell;
@@ -2270,7 +2271,7 @@ impl ComposerView {
                 } else {
                     palette.muted_foreground.hsla()
                 })
-                .when(selected, |d| d.bg(palette.input.hsla().opacity(0.72)))
+                .when(selected, |d| d.bg(palette.chosen.hsla()))
                 .when(!selected, |d| {
                     d.hover(|s| {
                         s.bg(palette.accent.hsla())
@@ -2318,7 +2319,7 @@ impl ComposerView {
             .child(
                 div()
                     .text_size(text::XS.size())
-                    .font_weight(FontWeight::MEDIUM)
+                    .weight_medium()
                     .text_color(palette.muted_foreground.hsla())
                     .child("Permissions"),
             )
@@ -2339,6 +2340,7 @@ impl ComposerView {
                     .child(
                         div()
                             .id("mode-name")
+                            .weight_medium()
                             .text_size(text::SM.size())
                             .text_color(if shown == current {
                                 palette.foreground.hsla()
@@ -2462,6 +2464,7 @@ impl ComposerView {
                                             .min_w_0()
                                             .truncate()
                                             .text_size(text::SM.size())
+                                            .weight_medium()
                                             .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
                                             .child(SharedString::from(title)),
                                     )
@@ -2489,7 +2492,7 @@ impl ComposerView {
                                     div()
                                         .truncate()
                                         .text_size(text::XS.size())
-                                        .text_color(palette.warning.hsla())
+                                        .text_color(palette.warning_foreground.hsla())
                                         .child(SharedString::from(missing)),
                                 )
                             }),
@@ -2532,7 +2535,7 @@ impl ComposerView {
                     .px(px(8.))
                     .pt(px(4.))
                     .text_size(text::XS.size())
-                    .font_weight(FontWeight::MEDIUM)
+                    .weight_medium()
                     .text_color(palette.muted_foreground.hsla())
                     .child("Agent"),
             )
@@ -2682,6 +2685,7 @@ impl ComposerView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .weight_medium()
                             .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
                             .child(SharedString::from(model)),
                     )
@@ -2715,6 +2719,7 @@ impl ComposerView {
                 .rounded(menu::LIST.row_radius())
                 .cursor_pointer()
                 .text_size(text::SM.size())
+                .weight_medium()
                 .text_color(palette.foreground.hsla())
                 .hover(|s| s.bg(palette.accent.hsla()))
                 .on_click(move |_, window, cx| {
@@ -2900,6 +2905,7 @@ fn chip(
         .overflow_hidden()
         .rounded(radius::MD)
         .text_size(text::SM.size())
+        .weight_medium()
         .text_color(fg)
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
         .styles(move |s| s.selected(move |s| s.bg(hover_bg).text_color(hover_fg)))

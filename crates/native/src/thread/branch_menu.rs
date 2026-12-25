@@ -14,6 +14,7 @@
 //!
 //! t3code: none (the look of the composer's menus, [`crate::design::menu`]).
 
+use crate::design::tokens::TextWeight as _;
 use std::sync::Arc;
 
 use athena_core::git::{Branch, Branches, DeleteError};
@@ -493,6 +494,7 @@ impl BranchMenu {
                         div()
                             .id("branch-name")
                             .flex()
+                            .weight_medium()
                             .min_w_0()
                             .text_size(text::SM.size())
                             .line_height(text::SM.line_height())

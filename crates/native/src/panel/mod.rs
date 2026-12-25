@@ -62,12 +62,13 @@ pub mod subagents;
 pub mod tree;
 pub mod viewer;
 
+use crate::design::tokens::TextWeight as _;
 use std::collections::HashSet;
 
 use crate::design::tooltip::TipExt as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight,
+    Anchor, AnyElement, App, AppContext as _, Context, Entity, EventEmitter,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window,
     assets::IconName,
@@ -640,11 +641,7 @@ fn tab_strip(
                 .when(split, |d| d.rounded_r_none())
                 .cursor_pointer()
                 .text_size(text::XS.size())
-                .font_weight(if active {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
+                .when(active, |d| d.weight_medium())
                 .text_color(if active {
                     palette.foreground.hsla()
                 } else {
@@ -672,8 +669,8 @@ fn tab_strip(
                             .size(px(6.))
                             .rounded_full()
                             .bg(match activity {
-                                Activity::Running => palette.info.hsla(),
-                                Activity::Waiting => palette.warning.hsla(),
+                                Activity::Running => palette.info_foreground.hsla(),
+                                Activity::Waiting => palette.warning_foreground.hsla(),
                             })
                             .probe(),
                     )

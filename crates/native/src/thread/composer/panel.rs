@@ -45,9 +45,10 @@
 //! drawer sits on (t3code has no capture of a pending approval or question; see
 //! `docs/native-ui/reference/t3code/README.md`).
 
+use crate::design::tokens::TextWeight as _;
 use crate::menu::FieldMenu as _;
 use gpui_kit::{
-    AnyElement, Context, ElementId, Focusable as _, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
+    AnyElement, Context, ElementId, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     assets::IconName,
     component::{
@@ -248,7 +249,7 @@ impl ComposerView {
                     .min_w_0()
                     .text_size(text::SM.size())
                     .line_height(text::SM.line_height())
-                    .font_weight(FontWeight::MEDIUM)
+                    .weight_medium()
                     .child(SharedString::from(title.to_string()))
                     .probe(),
             )
@@ -259,7 +260,7 @@ impl ComposerView {
                         .id("ask-count")
                         .flex_shrink_0()
                         .text_size(text::XS.size())
-                        .font_weight(FontWeight::MEDIUM)
+                        .weight_medium()
                         // The foreground at 80%: muted text on the warning tint read too faint.
                         .text_color(palette.foreground.hsla().opacity(0.8))
                         .child(format!("1 of {count}"))
@@ -296,7 +297,7 @@ impl ComposerView {
                             .text_color(palette.icon_muted.hsla()),
                     ),
                 )
-                .child(div().flex_shrink_0().font_weight(FontWeight::MEDIUM).child(who))
+                .child(div().flex_shrink_0().weight_medium().child(who))
                 .when(!title.is_empty(), |row| {
                     row.child(div().flex_shrink_0().child("\u{b7}"))
                         .child(div().min_w_0().truncate().child(title))
@@ -813,7 +814,7 @@ impl ComposerView {
                             .flex_1()
                             .text_size(text::SM.size())
                             .line_height(text::SM.line_height())
-                            .font_weight(FontWeight::MEDIUM)
+                            .weight_medium()
                             .child(SharedString::from(label.clone())),
                     )
                     .when(ix < 9, |d| {

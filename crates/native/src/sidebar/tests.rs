@@ -22,6 +22,7 @@ use crate::model::{
     fixture::{self, NOW_MS},
 };
 use crate::testing::{Layout, draw, headless_app, layout, open_window};
+use crate::design::tokens::control;
 use crate::theme::ThemeChoice;
 
 struct Rig {
@@ -2647,4 +2648,84 @@ fn a_row_waits_for_its_subagents_after_the_turn() {
     rig.event(subagent("t1", "subagent.complete", "sa-0", true));
     rig.event(rest(Rest::default()));
     assert_ne!(says(&mut rig).as_deref(), Some("Waiting"));
+}
+
+/// CP12.7: every state's right-hand mark (a time, a status, a folder's chevron, a hovered row's
+/// last button) ends on one edge, at the default and the narrowest width, in folders and pinned,
+/// with a long title, a pin and a count of subagents before it.
+#[core::prelude::v1::test]
+fn times_statuses_chevrons_and_buttons_share_one_right_edge_in_every_state() {
+    for width in [256., crate::ui_state::sidebar::MIN] {
+        let mut snapshot = fixture::snapshot();
+        let long = "An extremely long title that cannot possibly fit in a sidebar row";
+        for (ix, thread) in snapshot.threads.iter_mut().enumerate() {
+            thread.title = long.into();
+            match ix {
+                0 => {
+                    thread.pinned = true;
+                    thread.waiting = true;
+                    thread.subagents = 3;
+                }
+                1 => thread.working = true,
+                3 => {
+                    thread.waiting = true;
+                    thread.subagents = 1;
+                }
+                _ => {}
+            }
+        }
+        let mut rig = rig_with(snapshot, (width, 720.), ThemeChoice::T3Dark);
+        let model = rig.model.clone();
+        rig.cx
+            .update(|cx| model.update(cx, |m, cx| m.set_failed("t5", true, cx)));
+        rig.settle();
+        rig.hover("thread-t3");
+        let layout = rig.layout();
+        let right = |name: &str| layout.bounds(name).right().as_f32();
+        let edge = right("chevron-prj_athena");
+        for name in [
+            "status-t1",
+            "status-t2",
+            "status-t4",
+            "status-t5",
+            "chevron-prj_structure",
+        ] {
+            assert!(
+                (right(name) - edge).abs() < 0.6,
+                "{width}: {name} ends at {} and the chevron at {edge}",
+                right(name)
+            );
+        }
+        // The last button of a hovered row: its icon ends where the times do.
+        let button = right("actions-t3/delete") - (control::XS.as_f32() - 14.) / 2.;
+        assert!((button - edge).abs() <= 1.5, "{width}: {button} / {edge}");
+        // A title is never squeezed to nothing.
+        for id in ["t1", "t2", "t4", "t5"] {
+            let title = layout.bounds(&format!("title-{id}")).size.width.as_f32();
+            assert!(title >= 47.5, "{width}: title-{id} is {title} px");
+        }
+        // The status word shows beside its icon where there is room, and wraps out of sight
+        // (not cut) where there is not: pinned, with a pin and a count, at the narrowest.
+        let (status, word) = (layout.bounds("status-t1"), layout.bounds("status-word-t1"));
+        if width < 256. {
+            assert!(word.top() >= status.bottom(), "{width}: {word:?} / {status:?}");
+        } else {
+            assert!(word.bottom() <= status.bottom(), "{width}: {word:?} / {status:?}");
+        }
+    }
+}
+
+/// CP12.7 (flaw 35): an empty group says why it is empty, "All threads are pinned" when its threads
+/// are above, in Pinned (the old condition never said so).
+#[core::prelude::v1::test]
+fn an_empty_group_says_whether_its_threads_are_pinned() {
+    let mut snapshot = fixture::snapshot();
+    for thread in snapshot.threads.iter_mut().filter(|t| t.project == "prj_athena") {
+        thread.pinned = true;
+    }
+    let mut rig = rig_with(snapshot, (256., 900.), ThemeChoice::T3Dark);
+    let layout = rig.layout();
+    let note = |id: &str| layout.get(&format!("empty-{id}")).unwrap().text.clone();
+    assert_eq!(note("prj_athena").as_deref(), Some("All threads are pinned"));
+    assert_eq!(note("prj_docs").as_deref(), Some("No threads yet"));
 }

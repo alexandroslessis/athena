@@ -3,7 +3,9 @@
 //! accessible name) and our tokens. Variants: `default` (the primary colour), `outline`, `ghost`,
 //! `ghost-muted` and `destructive`; sizes `micro` 20, `xs` 24, `sm` 28, `default` 32 and `lg` 36
 //! px high (`IconButton`: the same, square). Every button has a 1 px border (transparent for the
-//! ghosts), so the sizes do not change between variants and states.
+//! ghosts), so the sizes do not change between variants and states. A selected ghost or outline
+//! button (a toggle that is on, the chosen part of a choice, an open menu's) is filled with
+//! `chosen`, a step stronger than the hover (CP12.7; t3code fills both alike).
 //!
 //! t3code: `apps/web/src/components/ui/button.tsx` (`buttonVariants`: variants and size classes
 //! at `sm:` and up, which is desktop; the `[:hover,[data-pressed]]` rules are the hover and
@@ -16,6 +18,7 @@
 //! `before:` hairline shadow of the outline (GPUI has no cheap equivalent; the effect is a pixel
 //! of light).
 
+use crate::design::tokens::TextWeight as _;
 use std::rc::Rc;
 
 use gpui_kit::{
@@ -187,7 +190,7 @@ pub struct VariantColors {
     pub icon: Color,
     /// The 1 px border.
     pub border: Color,
-    /// The fill under the pointer or when selected.
+    /// The fill under the pointer (a selected ghost or outline button takes `chosen`).
     pub hover_background: Color,
     /// The text colour under the pointer or when selected.
     pub hover_foreground: Color,
@@ -244,7 +247,9 @@ pub fn variant_colors(variant: Variant, palette: &Palette, dark: bool) -> Varian
             foreground: Color::rgb(0xffffff),
             icon: Color::rgb(0xffffff),
             border: palette.destructive,
-            hover_background: scale(palette.destructive, 0.9),
+            // t3code's is `bg-destructive/90`, which hardly differs from the fill in the light
+            // theme; a tenth of black instead, and two while held down (CP12.7).
+            hover_background: palette.destructive.mix(Color::rgb(0x000000), 0.1),
             hover_foreground: Color::rgb(0xffffff),
         },
         // `border-input bg-popover dark:bg-input/32 text-destructive-foreground`, under the
@@ -288,6 +293,16 @@ pub fn pressed_fill(hover: Color, label: Color, palette: &Palette) -> Color {
         ink_over(hover, Color::rgb(0xffffff)),
     );
     if reads(black) >= reads(white) { black } else { white }
+}
+
+/// The fill of a button of `variant` while it is held down: a step further the same way as its
+/// hover. The filled destructive button darkens again (the dark theme's ink on it would take it
+/// back); the others take [`pressed_fill`].
+pub fn held_fill(variant: Variant, hover: Color, label: Color, palette: &Palette) -> Color {
+    match variant {
+        Variant::Destructive => hover.mix(Color::rgb(0x000000), 0.1),
+        _ => pressed_fill(hover, label, palette),
+    }
 }
 
 /// WCAG relative luminance.
@@ -375,7 +390,7 @@ impl Button {
         self
     }
 
-    /// The fill under the pointer (and while selected) instead of the variant's: the sidebar's
+    /// The fill under the pointer instead of the variant's: the sidebar's
     /// buttons, whose `accent` hover could not be seen on the sidebar (CP8.3, [28]).
     pub fn hover_fill(mut self, fill: Color) -> Self {
         self.hover_fill = Some(fill);
@@ -464,7 +479,14 @@ impl RenderOnce for Button {
         let icon_color = colors.icon;
         let hover_bg = self.hover_fill.unwrap_or(colors.hover_background);
         let hover_fg = colors.hover_foreground;
-        let pressed_bg = pressed_fill(hover_bg, hover_fg, &palette);
+        // A chosen button (a toggle that is on, the chosen part of a choice, an open menu's) is
+        // filled more strongly than a hovered one, and keeps that under the pointer (CP12.7).
+        let selected_bg = match self.variant {
+            Variant::Ghost | Variant::GhostMuted | Variant::Outline => palette.chosen,
+            _ => hover_bg,
+        };
+        let selected = self.selected;
+        let pressed_bg = held_fill(self.variant, hover_bg, hover_fg, &palette);
 
         let content = div()
             .flex()
@@ -482,6 +504,7 @@ impl RenderOnce for Button {
                 row.child(
                     div()
                         .id("label")
+                        .weight_medium()
                         .text_size(size.text().size())
                         .child(label.clone())
                         .probe_text(label),
@@ -513,12 +536,12 @@ impl RenderOnce for Button {
             .bg(colors.background.hsla())
             .text_color(colors.foreground.hsla())
             .text_size(size.text().size())
-            .when(!self.disabled, |b| {
+            .when(!self.disabled && !selected, |b| {
                 b.hover(move |s| s.bg(hover_bg.hsla()).text_color(hover_fg.hsla()))
                     .active(move |s| s.bg(pressed_bg.hsla()).text_color(hover_fg.hsla()))
             })
             .styles(move |s| {
-                s.selected(move |s| s.bg(hover_bg.hsla()).text_color(hover_fg.hsla()))
+                s.selected(move |s| s.bg(selected_bg.hsla()).text_color(hover_fg.hsla()))
                     .disabled(|s| s.opacity(0.64))
             })
             .track_focus(&focus_handle)

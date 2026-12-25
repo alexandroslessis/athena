@@ -3,15 +3,15 @@
 //! colours per project (`ProjectIconColor`); we offer the same 18, the tile being the hue at 14%
 //! (`color-mix(currentColor 14%)`) with the hue itself as the letters. A project nobody coloured
 //! gets t3code's colour for its name (`projectColor`: a base-31 hash of the lower-cased name over
-//! the 18), and t3code's letters (`projectMonogram`), so the same project looks the same in both
-//! apps. (t3code NFKC-normalises the name first; we do not: it only matters for compatibility
-//! characters such as full-width letters.)
+//! the 18), so the same project has the same colour in both apps. (t3code NFKC-normalises the
+//! name first; we do not: it only matters for compatibility characters such as full-width
+//! letters.) The letters are ours ([`monogram`]).
 //!
 //! The choice is presentation, not data: it lives in `native-ui.json` (`sidebar_list.colors`,
 //! project id -> name), not in the store (frozen schema, ground rule 4) and not in a second side
 //! file.
 //!
-//! t3code: `apps/web/src/projectIdentity.ts` (`projectMonogram`, `projectColor`),
+//! t3code: `apps/web/src/projectIdentity.ts` (`projectColor`),
 //! `projectIconColors.ts` (the 18 colours, 400 in dark and 600 in light),
 //! `components/ProjectMonogram.tsx` (the tile). The hex values are Tailwind v3's table; v4's
 //! oklch values differ by a few units. Reference: `button-session-variants-selected.png` and
@@ -135,34 +135,26 @@ impl ProjectColor {
     }
 }
 
-/// A project's two letters (t3code's `projectMonogram`): the first letter of its first word, then
-/// the first digit after it, else the first letter of its last word when it has several, else the
-/// last letter of its first word. "engine" is "EE", "athena" "HR", "v2" "V2"; no word at all is
-/// "PR".
+/// A project's two letters: the first letter of each of its first two words, or the first two
+/// letters of a single word ("athena" is "AT", "scratch-repo" "SR"). A one-letter name is that
+/// letter; a name with no word at all is "PR". t3code takes the first and the last letter, which
+/// was hard to recognise ("AA" for athena; CP12.7, the planner's choice).
 pub fn monogram(name: &str) -> String {
-    let words: Vec<&str> = name
-        .trim()
+    let mut words = name
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let Some(first_word) = words.first() else {
+        .filter(|w| !w.is_empty());
+    let Some(first) = words.next() else {
         return "PR".to_string();
     };
-    let glyphs: Vec<char> = first_word.chars().collect();
-    let first = glyphs[0];
-    let second = glyphs[1..]
-        .iter()
-        .copied()
-        .find(|c| c.is_numeric())
-        .or_else(|| {
-            if words.len() > 1 {
-                words.last().and_then(|w| w.chars().next())
-            } else {
-                glyphs.last().copied()
-            }
-        })
-        .unwrap_or(first);
-    format!("{first}{second}")
+    let mut letters = first.chars();
+    let a = letters.next();
+    let b = words
+        .next()
+        .and_then(|w| w.chars().next())
+        .or_else(|| letters.next());
+    a.into_iter()
+        .chain(b)
+        .collect::<String>()
         .to_uppercase()
         .chars()
         .take(2)
@@ -206,12 +198,14 @@ mod tests {
     }
 
     #[core::prelude::v1::test]
-    fn monograms_are_t3codes() {
-        assert_eq!(monogram("structure"), "SE");
-        assert_eq!(monogram("engine"), "EE");
-        assert_eq!(monogram("athena"), "AA");
-        assert_eq!(monogram("v2 tools"), "V2");
-        assert_eq!(monogram("x"), "XX");
+    fn monograms_are_the_first_two_letters_or_words() {
+        assert_eq!(monogram("structure"), "ST");
+        assert_eq!(monogram("engine"), "EN");
+        assert_eq!(monogram("athena"), "AT");
+        assert_eq!(monogram("scratch-repo"), "SR");
+        assert_eq!(monogram("v2 tools"), "VT");
+        assert_eq!(monogram("v2"), "V2");
+        assert_eq!(monogram("x"), "X");
         assert_eq!(monogram("--"), "PR");
         assert_eq!(monogram("élan vital"), "ÉV");
     }

@@ -114,6 +114,8 @@ tints it. The Python logo is a trademark of the Python Software Foundation.
   or `LICENSE` to put beside it: the colour values were sampled by the user from Delta's
   interface, and the name is Zed Industries' product name. Ask the user before a public release
   whether to keep the name.
-- `assets/fonts/inter/`: Inter 4.001, static Regular, Bold, Italic and Bold Italic (SIL OFL 1.1,
-  `OFL.txt`; copyright The Inter Project Authors), unmodified, taken from t3code's client bundle.
-  Decision record: `crates/native/src/theme/fonts.rs`.
+- `assets/fonts/inter/`: Inter 4.001 (SIL OFL 1.1, `OFL.txt`; copyright The Inter Project
+  Authors), unmodified. `InterVariable.ttf` and `InterVariable-Italic.ttf`, the variable builds,
+  from the `cosmic-text` 0.19.0 crate's `fonts/` (the interface's text, CP12.7); `Inter-Bold.ttf`,
+  static, from t3code's client bundle (the taskbar badge's figures). Decision record:
+  `crates/native/src/theme/fonts.rs`.

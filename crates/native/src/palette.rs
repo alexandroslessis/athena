@@ -19,6 +19,7 @@
 //! run to take one (progress note); gallery story: `palette`. Not copied: the thread preview
 //! pane, the theme and add-project sub-pages (later phases).
 
+use crate::design::tokens::TextWeight as _;
 use crate::design::{menu, scroll};
 use crate::menu::FieldMenu as _;
 use crate::design::a11y::AccessibleExt as _;
@@ -484,6 +485,7 @@ impl Palette {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
+                    .weight_medium()
                     .child(title)
                     .probe(),
             )
@@ -551,6 +553,7 @@ impl Render for Palette {
                         .pb(px(4.))
                         .text_size(text::XS.size())
                         .line_height(text::XS.line_height())
+                        .weight_medium()
                         .text_color(palette.muted_foreground.hsla())
                         .child(kind.heading())
                         .into_any_element(),

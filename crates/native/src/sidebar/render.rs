@@ -26,6 +26,8 @@
 //!
 //! Gallery stories: `sidebar`, `sidebar-more`, `empty-states`.
 
+use crate::design::tokens::TextWeight as _;
+use gpui_kit::component::ActiveTheme as _;
 use crate::design::kit_menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use crate::menu::FieldMenu as _;
 use crate::design::tooltip::TipExt as _;
@@ -75,6 +77,11 @@ pub const ROW_PAD: f32 = 10.;
 const SLOT_RIGHT: f32 = 24.;
 /// The gap between a folder header's parts (`gap-2.5`).
 const HEADER_GAP: f32 = 10.;
+/// What a thread's title keeps when its row's marks would take it all (a few letters).
+const TITLE_MIN: f32 = 48.;
+/// A row's right-hand slot: its height, and a status icon's size.
+const SLOT_HEIGHT: f32 = 24.;
+const STATUS_ICON: f32 = 12.;
 /// For a rename field's menu: the name is kept when the menu is left for somewhere else.
 fn commit_rename(sidebar: gpui_kit::Entity<Sidebar>) -> impl Fn(&mut Window, &mut App) {
     move |window, cx| sidebar.update(cx, |s, cx| s.commit_rename(window, cx))
@@ -100,6 +107,8 @@ impl Render for DragGhost {
         let palette = cx.design_theme().palette;
         div()
             .id("drag-ghost")
+            // Drawn outside the window's `Root`, which names the app's font for all the rest.
+            .font_family(cx.theme().font_family.clone())
             .max_w(px(220.))
             .px(px(10.))
             .py(px(6.))
@@ -130,7 +139,24 @@ fn slot_clearance(user: bool) -> f32 {
     SLOT_RIGHT + slot - ROW_PAD - HEADER_GAP
 }
 
-/// The monogram tile of a project: its first two letters on its colour.
+/// "No project"'s one sign (CP12.7), wherever a project has its tile (the sidebar's header and
+/// pinned rows, the title bar's crumb): a speech bubble in `ink`, never a monogram of its name.
+pub fn no_project_sign(id: impl Into<gpui_kit::ElementId>, ink: gpui_kit::Hsla) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .size(px(16.))
+        .child(
+            Icon::new(IconName::MessageSquare)
+                .with_size(KitSize::Size(px(14.)))
+                .text_color(ink),
+        )
+}
+
+/// The monogram tile of a project: its two letters on its colour.
 pub fn monogram(name: &str, color: ProjectColor, appearance: Appearance) -> Stateful<Div> {
     monogram_with_id("monogram", name, color, appearance)
 }
@@ -229,12 +255,14 @@ fn status_of_row(status: RowStatus) -> Status {
     }
 }
 
+/// A closed folder's dot, in the status words' colours: the bright ones hardly showed on the
+/// light sidebar (CP12.7).
 fn dot_color(dot: FolderDot, palette: &Palette) -> Color {
     match dot {
-        FolderDot::Attention => palette.warning,
-        FolderDot::Failed => palette.error,
-        FolderDot::Unread => palette.success,
-        FolderDot::Working => palette.info,
+        FolderDot::Attention => palette.warning_foreground,
+        FolderDot::Failed => palette.error_foreground,
+        FolderDot::Unread => palette.success_foreground,
+        FolderDot::Working => palette.info_foreground,
     }
 }
 
@@ -394,8 +422,7 @@ impl Sidebar {
         let status = status_of(thread, marks);
         // t3code's `shouldRecedeSidebarThread`: a thread nobody needs to look at sits back
         // (`font-normal`, 75%): at rest and seen, working, or waiting for its subagents; the open one, a question, an unseen
-        // finish and a failure stand out (`font-medium`, full colour). Static Inter has no 500
-        // (MEDIUM draws Regular), so standing out is SEMIBOLD, as `ListRow`'s title.
+        // finish and a failure stand out (`font-medium`, full colour).
         let at_work = matches!(status, Some(RowStatus::Working | RowStatus::Waiting));
         let recede = !open && (status.is_none() || at_work);
         let group = dom_id("row", &id);
@@ -439,11 +466,12 @@ impl Sidebar {
             None => div()
                 .id(dom_id("title", &id))
                 .flex_1()
-                .min_w_0()
+                // A pin, a count and a status word never leave the title a lone "…".
+                .min_w(px(TITLE_MIN))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .when(!recede, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .when(!recede, |d| d.weight_medium())
                 .text_color(title_color.hsla())
                 .group_hover(group.clone(), move |s| s.text_color(full.hsla()))
                 .child(thread.display_title().to_string())
@@ -455,10 +483,17 @@ impl Sidebar {
             Some(status) => {
                 let status = status_of_row(status);
                 let color = status.color(palette).hsla();
+                // Without room for the word beside the title, the word wraps onto a second
+                // line, which is clipped: the icon alone stays (CP12.7).
                 div()
                     .id(dom_id("status", &id))
                     .flex()
-                    .items_center()
+                    .flex_wrap()
+                    .content_start()
+                    .justify_end()
+                    .min_w_0()
+                    .h(px(SLOT_HEIGHT))
+                    .overflow_hidden()
                     .gap(px(4.))
                     .text_size(text::XS.size())
                     .line_height(text::XS.line_height())
@@ -467,9 +502,12 @@ impl Sidebar {
                         div()
                             .id(dom_id("status-icon", &id))
                             .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .h(px(SLOT_HEIGHT))
                             .child(
                                 Icon::new(status.icon())
-                                    .with_size(KitSize::Size(px(12.)))
+                                    .with_size(KitSize::Size(px(STATUS_ICON)))
                                     .text_color(color),
                             )
                             .probe(),
@@ -477,7 +515,11 @@ impl Sidebar {
                     .child(
                         div()
                             .id(dom_id("status-word", &id))
-                            .font_weight(FontWeight::MEDIUM)
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .h(px(SLOT_HEIGHT))
+                            .weight_medium()
                             .child(status.label())
                             .probe_text(status.label()),
                     )
@@ -653,15 +695,20 @@ impl Sidebar {
             })
             .when(!in_folder, |d| {
                 d.children(project.map(|p| {
-                    project_tile(
-                        dom_id("monogram", &id),
-                        &p.name,
-                        p.icon.as_ref(),
-                        self.color_of(p),
-                        paint.appearance,
-                    )
-                    .opacity(if open { 1. } else { 0.7 })
-                    .probe()
+                    let sign = match p.kind {
+                        ProjectKind::None => no_project_sign(
+                            dom_id("monogram", &id),
+                            palette.sidebar_muted_foreground.hsla(),
+                        ),
+                        _ => project_tile(
+                            dom_id("monogram", &id),
+                            &p.name,
+                            p.icon.as_ref(),
+                            self.color_of(p),
+                            paint.appearance,
+                        ),
+                    };
+                    sign.opacity(if open { 1. } else { 0.7 }).probe()
                 }))
             })
             .child(title)
@@ -673,9 +720,7 @@ impl Sidebar {
                         .child(
                             Icon::new(IconName::Pin)
                                 .with_size(KitSize::Size(px(12.)))
-                                .text_color(
-                                    palette.sidebar_muted_foreground.with_alpha(166).hsla(),
-                                ),
+                                .text_color(palette.sidebar_muted_foreground.hsla()),
                         )
                         .probe(),
                 )
@@ -687,9 +732,12 @@ impl Sidebar {
                     .flex()
                     .items_center()
                     .justify_end()
-                    .flex_shrink_0()
-                    .min_w(px(32.))
-                    .h(px(24.))
+                    // A time keeps its width; a status gives way to the title, down to its icon.
+                    .map(|d| match status {
+                        Some(_) => d.flex_shrink(1.).min_w(px(STATUS_ICON)),
+                        None => d.flex_shrink_0().min_w(px(32.)),
+                    })
+                    .h(px(SLOT_HEIGHT))
                     .opacity(if cursor { 0. } else { 1. })
                     .group_hover(dom_id("row", &id), |s| s.opacity(0.))
                     .child(slot)
@@ -854,7 +902,7 @@ impl Sidebar {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .font_weight(FontWeight::MEDIUM)
+                .weight_medium()
                 .text_color(palette.sidebar_foreground.with_alpha(230).hsla())
                 .child(project.name.clone())
                 .probe_text(project.name.clone())
@@ -1005,19 +1053,11 @@ impl Sidebar {
                 })
             })
             .child(match project.kind {
-                ProjectKind::None => div()
-                    .id(dom_id("monogram", &id))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .flex_shrink_0()
-                    .size(px(16.))
-                    .child(
-                        Icon::new(IconName::MessageSquare)
-                            .with_size(KitSize::Size(px(14.)))
-                            .text_color(palette.sidebar_muted_foreground.hsla()),
-                    )
-                    .probe(),
+                ProjectKind::None => no_project_sign(
+                    dom_id("monogram", &id),
+                    palette.sidebar_muted_foreground.hsla(),
+                )
+                .probe(),
                 _ => project_tile(
                     dom_id("monogram", &id),
                     &project.name,
@@ -1122,15 +1162,9 @@ impl Sidebar {
             .pl(px(ROW_INSET))
             .text_size(text::XS.size())
             .line_height(text::XS.line_height())
-            .text_color(
-                paint
-                    .palette
-                    .sidebar_muted_foreground
-                    .with_alpha(166)
-                    .hsla(),
-            )
-            .child(text)
-            .probe()
+            .text_color(paint.palette.sidebar_muted_foreground.hsla())
+            .child(text.clone())
+            .probe_text(text)
             .into_any_element()
     }
 
@@ -1146,7 +1180,7 @@ impl Sidebar {
             .px(px(ROW_PAD))
             .text_size(text::XS.size())
             .line_height(text::XS.line_height())
-            .font_weight(FontWeight::MEDIUM)
+            .weight_medium()
             .text_color(palette.sidebar_foreground.with_alpha(204).hsla())
             .child("Pinned")
             .child(
@@ -1517,10 +1551,13 @@ impl Render for Sidebar {
                     continue;
                 }
                 if group.threads.is_empty() && filter_text.trim().is_empty() {
-                    let note = if group.total == 0 && tree.pinned.is_empty() || group.total == 0 {
-                        "No threads yet"
-                    } else {
+                    // The group counts its unpinned threads: one with none of those may
+                    // still have threads, up in "Pinned".
+                    let pinned = snapshot.threads.iter().any(|t| t.project == group.project);
+                    let note = if pinned {
                         "All threads are pinned"
+                    } else {
+                        "No threads yet"
                     };
                     children.push(self.note_row(
                         dom_id("empty", &group.project),

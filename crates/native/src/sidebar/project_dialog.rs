@@ -13,14 +13,16 @@
 //! touched"), `settings/ProjectIconPickerDialog.tsx` and `projectIconOptions.ts` (the popular glyph
 //! grid, the kinds). Emoji icons and favicons are not offered (see the CP8.3 note).
 
+use crate::design::tokens::TextWeight as _;
 use crate::menu::FieldMenu as _;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, EventEmitter, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
-    Styled as _, Subscription, Window, assets::IconName, component::Sizable as _,
+    AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render, Stateful,
+    Styled as _, Subscription, Window, assets::IconName, component::Icon, component::Sizable as _,
+    component::Size as KitSize,
     component::input::Input, component::input::InputEvent, component::input::InputState, div,
     prelude::FluentBuilder as _, px,
 };
@@ -28,6 +30,7 @@ use gpui_kit::{
 use super::color::ProjectColor;
 use super::data::{GLYPHS, IconChoice, Op, ProjectIcon, ProjectItem};
 use crate::design::a11y::AccessibleExt as _;
+use crate::design::Appearance;
 use crate::design::{
     Button,
     button::{self, Variant, icon_button},
@@ -82,6 +85,25 @@ pub struct ProjectDialog {
     error: Option<String>,
     pub(super) trap: FocusHandle,
     _name: Subscription,
+}
+
+/// The preview's tile while the project has neither a name nor a chosen icon: a folder on the
+/// project's colour, as large as the tile it stands for.
+fn unnamed_tile(id: &'static str, color: ProjectColor, appearance: Appearance) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .size(px(32.))
+        .rounded(px(8.))
+        .bg(color.tile(appearance).hsla())
+        .child(
+            Icon::new(IconName::Folder)
+                .with_size(KitSize::Size(px(18.)))
+                .text_color(color.ink(appearance).hsla()),
+        )
 }
 
 impl EventEmitter<DialogEvent> for ProjectDialog {}
@@ -417,7 +439,7 @@ impl ProjectDialog {
             .id(id)
             .text_size(text::XS.size())
             .line_height(text::XS.line_height())
-            .font_weight(FontWeight::MEDIUM)
+            .weight_medium()
             .child(text_)
             .probe()
     }
@@ -485,9 +507,14 @@ impl ProjectDialog {
                                 )
                                 .probe()
                         }
+                        // No name yet and no icon picked: a folder in the project's colour,
+                        // not the letters of a made-up name (CP12.7).
+                        _ if name.trim().is_empty() && shown.is_none() => {
+                            unnamed_tile("icon-preview", self.color, appearance).probe()
+                        }
                         _ => super::project_tile_sized(
                             "icon-preview",
-                            if name.trim().is_empty() { "Project" } else { &name },
+                            &name,
                             shown.as_ref().filter(|_| {
                                 !matches!(self.draft, IconDraft::Picture(_))
                             }),
@@ -718,7 +745,7 @@ impl Render for ProjectDialog {
                         .id("dialog-error")
                         .named(gpui_kit::Role::Alert, error.clone())
                         .text_size(text::XS.size())
-                        .text_color(palette.error.hsla())
+                        .text_color(palette.error_foreground.hsla())
                         .child(error)
                         .probe(),
                 )

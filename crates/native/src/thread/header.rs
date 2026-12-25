@@ -30,11 +30,12 @@
 //!   chip shows only while the thread details card ([`super::details`], which has the branch, the
 //!   changes against the trunk, Push and the context meter) is not on screen: the frame says so
 //!   ([`ThreadHeader::set_git_chip`]).
-//! - **The model in use**, read only (the picker is Phase 5).
+//!
+//! The model is not named here (CP12.7): the message box names it, and twice was once too many.
 //!
 //! The data ([`HeaderInfo`]) is read by the thread model in the background when the thread opens,
 //! when a turn ends and when the window comes back to the front (at most every two seconds): never
-//! from `render`, never per frame. The chips leave (the model first, then git) when the window leaves the header
+//! from `render`, never per frame. The git chip leaves when the window leaves the header
 //! no room ([`Chips`]); the title keeps at least 40 px and shows an ellipsis when it must.
 //!
 //! The actions go through the same seam as everything else: rename, pin and archive are [`Op`]s
@@ -57,6 +58,7 @@
 //! "Find in thread", "Settle", "Snooze", "Regenerate title", "Mark unread", "Project settings" and
 //! "Delete" (the sidebar's confirmed flow is the way to delete).
 
+use crate::design::tokens::TextWeight as _;
 use crate::design::kit_menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use crate::menu::FieldMenu as _;
 use std::cell::Cell;
@@ -68,7 +70,7 @@ use crate::design::tooltip::TipExt as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Entity, EntityId,
-    EventEmitter, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window,
     assets::IconName,
@@ -83,9 +85,9 @@ use gpui_kit::{
 };
 
 use super::header_data::{
-    Chips, Exported, GIT_CHIP_MAX, GitState, HeaderInfo, MODEL_CHIP_MIN, MenuAction, MenuEntry,
-    MenuState, RenameOutcome, menu_entries, rename_outcome, title_min_width,
+    Chips, Exported, GIT_CHIP_MAX, GitState, HeaderInfo, MenuAction, MenuEntry, MenuState, RenameOutcome, menu_entries, rename_outcome, title_min_width,
 };
+use super::cards::count_ink;
 use super::model::{ThreadEvent, ThreadModel};
 use crate::{
     design::{
@@ -94,7 +96,11 @@ use crate::{
     },
     dev::ProbeExt as _,
     model::AppModel,
-    sidebar::{color::ProjectColor, data::Op, project_tile},
+    sidebar::{
+        color::ProjectColor,
+        data::{NO_PROJECT, Op},
+        no_project_sign, project_tile,
+    },
     theme::DesignTheme as _,
 };
 
@@ -621,6 +627,7 @@ fn chip(id: &'static str, palette: &Palette) -> gpui_kit::Stateful<gpui_kit::Div
         .rounded(radius::MD)
         .text_size(text::XS.size())
         .line_height(text::XS.line_height())
+        .weight_medium()
         .text_color(palette.muted_foreground.hsla())
 }
 
@@ -684,18 +691,26 @@ impl ThreadHeader {
                             .flex()
                             .flex_shrink_0()
                             .gap(px(4.))
-                            .font_weight(FontWeight::MEDIUM)
+                            .weight_medium()
                             .child(
                                 div()
                                     .id("added")
-                                    .text_color(palette.success_foreground.hsla())
+                                    .text_color(count_ink(
+                                        git.added,
+                                        palette.success_foreground.hsla(),
+                                        palette,
+                                    ))
                                     .child(added)
                                     .probe(),
                             )
                             .child(
                                 div()
                                     .id("removed")
-                                    .text_color(palette.error_foreground.hsla())
+                                    .text_color(count_ink(
+                                        git.removed,
+                                        palette.error_foreground.hsla(),
+                                        palette,
+                                    ))
                                     .child(removed)
                                     .probe(),
                             )
@@ -707,33 +722,6 @@ impl ThreadHeader {
         }
     }
 
-    fn model_chip(&self, info: &HeaderInfo, palette: &Palette) -> Option<AnyElement> {
-        let model = info.model_label()?;
-        Some(
-            chip("header-model", palette)
-                .flex_shrink_1()
-                .min_w(px(MODEL_CHIP_MIN))
-                .max_w(px(CHIP_MAX))
-                .tip(tip(info.model_tooltip()))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .child(Icon::new(IconName::Bot).with_size(KitSize::Size(px(12.)))),
-                )
-                .child(
-                    div()
-                        .id("model-name")
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(model.to_string())
-                        .probe(),
-                )
-                .probe()
-                .into_any_element(),
-        )
-    }
 }
 
 impl Render for ThreadHeader {
@@ -755,6 +743,8 @@ impl Render for ThreadHeader {
         // The project crumb: monogram and name; a click starts a thread in the project.
         let project = {
             let color = self.project_color(&crumbs);
+            // "No project" has one sign, the sidebar's (CP12.7).
+            let none = crumbs.project == NO_PROJECT || crumbs.project_name.is_empty();
             let project_id = crumbs.project.clone();
             let name = if crumbs.project_name.is_empty() {
                 "No project".to_string()
@@ -789,8 +779,12 @@ impl Render for ThreadHeader {
                     app.update(cx, |app, cx| app.new_thread(&project_id, cx));
                 })
                 .child(
-                    project_tile("monogram", &name, crumbs.icon.as_ref(), color, appearance)
-                        .probe(),
+                    if none {
+                        no_project_sign("monogram", palette.muted_foreground.hsla())
+                    } else {
+                        project_tile("monogram", &name, crumbs.icon.as_ref(), color, appearance)
+                    }
+                    .probe(),
                 )
                 .when(self.room >= PROJECT_NAME_ROOM, |d| {
                     d.child(
@@ -834,7 +828,7 @@ impl Render for ThreadHeader {
                 // Zed's rename field: inset, on the editor's background.
                 .bg(palette.background.hsla())
                 .overflow_hidden()
-                .font_weight(FontWeight::MEDIUM)
+                .weight_medium()
                 .text_color(palette.foreground.hsla())
                 .child(
                     div()
@@ -902,7 +896,7 @@ impl Render for ThreadHeader {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .font_weight(FontWeight::MEDIUM)
+                                .weight_medium()
                                 .text_color(palette.foreground.hsla())
                                 .child(crumbs.title.clone())
                                 .probe_text(crumbs.title.clone()),
@@ -945,13 +939,6 @@ impl Render for ThreadHeader {
             .when_some(
                 (chips.git && self.git_chip)
                     .then(|| info.as_ref().and_then(|i| self.git_chip(i, &palette)))
-                    .flatten(),
-                |row, chip| row.child(chip),
-            )
-            .when_some(
-                chips
-                    .model
-                    .then(|| info.as_ref().and_then(|i| self.model_chip(i, &palette)))
                     .flatten(),
                 |row, chip| row.child(chip),
             )

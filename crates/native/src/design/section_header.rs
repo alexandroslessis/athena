@@ -9,6 +9,7 @@
 //! at the foot of the sidebar in `app-empty-dark.png` and `sidebar.png`. Gallery story:
 //! `section-header`.
 
+use crate::design::tokens::TextWeight as _;
 use gpui_kit::{
     AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
     SharedString, Styled as _, Window, assets::IconName, component::Icon, component::Sizable as _,
@@ -96,7 +97,7 @@ impl RenderOnce for SectionHeader {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .weight_medium()
                     .child(self.title.clone())
                     .probe(),
             )

@@ -16,10 +16,12 @@
 //!
 //! t3code: none (t3code has no tabs).
 
+use crate::design::tokens::TextWeight as _;
+use gpui_kit::component::ActiveTheme as _;
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, FontWeight, InteractiveElement as _,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render, Role, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, assets::IconName,
     component::Icon, component::Sizable as _, component::Size as KitSize, div,
@@ -31,7 +33,7 @@ use crate::{
         a11y::AccessibleExt as _,
         button::{self, Variant, icon_button},
         list_row::Status,
-        tokens::{Palette, radius, text},
+        tokens::{Color, Palette, radius, text},
     },
     dev::ProbeExt as _,
     menu::Item,
@@ -114,6 +116,8 @@ impl Render for TabGhost {
         let palette = cx.design_theme().palette;
         div()
             .id("tab-ghost")
+            // Drawn outside the window's `Root`, which names the app's font for all the rest.
+            .font_family(cx.theme().font_family.clone())
             .max_w(px(MAX_WIDTH))
             .px(px(10.))
             .py(px(6.))
@@ -226,7 +230,7 @@ pub fn bar(spec: &BarSpec, act: Option<Act>, scroll: &ScrollHandle, cx: &App) ->
         div()
             .id("tab-bar-end")
             .flex_1()
-            .min_w(px(16.))
+            .min_w(px(EDGE_FADE))
             .h_full()
             .border_b_1()
             .border_color(border)
@@ -249,25 +253,59 @@ pub fn bar(spec: &BarSpec, act: Option<Act>, scroll: &ScrollHandle, cx: &App) ->
         .child(nav)
         .child(
             div()
-                .id("tab-scroll")
+                .relative()
                 .flex()
                 .flex_1()
                 .min_w_0()
                 .h_full()
-                .overflow_x_scroll()
-                .track_scroll(scroll)
-                .children(
-                    spec.tabs
-                        .iter()
-                        .enumerate()
-                        .map(|(ix, tab)| tab_element(tab, ix, &act, &palette)),
+                .child(
+                    div()
+                        .id("tab-scroll")
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .overflow_x_scroll()
+                        .track_scroll(scroll)
+                        .children(
+                            spec.tabs
+                                .iter()
+                                .enumerate()
+                                .map(|(ix, tab)| tab_element(tab, ix, &act, &palette)),
+                        )
+                        .child(filler)
+                        .probe(),
                 )
-                .child(filler)
-                .probe(),
+                // A tab cut at an edge fades out there instead of stopping mid-letter. The right
+                // one is always drawn: without overflow it lies on the empty end of the bar.
+                .when(scroll.offset().x < px(-0.5), |d| {
+                    d.child(edge_fade(palette.sidebar, false))
+                })
+                .child(edge_fade(palette.sidebar, true)),
         )
         .child(end)
         .probe()
         .into_any_element()
+}
+
+/// The width of the fade where the tabs go on past an edge of the bar.
+const EDGE_FADE: f32 = 24.;
+
+/// The bar's surface fading in over its right (or left) edge, above the bar's line.
+fn edge_fade(surface: Color, right: bool) -> Div {
+    let (clear, full) = (surface.with_alpha(0).hsla(), surface.hsla());
+    let (from, to) = if right { (clear, full) } else { (full, clear) };
+    div()
+        .absolute()
+        .top_0()
+        .bottom(px(1.))
+        .w(px(EDGE_FADE))
+        .map(|d| if right { d.right_0() } else { d.left_0() })
+        .bg(gpui_kit::linear_gradient(
+            90.,
+            gpui_kit::linear_color_stop(from, 0.),
+            gpui_kit::linear_color_stop(to, 1.),
+        ))
 }
 
 fn tab_element(tab: &TabSpec, ix: usize, act: &Act, palette: &Palette) -> AnyElement {
@@ -411,7 +449,7 @@ fn tab_element(tab: &TabSpec, ix: usize, act: &Act, palette: &Palette) -> AnyEle
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .when(tab.active, |d| d.font_weight(FontWeight::MEDIUM))
+                .when(tab.active, |d| d.weight_medium())
                 .when(tab.preview, |d| d.italic())
                 .child(tab.title.clone())
                 .probe_text(tab.title.to_string()),

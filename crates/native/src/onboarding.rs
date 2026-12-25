@@ -17,6 +17,7 @@
 //! install only). Left out: agents to sign in to, history import, the phone, the privacy notice.
 //! Gallery story: `welcome`.
 
+use crate::design::tokens::TextWeight as _;
 use gpui_kit::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, assets::IconName, div,
@@ -308,7 +309,7 @@ impl SettingsView {
                         div()
                             .flex_shrink_0()
                             .text_size(text::SM.size())
-                            .font_weight(FontWeight::MEDIUM)
+                            .weight_medium()
                             .child(name),
                     )
                     .child(

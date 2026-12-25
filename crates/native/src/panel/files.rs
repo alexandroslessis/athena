@@ -57,12 +57,13 @@
 //! panel (the item set of the menu, and the name typed in the row) is a reference for what is
 //! offered only; none of its code is here.
 
+use crate::design::tokens::TextWeight as _;
 use std::ops::Range;
 
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, InteractiveElement as _, IntoElement, MouseButton,
+    FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, ParentElement as _, Render, ScrollStrategy, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
     actions,
@@ -1572,8 +1573,9 @@ impl FilesPanel {
                     .as_ref()
                     .is_some_and(|c| c.cut && c.items.iter().any(|i| *i == row.path));
                 let dim = row.ignored || row.escapes || cut;
+                // Muted and not faded: a dimmed name is still read (4.5:1, CP12.7).
                 let name_color = if dim {
-                    palette.foreground.hsla().opacity(0.5)
+                    muted
                 } else {
                     palette.foreground.hsla()
                 };
@@ -1722,7 +1724,7 @@ impl FilesPanel {
                 .text_size(text::XS.size())
                 .child(
                     div()
-                        .font_weight(FontWeight::MEDIUM)
+                        .weight_medium()
                         .text_color(palette.foreground.hsla())
                         .child(format!("Move {} to the Recycle Bin?", super::fs::shown_name(&name))),
                 )

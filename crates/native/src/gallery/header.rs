@@ -25,9 +25,10 @@ use crate::{
         AppModel, FixtureBackend,
         fixture::{self, NOW_MS},
     },
+    sidebar::data::NO_PROJECT,
     thread::{
         ThreadHeader,
-        header_data::{GitState, GitSummary, HeaderInfo, MODEL_ROOM},
+        header_data::{GitState, GitSummary, HeaderInfo},
     },
     titlebar::TitleBar,
 };
@@ -79,11 +80,12 @@ fn repo(branch: &str, ahead: i64, behind: i64, files: usize, added: u64, removed
     })
 }
 
-fn info(model: &str, git: GitState) -> HeaderInfo {
+/// Room for the header and its git chip, as beside a roomy window.
+const ROOMY: f32 = 560.;
+
+fn info(git: GitState) -> HeaderInfo {
     HeaderInfo {
         cwd: r"C:\work\structure".to_string(),
-        model: model.to_string(),
-        provider: "openrouter".to_string(),
         archived: false,
         git,
         agent: None,
@@ -95,33 +97,31 @@ fn bars(state: &str) -> Vec<Bar> {
         "title-hover" | "title-focus" | "project-hover" => vec![Bar {
             title: "Fix the sidebar width",
             project: "athena",
-            info: info("qwen/qwen3-coder", repo("main", 0, 0, 0, 0, 0)),
-            room: MODEL_ROOM,
+            info: info(repo("main", 0, 0, 0, 0, 0)),
+            room: ROOMY,
             renaming: false,
         }],
         "default" => vec![
             Bar {
                 title: "halo",
                 project: "structure",
-                info: info("openrouter/free", repo("master", 0, 0, 0, 0, 0)),
-                room: MODEL_ROOM,
+                info: info(repo("master", 0, 0, 0, 0, 0)),
+                room: ROOMY,
                 renaming: false,
             },
             Bar {
                 title: "Fix the sidebar width",
                 project: "athena",
-                info: info(
-                    "qwen/qwen3-coder",
-                    repo("native/p4-thread", 2, 1, 4, 6770, 3),
+                info: info(repo("native/p4-thread", 2, 1, 4, 6770, 3),
                 ),
-                room: MODEL_ROOM,
+                room: ROOMY,
                 renaming: false,
             },
             Bar {
                 title: "Quick question about regex",
                 project: "No project",
-                info: info("openrouter/free", GitState::NoRepo),
-                room: MODEL_ROOM,
+                info: info(GitState::NoRepo),
+                room: ROOMY,
                 renaming: false,
             },
         ],
@@ -129,9 +129,7 @@ fn bars(state: &str) -> Vec<Bar> {
             Bar {
                 title: "A very long thread title that goes on and on and on and then some more",
                 project: "a-project-with-a-name-that-is-just-as-long-as-it-can-be",
-                info: info(
-                    "provider/a-huge-model-name-with-many-parts",
-                    repo(
+                info: info(repo(
                         "feature/a-very-long-branch-name-for-the-header",
                         12,
                         345,
@@ -140,33 +138,31 @@ fn bars(state: &str) -> Vec<Bar> {
                         7_890,
                     ),
                 ),
-                room: MODEL_ROOM,
+                room: ROOMY,
                 renaming: false,
             },
             Bar {
                 title: "Detached and missing",
                 project: "engine",
-                info: info(
-                    "openrouter/free",
-                    GitState::Repo(GitSummary {
+                info: info(GitState::Repo(GitSummary {
                         detached: true,
                         ..GitSummary::default()
                     }),
                 ),
-                room: MODEL_ROOM,
+                room: ROOMY,
                 renaming: false,
             },
             Bar {
                 title: "Folder missing",
                 project: "docs",
-                info: info("openrouter/free", GitState::NoFolder),
-                room: MODEL_ROOM,
+                info: info(GitState::NoFolder),
+                room: ROOMY,
                 renaming: true,
             },
             Bar {
                 title: "A narrow bar: the chips leave",
                 project: "structure",
-                info: info("openrouter/free", repo("master", 1, 0, 2, 12, 4)),
+                info: info(repo("master", 1, 0, 2, 12, 4)),
                 room: 200.,
                 renaming: false,
             },
@@ -179,7 +175,12 @@ fn bars(state: &str) -> Vec<Bar> {
 fn make(bar: &Bar, window: &mut Window, cx: &mut App) -> Entity<ThreadHeader> {
     let mut snapshot = fixture::snapshot();
     snapshot.threads[0].title = bar.title.to_string();
-    snapshot.projects[0].name = bar.project.to_string();
+    if bar.project == "No project" {
+        // A thread in no project, not a project of that name.
+        snapshot.threads[0].project = NO_PROJECT.to_string();
+    } else {
+        snapshot.projects[0].name = bar.project.to_string();
+    }
     let backend = FixtureBackend::new(snapshot.clone());
     backend.set_header("t1", bar.info.clone());
     let app = cx.new(|cx| {

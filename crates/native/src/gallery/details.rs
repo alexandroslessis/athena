@@ -90,8 +90,6 @@ struct Card {
 fn info(cwd: &str, git: GitState) -> HeaderInfo {
     HeaderInfo {
         cwd: cwd.to_string(),
-        model: "openrouter/free".to_string(),
-        provider: "openrouter".to_string(),
         archived: false,
         git,
         agent: None,
@@ -1012,7 +1010,8 @@ mod tests {
     }
 
     /// The Changes tooltip: the label, then the table with the kinds that have changes in the
-    /// order Code, Tests, Generated, a rule and Total; additions green, deletions red.
+    /// order Code, Tests, Generated, a rule and Total; additions green, deletions red, a count of
+    /// none grey (flaw 15).
     #[core::prelude::v1::test]
     fn the_changes_tooltip_is_a_table_by_kind_with_a_total() {
         let mut cx = headless_app();
@@ -1045,10 +1044,13 @@ mod tests {
                 l.text_color_of("added-code").map(|c| c.0),
                 Some([palette.success_foreground.r, palette.success_foreground.g, palette.success_foreground.b, 255])
             );
+            let grey = palette.muted_foreground;
             assert_eq!(
                 l.text_color_of("removed-code").map(|c| c.0),
-                Some([palette.error_foreground.r, palette.error_foreground.g, palette.error_foreground.b, 255])
+                Some([grey.r, grey.g, grey.b, 255])
             );
+            let red = palette.error_foreground.hsla();
+            assert_eq!(crate::thread::cards::count_ink(3, red, &palette), red);
             // The label bubble is above the table.
             assert!(l.get("changes-tip").is_ok());
             // A clean tree: the label only.

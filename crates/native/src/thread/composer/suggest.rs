@@ -27,12 +27,13 @@
 //! none of the menu is in `docs/native-ui/reference/t3code/` (see the README there for the
 //! crops made for CP5.2); the card is `app-thread-dark.png`.
 
+use crate::design::tokens::TextWeight as _;
 use crate::design::menu;
 use std::ops::Range;
 
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
-    AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, App, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window,
     assets::IconName,
     component::{Sizable as _, Size as KitSize, input::InlineToken},
@@ -505,7 +506,7 @@ impl ComposerView {
                         .flex_shrink_0()
                         .truncate()
                         .text_size(text::XS.size())
-                        .font_weight(FontWeight::MEDIUM)
+                        .weight_medium()
                         .child(label.clone())
                         .probe_text(label),
                 )

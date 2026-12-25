@@ -234,7 +234,7 @@ impl ThreadNow {
                     .flex_basis(px(0.))
                     .min_w_0()
                     .truncate()
-                    .text_color(muted.opacity(0.7))
+                    .text_color(muted)
                     .children(agent.task.clone())
                     .probe(),
             )

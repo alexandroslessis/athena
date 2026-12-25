@@ -22,6 +22,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 mod projects;
 mod search;
+mod titles;
 mod writer;
 
 pub use projects::{Project, is_under, project_for_path};
@@ -29,6 +30,7 @@ pub use search::{
     Insights, PREINJECT_NOTE, SearchHit, SearchQuery, SearchRow, SearchSort,
     without_attached_context,
 };
+pub use titles::user_request;
 pub use writer::{BATCH_WINDOW, MAX_BATCH, StoreOp};
 
 /// v2 added the session-search index, v3 projects, v4 pinned sessions.
@@ -329,9 +331,11 @@ impl Store {
         })
     }
 
+    /// One session. A title that is only an editor's wrapper reads as the user's first line
+    /// (`titles.rs`), here and in [`Self::list_sessions`].
     pub fn session(&self, id: &str) -> Result<Option<SessionRecord>> {
-        Ok(self
-            .read()
+        let conn = self.read();
+        let found = conn
             .query_row(
                 "SELECT id, title, cwd, provider, model, system_prompt, created_at, updated_at, pinned
                  FROM sessions WHERE id = ?1",
@@ -350,7 +354,11 @@ impl Store {
                     })
                 },
             )
-            .optional()?)
+            .optional()?;
+        Ok(found.map(|record| SessionRecord {
+            title: titles::shown_title(&conn, &record.id, record.title),
+            ..record
+        }))
     }
 
     /// Most recently updated first.
@@ -373,7 +381,11 @@ impl Store {
                 pinned: row.get(8)?,
             })
         })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        let mut records: Vec<SessionRecord> = rows.collect::<rusqlite::Result<_>>()?;
+        for record in &mut records {
+            record.title = titles::shown_title(&conn, &record.id, record.title.take());
+        }
+        Ok(records)
     }
 
     /// How many messages one session has stored (a range of the primary key, not a table scan).

@@ -29,6 +29,7 @@ use super::{
     Color, Palette,
     tokens::{TextSize, control, radius, text},
 };
+use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
 
@@ -545,7 +546,7 @@ impl RenderOnce for Button {
         // The hover tooltip: GPUI shows it after its delay; the view is `design::tooltip`'s.
         if let Some(text) = tooltip {
             button = button
-                .tooltip(move |window, cx| super::tooltip::view(text.clone(), None, window, cx));
+                .tip(move |window, cx| super::tooltip::view(text.clone(), None, window, cx));
         }
         button
     }

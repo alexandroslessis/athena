@@ -28,9 +28,7 @@
 //! `maintainScrollAtEnd`, `estimatedItemSize`), `chat/MessagesTimeline.logic.ts`
 //! (`resolveTimelineIsAtEnd`).
 
-use std::cell::Cell;
 use std::ops::Range;
-use std::rc::Rc;
 
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Element, ElementId, Entity, FollowMode, GlobalElementId,
@@ -52,9 +50,6 @@ pub const ROW_ESTIMATE: f32 = 96.;
 /// The list's state: owned by the thread model, drawn by [`Timeline`].
 pub struct TimelineScroller {
     list: ListState,
-    /// A row that asks, the next time it is laid out, to be scrolled below the band the list's
-    /// [`Timeline::clearance`] names ([`Self::scroll_below`]); once.
-    clear_row: Rc<Cell<Option<usize>>>,
 }
 
 impl TimelineScroller {
@@ -71,10 +66,7 @@ impl TimelineScroller {
                 let _ = this.update(cx, |_, cx| cx.notify());
             });
         });
-        Self {
-            list,
-            clear_row: Rc::default(),
-        }
+        Self { list }
     }
 
     /// GPUI's list state (the element and the scrollbar draw it).
@@ -130,7 +122,6 @@ impl TimelineScroller {
 
     /// Back to `count` rows, following the newest.
     pub fn reset(&mut self, count: usize, cx: &mut Context<Self>) {
-        self.clear_row.set(None);
         self.list.reset_with_uniform_height(count, px(ROW_ESTIMATE));
         self.list.set_follow_mode(FollowMode::Tail);
         cx.notify();
@@ -211,28 +202,29 @@ impl TimelineScroller {
         )
     }
 
-    /// Row `ix` brought into view with its top at least `clearance` below the viewport's top (the
-    /// find bar covers that band, CP10.7). A row already on screen whose top is below the band, or
-    /// above the screen (a tall row read in its middle), stays where it is; else its top is put
-    /// `clearance` below the viewport's top (or as near as the list's start allows).
-    pub fn scroll_below(&mut self, ix: usize, clearance: f32, cx: &mut Context<Self>) -> bool {
+    /// Row `ix` brought into view, whole when it fits: one that is on screen whole stays where it
+    /// is, one cut off at an edge is moved by what is cut, and another one's top is put at the
+    /// viewport's. One taller than the viewport stays wherever a part of it shows.
+    pub fn scroll_into_view(&mut self, ix: usize, cx: &mut Context<Self>) -> bool {
         let viewport = self.list.viewport_bounds();
-        if viewport.size.height > px(0.)
-            && let Some(row) = self.list.bounds_for_item(ix)
-        {
-            let top = row.top() - viewport.top();
-            let on_screen = row.top() < viewport.bottom() && row.bottom() > viewport.top();
-            if on_screen && (top < px(0.) || top >= px(clearance)) {
-                return true;
-            }
+        let on_screen = self.list.bounds_for_item(ix).filter(|row| {
+            viewport.size.height > px(0.)
+                && row.top() < viewport.bottom()
+                && row.bottom() > viewport.top()
+        });
+        let Some(row) = on_screen else {
+            return self.scroll_to_item(ix, cx);
+        };
+        // Less than a pixel is rounding.
+        let (above, below) = (viewport.top() - row.top(), row.bottom() - viewport.bottom());
+        if row.size.height > viewport.size.height || (above < px(1.) && below < px(1.)) {
+            return true;
         }
-        if !self.scroll_to_item(ix, cx) {
-            return false;
+        if above >= px(1.) {
+            return self.scroll_to_item(ix, cx);
         }
-        // GPUI's `scroll_by` counts rows it has not measured as 0 px (it would land far from
-        // here): the row asks the list itself, once laid out, to scroll its top below the band
-        // (the list measures the rows above as it goes back; [`Clearance`]).
-        self.clear_row.set(Some(ix));
+        self.list.scroll_to_reveal_item(ix);
+        cx.notify();
         true
     }
 
@@ -251,8 +243,6 @@ impl TimelineScroller {
         if offset.item_ix >= self.list.item_count() {
             return false;
         }
-        // Another place asked for: a row's pending wish to clear the band goes.
-        self.clear_row.set(None);
         self.list.scroll_to(offset);
         cx.notify();
         true
@@ -260,7 +250,6 @@ impl TimelineScroller {
 
     /// Back to the newest row, following it.
     pub fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
-        self.clear_row.set(None);
         self.list.set_follow_mode(FollowMode::Tail);
         self.list.scroll_to_end();
         cx.notify();
@@ -288,9 +277,6 @@ pub struct Timeline {
     /// Before the first row and after the last.
     top: Pixels,
     bottom: Pixels,
-    /// The band at the viewport's top that something covers (the find bar, CP10.7): a row's
-    /// request to scroll a line into view ([`Clearance`]) puts it below that band.
-    clearance: Pixels,
 }
 
 impl Timeline {
@@ -308,14 +294,7 @@ impl Timeline {
             row_gap: px(0.),
             top: px(0.),
             bottom: px(0.),
-            clearance: px(0.),
         }
-    }
-
-    /// The band at the viewport's top a line scrolled into view must clear (see [`Clearance`]).
-    pub fn clearance(mut self, clearance: f32) -> Self {
-        self.clearance = px(clearance);
-        self
     }
 
     /// The space left and right of a row, and after it.
@@ -340,13 +319,11 @@ impl RenderOnce for Timeline {
         // Read outside the row closure: the list holds its state while it lays rows out.
         let count = state.item_count();
         let (pad, gap, top, bottom) = (self.row_pad, self.row_gap, self.top, self.bottom);
-        let clearance = self.clearance;
-        let clear_row = self.state.read(cx).clear_row.clone();
         let mut render = self.render;
         let rows = list(state.clone(), move |ix, window, cx| {
             // The list measures its scroll extent from its rows alone: its insets ride on the
             // first and the last row, or the end could never be reached.
-            let row = div()
+            div()
                 .w_full()
                 .when(ix == 0, |d| d.pt(top))
                 .when(ix + 1 == count, |d| d.pb(bottom))
@@ -358,17 +335,7 @@ impl RenderOnce for Timeline {
                         .pb(gap)
                         .child(render(ix, window, cx)),
                 )
-                .into_any_element();
-            if clearance > px(0.) {
-                Clearance {
-                    child: row,
-                    clearance,
-                    pull: (clear_row.get() == Some(ix)).then(|| clear_row.clone()),
-                }
                 .into_any_element()
-            } else {
-                row
-            }
         })
         .size_full()
         .min_h_0();
@@ -446,91 +413,6 @@ impl Element for KeepAnchor {
             self.list.remeasure();
         }
         self.child.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut Self::RequestLayoutState,
-        _: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
-    }
-}
-
-/// Wraps a row while a band at the list's top is covered (the find bar, CP10.7): a line the row
-/// asks to scroll into view (GPUI Kit's `reveal_range`, through `Window::request_autoscroll`) is
-/// asked for with its top raised by the band, so GPUI's list, which scrolls a line to its own
-/// edge, leaves it below the band instead of under the bar. The row [`TimelineScroller::
-/// scroll_below`] named asks, once, for its own top the same way (when its text asked nothing).
-struct Clearance {
-    child: AnyElement,
-    clearance: Pixels,
-    /// This row is the one to bring below the band: the wish, cleared when made.
-    pull: Option<Rc<Cell<Option<usize>>>>,
-}
-
-impl IntoElement for Clearance {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
-impl Element for Clearance {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut Self::RequestLayoutState,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self::PrepaintState {
-        self.child.prepaint(window, cx);
-        let asked = window.take_autoscroll();
-        let pull = self.pull.take().is_some_and(|wish| wish.take().is_some());
-        // The row's top (its first pixel), when it is the one to bring below the band.
-        let line = asked.or_else(|| {
-            pull.then(|| {
-                Bounds::from_corners(
-                    bounds.origin,
-                    gpui_kit::point(bounds.right(), bounds.top() + px(1.)),
-                )
-            })
-        });
-        if let Some(line) = line {
-            window.request_autoscroll(Bounds::from_corners(
-                gpui_kit::point(line.left(), line.top() - self.clearance),
-                line.bottom_right(),
-            ));
-        }
     }
 
     fn paint(

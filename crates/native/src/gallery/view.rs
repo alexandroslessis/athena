@@ -152,6 +152,8 @@ impl Render for GalleryView {
         let theme = cx.theme();
         div()
             .size_full()
+            .relative()
+            .child(crate::design::tooltip::watch())
             .flex()
             .flex_col()
             .bg(theme.background)

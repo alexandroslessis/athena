@@ -68,6 +68,19 @@ pub fn kept_handle(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) 
         .clone()
 }
 
+/// Brings the row that the keyboard moved to into view: child `at` of the `children` in the list
+/// that follows `handle`. The first and the last bring the list's own padding with them (GPUI
+/// scrolls just far enough to show the child, which left the padding cut off).
+pub fn reveal(handle: &ScrollHandle, at: usize, children: usize) {
+    if at == 0 {
+        handle.set_offset(gpui_kit::Point::default());
+    } else if at + 1 == children {
+        handle.scroll_to_bottom();
+    } else {
+        handle.scroll_to_item(at);
+    }
+}
+
 /// Scroll areas that keep the wheel (see the module's header).
 pub trait ScrollAreaExt: StatefulInteractiveElement + Styled + Sized {
     /// Scrolls vertically, follows `handle` and keeps the wheel from the areas around it whenever

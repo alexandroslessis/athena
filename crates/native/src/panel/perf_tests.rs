@@ -310,6 +310,45 @@ fn wait_ready(
     }
 }
 
+/// What the header asks of git, on a folder with thousands of new files (CP12.6): `git status`
+/// naming only the new folder and naming every file, then the whole read (`git_state`).
+#[core::prelude::v1::test]
+#[ignore = "timings: run with --ignored --nocapture"]
+fn header_git_timings() {
+    for count in [0, 1_000, 5_000, 20_000] {
+        let dir = athena_testdir::tempdir().unwrap();
+        readme(dir.path());
+        for n in 0..count {
+            let folder = dir.path().join(format!("new/part{}", n / 200));
+            if n % 200 == 0 {
+                std::fs::create_dir_all(&folder).unwrap();
+            }
+            std::fs::write(folder.join(format!("file{n:05}.rs")), text(40, "new")).unwrap();
+        }
+        let time = |read: &dyn Fn()| {
+            read();
+            let runs = (0..5).map(|_| {
+                let started = Instant::now();
+                read();
+                ms(started.elapsed())
+            });
+            median(runs.collect())
+        };
+        let status = |mode: &'static str| {
+            time(&|| git(dir.path(), &["status", "--porcelain=v2", "--branch", mode, "-z"]))
+        };
+        let (folders, files) = (status("--untracked-files=normal"), status("--untracked-files=all"));
+        let folder = dir.path().display().to_string();
+        let whole = time(&|| {
+            crate::model::backend::git_state(&folder);
+        });
+        println!(
+            "header-git: {count} new files: status by folder {folders:.0} ms, every file {files:.0} ms; \
+             the header's whole read {whole:.0} ms (medians of 5)"
+        );
+    }
+}
+
 #[core::prelude::v1::test]
 #[ignore = "timings: run with --ignored --nocapture"]
 fn diff_open_timings() {

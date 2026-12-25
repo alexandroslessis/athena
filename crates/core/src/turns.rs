@@ -907,6 +907,9 @@ impl Core {
         text: &str,
         settings: &TurnSettings,
     ) -> Option<Titling> {
+        // Without the instructions an editor puts in front of the first prompt (`athena_store`'s
+        // `titles.rs`): neither the first line nor the title model is to name the thread by them.
+        let text = athena_store::user_request(text);
         let shown = crate::commands::typed_command(text).unwrap_or_else(|| text.to_string());
         let heuristic_titles = self.runtime.budget().titles
             == athena_runtime::budget::TitleMode::Heuristic

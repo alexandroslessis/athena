@@ -573,6 +573,9 @@ impl ChildRun {
 
     /// The last row: what the subagent answered, unless its last words are just that.
     pub fn last_word<'a>(&self, task: &'a Subtask) -> Option<&'a str> {
+        if let Some(why) = task.why() {
+            return Some(why);
+        }
         let summary = task.summary.trim();
         if summary.is_empty() || task.status == Status::Running {
             return None;
@@ -749,6 +752,9 @@ mod tests {
         task.end("failed");
         task.summary = "The provider failed".into();
         assert_eq!(run.last_word(&task), Some("The provider failed"));
+        task.summary.clear();
+        assert_eq!(run.last_word(&task), Some("It ended without an answer."));
+        task.end("completed");
         let long = "word ".repeat(2_000);
         run.take(&steps(2, vec![(0, Change::More(long.clone()))]));
         task.summary = format!("Found it.\n{}[...] end", &long[..6_000]);

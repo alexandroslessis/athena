@@ -192,6 +192,10 @@ impl Screen {
     }
 }
 
+/// What the card of a failed subagent says when nothing says why (the core's own words for one
+/// that ended without an answer).
+const NO_ANSWER: &str = "It ended without an answer.";
+
 /// One tool a subagent used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SubTool {
@@ -255,6 +259,16 @@ impl Subtask {
             "completed" | "complete" | "ok" | "success" => Status::Done,
             _ => Status::Failed,
         };
+    }
+
+    /// Why it failed; `None` for one that did not, or that was stopped. Never empty: a result
+    /// written before the core gave every failure a reason may have none.
+    pub fn why(&self) -> Option<&str> {
+        let failed = self.status == Status::Failed && !self.stopped;
+        failed.then(|| match self.summary.trim() {
+            "" => NO_ANSWER,
+            reason => reason,
+        })
     }
 
     /// Its parent's turn ended without it.
@@ -367,7 +381,7 @@ fn process_verb(args: &Value) -> Option<&'static str> {
     }
 }
 
-fn first_line(text: &str) -> String {
+pub(super) fn first_line(text: &str) -> String {
     let line = text
         .lines()
         .map(str::trim)
@@ -1266,7 +1280,12 @@ impl ToolCard {
             let goals: Vec<&str> = tasks.iter().map(|t| t.goal.trim()).collect();
             let goals = goals.join("\n\n");
             self.call = (!goals.trim().is_empty()).then(|| goals.into());
-            self.detail = Detail::None;
+            // Opened, it says why in full: the line above cuts it.
+            let why = json.and_then(|v| str_of(v, "error")).unwrap_or_default();
+            self.detail = match why.trim() {
+                "" => Detail::None,
+                why => Detail::Text(Output::new(why)),
+            };
             return;
         }
         // `background: true`: they have only just started.
@@ -1307,11 +1326,15 @@ impl ToolCard {
             if let Some(effort) = str_of(result, "effort") {
                 task.effort = effort.to_string();
             }
-            task.summary = str_of(result, "summary")
-                .filter(|s| !s.is_empty())
-                .or_else(|| str_of(result, "error"))
-                .unwrap_or_default()
-                .to_string();
+            // One that failed after it had written something: why, not what it wrote (its steps
+            // have that).
+            let (summary, error) = (str_of(result, "summary"), str_of(result, "error"));
+            let said = match task.why() {
+                Some(_) => [error, summary],
+                None => [summary, error],
+            };
+            let said = said.into_iter().flatten().find(|s| !s.trim().is_empty());
+            task.summary = said.unwrap_or_default().to_string();
             task.duration_s = result.get("duration_seconds").and_then(Value::as_f64);
             // The trace is the subagent's tool use: `{tool, status}`.
             if let Some(trace) = result.get("tool_trace").and_then(Value::as_array) {
@@ -2086,7 +2109,24 @@ mod tests {
             (tasks[1].status, tasks[1].summary.as_str()),
             (Status::Failed, "model gone")
         );
+        assert_eq!((tasks[0].why(), tasks[1].why()), (None, Some("model gone")));
         assert_eq!(card.subtitle, "1 done, 1 failed");
+        // It had written something before it failed; a result from before every failure had a
+        // reason; one that was stopped did not fail.
+        let others = done(
+            "delegate_task",
+            json!({"tasks": [{"goal": "a"}, {"goal": "b"}, {"goal": "c"}]}),
+            json!({"results": [
+                {"task_index": 0, "status": "failed", "summary": "Looking...", "error": "model gone"},
+                {"task_index": 1, "status": "failed", "summary": "", "error": null},
+                {"task_index": 2, "status": "interrupted", "summary": ""}
+            ]}),
+        );
+        let Detail::Delegate(others) = &others.detail else {
+            panic!()
+        };
+        let why: Vec<_> = others.iter().map(Subtask::why).collect();
+        assert_eq!(why, [Some("model gone"), Some("It ended without an answer."), None]);
         assert_eq!((tasks[0].count, tasks[1].count), (2, 0));
         let one = ToolCard::started(
             "delegate_task",
@@ -2110,9 +2150,13 @@ mod tests {
             json!({"success": false, "error": "Delegation is paused by the user"}),
         );
         assert_eq!(
-            (refused.status, refused.subtitle.as_str(), &refused.detail),
-            (Status::Failed, "Delegation is paused by the user", &Detail::None)
+            (refused.status, refused.subtitle.as_str()),
+            (Status::Failed, "Delegation is paused by the user")
         );
+        let Detail::Text(why) = &refused.detail else {
+            panic!("opened, it says why: {:?}", refused.detail)
+        };
+        assert_eq!(why.plain(), "Delegation is paused by the user");
         assert_eq!(refused.call.as_deref(), Some("one\n\ntwo"));
         assert!(refused.expandable());
 

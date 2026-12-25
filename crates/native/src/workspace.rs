@@ -2370,6 +2370,7 @@ impl Render for Workspace {
         let handle_edge = px(HANDLE / 2.);
         div()
             .id("workspace")
+            .child(crate::design::tooltip::watch())
             // Right-click on selected text where nothing else answers: Copy.
             // a11y: a right click, which only opens our menu (its entries have buttons or keys of their own).
             .on_mouse_down(gpui_kit::MouseButton::Right, crate::menu::on_selection)

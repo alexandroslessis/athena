@@ -597,6 +597,60 @@ fn the_wheel_over_the_palette_never_scrolls_what_is_behind_it() {
     }
 }
 
+/// Flaws 2 and 3 of Phase 12: with more results than fit, the rows were squeezed to 20 px and the
+/// list did not follow the arrow keys.
+#[core::prelude::v1::test]
+fn the_palettes_rows_keep_their_height_and_the_list_follows_the_keys() {
+    let mut cx = headless_app();
+    let handle = open(&mut cx, MEDIUM, UiState::default());
+    press(&mut cx, handle, "ctrl-k");
+    let items = |kind: Kind, n: usize| {
+        (0..n).map(move |i| Item {
+            kind,
+            id: format!("{kind:?}{i}"),
+            title: format!("{kind:?} number {i}"),
+            subtitle: None,
+            shortcut: None,
+        })
+    };
+    let all: Vec<Item> = items(Kind::Action, 20)
+        .chain(items(Kind::Thread, 20))
+        .chain(items(Kind::Project, 20))
+        .collect();
+    with(&mut cx, handle, |ws, _, cx| {
+        ws.palette().unwrap().clone().update(cx, |p, cx| p.set_items(all, cx))
+    });
+    let shown = |cx: &mut HeadlessAppContext| {
+        let ix = with(cx, handle, |ws, _, cx| ws.palette().unwrap().read(cx).selected());
+        let l = layout(cx, handle);
+        let (row, list) = (l.bounds(&format!("result:{ix}")), l.bounds("results"));
+        assert_eq!(row.size.height.as_f32(), palette::ROW_HEIGHT, "row {ix}");
+        assert!(
+            row.top() >= list.top() && row.bottom() <= list.bottom(),
+            "row {ix} at {row:?}, the list at {list:?}"
+        );
+        ix
+    };
+    assert_eq!(shown(&mut cx), 0);
+    let top = layout(&mut cx, handle).bounds("result:0");
+    for n in 1..=30 {
+        press(&mut cx, handle, "down");
+        assert_eq!(shown(&mut cx), n);
+    }
+    // Back up, and round the end; the first row again shows its heading over it.
+    for _ in 0..30 {
+        press(&mut cx, handle, "up");
+        shown(&mut cx);
+    }
+    assert_eq!(layout(&mut cx, handle).bounds("result:0"), top);
+    press(&mut cx, handle, "up");
+    assert_eq!(shown(&mut cx), 59);
+    // Typing starts at the top.
+    type_text(&mut cx, handle, "number");
+    assert_eq!(shown(&mut cx), 0);
+    assert_eq!(layout(&mut cx, handle).bounds("result:0"), top);
+}
+
 #[core::prelude::v1::test]
 fn ctrl_shift_p_lists_only_actions() {
     let mut cx = headless_app();

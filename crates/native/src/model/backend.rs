@@ -96,7 +96,6 @@ use athena_core::git::{Branches, DeleteError};
 use athena_core::python_env::api::{PythonMenu, PythonResolved, PythonRow};
 use athena_core::python_env::{Scope as PythonScope, Toolchain};
 
-use crate::thread::change_kinds::Breakdown;
 use crate::thread::header_data::{Exported, GitState, GitSummary, HeaderInfo, ThreadAgent};
 use crate::thread::recording::Recording;
 
@@ -776,7 +775,9 @@ impl athena_core::TurnHooks for NativeHooks {
 
 /// The git state of a folder, for the header: not on disk, not in a repository, or the repository's
 /// branch and changes, the changes also sorted by the kind of file (the details card's "Changes"
-/// tooltip). A few `git` processes (`status`, `diff --numstat` twice): blocking.
+/// tooltip). The lines are counted by the call the diff panel makes for its working tree, so the
+/// header, the card and the panel say one number. A few `git` processes and a read of every new
+/// file: blocking.
 pub fn git_state(cwd: &str) -> GitState {
     let folder = std::path::Path::new(cwd.trim());
     if cwd.trim().is_empty() || !folder.is_dir() {
@@ -786,12 +787,11 @@ pub fn git_state(cwd: &str) -> GitState {
         Some(status) => {
             let mut summary = GitSummary::from_status(&status);
             if !status.files.is_empty() {
-                let list = athena_core::git_review::review_list(folder, "uncommitted", None);
-                summary.kinds = Breakdown::of(
-                    list.files
-                        .iter()
-                        .map(|f| (f.path.as_str(), f.added, f.removed)),
-                );
+                match athena_core::git_review::review_stats(folder, "uncommitted", None, &|_| true) {
+                    Ok(Some(stats)) => summary.count(&stats),
+                    Ok(None) => {}
+                    Err(why) => tracing::warn!("the changes in {cwd} were not counted: {why}"),
+                }
             }
             GitState::Repo(summary)
         }

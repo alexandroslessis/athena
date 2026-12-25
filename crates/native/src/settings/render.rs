@@ -42,6 +42,7 @@ use crate::design::{
     scroll::{self, ScrollAreaExt as _},
     tokens::{Palette, control, radius, text},
 };
+use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
 
@@ -154,6 +155,7 @@ impl SettingsView {
                         .aria_selected(selected)
                         .flex()
                         .flex_col()
+                        .flex_shrink_0()
                         .px(px(8.))
                         .py(px(6.))
                         .min_h(px(40.))
@@ -1008,7 +1010,7 @@ impl SettingsView {
                                         .text_color(palette.muted_foreground.hsla())
                                         .child(spec.description.clone())
                                         .when_some(spec.description_tip.clone(), |d, tip| {
-                                            d.tooltip(move |window, cx| {
+                                            d.tip(move |window, cx| {
                                                 crate::design::tooltip::view(tip.clone().into(), None, window, cx)
                                             })
                                         })
@@ -1024,7 +1026,7 @@ impl SettingsView {
                                         .text_color(palette.muted_foreground.hsla())
                                         .child(note)
                                         .when_some(spec.note_tip.clone(), |d, tip| {
-                                            d.tooltip(move |window, cx| {
+                                            d.tip(move |window, cx| {
                                                 crate::design::tooltip::view(tip.clone().into(), None, window, cx)
                                             })
                                         })

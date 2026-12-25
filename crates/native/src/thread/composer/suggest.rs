@@ -114,6 +114,7 @@ impl ComposerView {
         if changed_word {
             self.highlight = 0;
             self.highlighted_command = None;
+            crate::design::scroll::reveal(&self.list_scroll, 0, 0);
         }
         let opens = !matches!(self.trigger, Some(Trigger::Command { .. }));
         if self
@@ -255,7 +256,7 @@ impl ComposerView {
                     _ => at + 1,
                 };
                 self.highlight_row(to, &entries);
-                self.list_scroll.scroll_to_item(to);
+                crate::design::scroll::reveal(&self.list_scroll, to, entries.len());
                 cx.notify();
                 true
             }

@@ -458,7 +458,15 @@ fn one_that_fails_says_so_and_why() {
     rig.emit(steps(0, 1, vec![(0, command("t", None))]));
     rig.emit(complete(0, "failed", "The provider refused the request"));
     assert_eq!(facts(&mut rig, 0), "Failed \u{b7} 1 tool \u{b7} 12s");
+    // Closed, the reason is under its line; open, it is the last row, once.
+    let (why, head) = (name(&mut rig, "subtask-why", 0), name(&mut rig, "subtask-head", 0));
+    let layout = rig.layout();
+    let said = layout.get(&head).expect("the line").label.clone();
+    assert_eq!(said.as_deref(), Some("Subagent: one, Failed: The provider refused the request"));
+    assert!(layout.bounds(&why).top() >= layout.bounds(&head).bottom());
+    layout.check().no_overflow(&why).assert();
     press(&mut rig, "subtask-head", 0);
+    assert!(!there(&mut rig, "subtask-why", 0));
     assert!(there(&mut rig, "subtask-summary", 0));
     assert!(!there(&mut rig, "subtask-actions", 0), "nothing to stop");
     // The call it never finished does not spin on.

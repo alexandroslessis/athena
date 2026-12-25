@@ -42,6 +42,7 @@ use crate::design::{
     menu,
     tokens::{Palette, radius, text},
 };
+use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 
 /// The widest a row's model button gets; a longer name is cut.
@@ -412,7 +413,7 @@ impl ComposerView {
                             .id(ElementId::Name(format!("models-goal-{row}").into()))
                             .min_w_0()
                             .truncate()
-                            .tooltip(move |window, cx| {
+                            .tip(move |window, cx| {
                                 crate::design::tooltip::view(tip.clone(), None, window, cx)
                             })
                             .child(SharedString::from(goal))
@@ -497,7 +498,7 @@ impl ComposerView {
                             .text_color(palette.foreground.hsla())
                     })
                     .when(at && !open, |d| d.shadow(focus))
-                    .tooltip(move |window, cx| {
+                    .tip(move |window, cx| {
                         crate::design::tooltip::view(shown.clone(), None, window, cx)
                     })
                     .on_click(move |event: &ClickEvent, window, cx| {

@@ -386,7 +386,7 @@ fn the_current_match_is_never_under_the_bar() {
     let lane = layout.bounds(&format!("lane:{}", rig.key_of(0)));
     let timeline = layout.bounds("timeline");
     assert!(
-        lane.top() - timeline.top() < px(find_bar::CLEARANCE),
+        lane.top() - timeline.top() < px(find_bar::BAND),
         "{lane:?} back up in {timeline:?}"
     );
 
@@ -424,6 +424,120 @@ fn the_current_match_is_never_under_the_bar() {
         top >= bar && top < bottom,
         "{top:?} below {bar:?}, above {bottom:?}"
     );
+}
+
+/// Flaw 31 of Phase 12: the bar lay over whatever was read there. The conversation moves down by
+/// its band when it opens in the middle of a thread, and back when it closes.
+#[core::prelude::v1::test]
+fn the_conversation_makes_room_for_the_bar() {
+    let mut rig = find_rig(fixture::long_history(60), 200, (900., 600.));
+    rig.model(|m, cx| m.scroller().clone().update(cx, |list, cx| list.scroll_to_item(20, cx)));
+    rig.settle();
+    let lane = format!("lane:{}", rig.key_of(20));
+    let before = rig.layout().bounds(&lane).top();
+    rig.focus_thread();
+    rig.key("ctrl-f");
+    let layout = rig.layout();
+    let bar = layout.bounds("find-bar");
+    let list = rig.read(|m, cx| m.scroller().read(cx).list_state().viewport_bounds());
+    assert!(list.top() >= bar.bottom(), "{list:?} under {bar:?}");
+    assert_eq!(layout.bounds(&lane).top() - before, px(find_bar::BAND));
+    assert_eq!(list.bottom(), layout.bounds("timeline").bottom(), "it still ends where it did");
+    rig.key("escape");
+    assert_eq!(rig.layout().bounds(&lane).top(), before);
+}
+
+/// The visual check of CP12.6: the first match's bubble was cut flat along its top under the bar,
+/// since only the match's line was brought into view. A message that fits shows whole: gone to
+/// while typing, and when the bar opens on the query typed last, which makes the list shorter.
+#[core::prelude::v1::test]
+fn the_message_of_the_current_match_shows_whole() {
+    // Read from its end, in windows where the first message is whole, cut or gone.
+    let mut cut = 0;
+    for height in (240..460).step_by(20) {
+        let mut rig = find_rig(parser_history()[..4].to_vec(), PAGE, (900., height as f32));
+        rig.focus_thread();
+        for typed in [true, false] {
+            rig.model(|m, cx| m.scroll_to_end(cx));
+            rig.settle();
+            if typed {
+                rig.key("ctrl-f");
+                let first = |m: &ThreadModel, cx: &gpui_kit::App| {
+                    let list = m.scroller().read(cx).list_state().clone();
+                    list.bounds_for_item(0).is_some_and(|row| {
+                        let top = list.viewport_bounds().top();
+                        row.top() < top - px(20.) && row.bottom() > top
+                    })
+                };
+                cut += usize::from(rig.read(first));
+                rig.type_in("Move the parser");
+                rig.settle();
+            } else {
+                // The answer is there before the next frame: gone to in the list as it was. No
+                // `settle`: the search that opening starts would go to it again.
+                let model = rig.model.clone();
+                rig.cx.update(|cx| {
+                    model.update(cx, |m, cx| {
+                        m.open_find(cx);
+                        m.find_step(true, cx);
+                    })
+                });
+                for _ in 0..3 {
+                    draw(&mut rig.cx, rig.window);
+                }
+                assert!(rig.read(|m, _| m.find_state().busy()), "not searched yet");
+            }
+            assert_eq!(rig.current(), Some(0));
+            let bubble = format!("user-bubble:{}", rig.key_of(0));
+            let layout = rig.layout();
+            let list = rig.read(|m, cx| m.scroller().read(cx).list_state().viewport_bounds());
+            let bubble = layout.bounds(&bubble);
+            assert!(
+                bubble.top() >= list.top() && bubble.bottom() <= list.bottom(),
+                "{height} high, typed {typed}: {bubble:?} in {list:?}"
+            );
+            rig.model(|m, cx| m.close_find(cx));
+        }
+    }
+    assert!(cut > 0, "the case of the visual check is among them");
+    // And one cut off at the bottom.
+    let mut rig = find_rig(fixture::long_history(60), 200, (900., 600.));
+    rig.model(|m, cx| m.scroller().clone().update(cx, |list, cx| list.scroll_to_item(18, cx)));
+    rig.settle();
+    let cut = rig.read(|m, cx| {
+        let list = m.scroller().read(cx).list_state().clone();
+        (18..40).find(|ix| {
+            list.bounds_for_item(*ix)
+                .is_some_and(|row| row.bottom() > list.viewport_bounds().bottom() + px(1.))
+        })
+    });
+    let cut = cut.expect("a row cut off at the bottom");
+    rig.model(|m, cx| m.scroller().clone().update(cx, |list, cx| list.scroll_into_view(cut, cx)));
+    rig.settle();
+    let (at, list) = rig.read(|m, cx| {
+        let list = m.scroller().read(cx).list_state().clone();
+        (list.bounds_for_item(cut).expect("on screen"), list.viewport_bounds())
+    });
+    assert!(
+        at.top() >= list.top() && at.bottom() <= list.bottom() + px(1.),
+        "row {cut}: {at:?} in {list:?}"
+    );
+}
+
+/// The bar's band does not move the navigator's marks away from where they answer.
+#[core::prelude::v1::test]
+fn a_mark_of_the_navigator_answers_where_it_is_drawn_while_the_bar_is_open() {
+    let mut rig = find_rig(fixture::long_history(40), 200, (1500., 700.));
+    rig.focus_thread();
+    rig.key("ctrl-f");
+    let strip = rig.layout().bounds("navigator");
+    for n in [0, 10, 19] {
+        let mark = rig.layout().bounds(&format!("nav-mark:{n}")).center();
+        let at = gpui_kit::point(strip.left() + px(6.), mark.y);
+        rig.with_window(|window, cx| window.pointer_move(at, None, cx));
+        let active = rig.cx.update(|cx| rig.view.read(cx).nav_active());
+        assert_eq!(active, Some(n));
+    }
 }
 
 /// `Ctrl+F` reaches the thread through the workspace too (the command's global binding).

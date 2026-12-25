@@ -2419,17 +2419,28 @@ impl ThreadModel {
             return;
         }
         self.find.open = true;
+        self.find.placing = true;
         self.find.generation += 1;
-        // The first row starts below the bar while it is open (the timeline's top inset).
-        if !self.rows.is_empty() {
-            self.remeasure(0, cx);
-        }
         if !self.find.query.trim().is_empty() {
             self.find.current = None;
             self.find.landed = false;
             self.run_find(cx);
         }
         cx.notify();
+    }
+
+    /// The conversation was laid out below the bar that opened: a match gone to before that was
+    /// brought into view in a taller list, and may be cut now.
+    pub(super) fn find_placed(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.find.placing) || !self.find.open {
+            return;
+        }
+        if let Some(ix) = self.find.target.and_then(|key| self.index_of(key)) {
+            self.find.reveal = true;
+            self.scroller
+                .update(cx, |list, cx| list.scroll_into_view(ix, cx));
+            cx.notify();
+        }
     }
 
     /// Closes the find bar: the highlights go, the view stays where it is. The query is kept for
@@ -2439,9 +2450,6 @@ impl ThreadModel {
             return;
         }
         self.find.open = false;
-        if !self.rows.is_empty() {
-            self.remeasure(0, cx);
-        }
         self.find.pending = false;
         self.find.target = None;
         self.find.reveal = false;
@@ -2653,10 +2661,9 @@ impl ThreadModel {
             self.find.target = Some(self.rows[ix].key);
             self.find.reveal = true;
             self.unfold_for_find(ix, cx);
-            // Its row below the bar, not under it; the match's own line is then scrolled into
-            // view below the bar too (`paint_find`'s reveal, through the list's `Clearance`).
+            // The match's own line is then scrolled into view too (`paint_find`'s reveal).
             self.scroller
-                .update(cx, |list, cx| list.scroll_below(ix, super::find::CLEARANCE, cx));
+                .update(cx, |list, cx| list.scroll_into_view(ix, cx));
             cx.notify();
             return;
         }
@@ -2670,7 +2677,7 @@ impl ThreadModel {
         if let Some(ix) = self.user_key(turn_row).and_then(|key| self.index_of(key)) {
             self.find.pending = false;
             self.scroller
-                .update(cx, |list, cx| list.scroll_below(ix, super::find::CLEARANCE, cx));
+                .update(cx, |list, cx| list.scroll_into_view(ix, cx));
             return;
         }
         self.find.pending = true;

@@ -57,6 +57,7 @@ mod tests;
 pub mod tree;
 pub mod viewer;
 
+use crate::design::tooltip::TipExt as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight,
@@ -620,7 +621,7 @@ fn split_tab(
                 .h_full()
                 .rounded_r(radius::MD)
                 .hover(move |s| s.bg(fill))
-                .tooltip(|window, cx| {
+                .tip(|window, cx| {
                     crate::design::tooltip::view(FOLDER_TIP.into(), None, window, cx)
                 })
                 .child(

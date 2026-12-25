@@ -104,6 +104,7 @@ pub const KIT_COLORS: &[(&str, &str)] = &[
     ("table.hover.background", "accent"),
     ("table.row.border", "border"),
     ("skeleton.background", "accent"),
+    ("switch.background", "switch_track"),
     ("drop_target.background", "accent"),
     ("base.red", "error"),
     ("base.green", "success"),
@@ -124,6 +125,13 @@ pub fn colors(palette: &Palette) -> Map<String, Value> {
     }
     let selection: Color = palette.primary.with_alpha(SELECTION_ALPHA);
     colors.insert("selection.background".into(), json!(selection.hex()));
+    // A scrollbar is its thumb alone, as t3code's (`index.css`, `scrollbar-color: .. transparent`):
+    // Kit's own track is the canvas's colour, a strip down whatever is not the canvas (the message
+    // box, a menu, a card).
+    colors.insert(
+        "scrollbar.background".into(),
+        json!(Color::rgba(0x00000000).hex()),
+    );
     colors
 }
 
@@ -213,6 +221,8 @@ mod tests {
                     .unwrap_or_else(|e| panic!("{key} = {color}: {e}"));
             }
             assert!(kept["selection.background"].is_string());
+            // Flaw 27 of Phase 12: a black strip behind the message box's scrollbar.
+            assert_eq!(kept["scrollbar.background"], "#00000000");
             assert_eq!(config.mode.is_dark(), appearance.is_dark());
         }
     }

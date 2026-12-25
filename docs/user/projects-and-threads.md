@@ -129,11 +129,11 @@ double-click the title to rename it. The menu (also a right click there) has **R
   at a mark to see that turn, click to jump to it: a message further back than what is shown yet
   is read in first (its card shows only your words until then), then scrolled to the top. The
   keys work too: `Tab` to the column, the arrow keys, `Home` and `End`, `Enter`.
-- **Find in thread:** `Ctrl+F` opens a find bar over the top right of the thread. It searches
+- **Find in thread:** `Ctrl+F` opens a find bar at the top right of the thread, and the
+  conversation moves down to make room for it. It searches
   the whole thread, including the parts not shown yet, but only what you wrote and the replies'
   text: not the reasoning, the tool calls or their output. The bar counts the matches ("3 of
-  17") and every match is marked in the text, the current one more strongly, and always shown
-  below the bar, never under it. `Enter` or `F3`
+  17") and every match is marked in the text, the current one more strongly. `Enter` or `F3`
   goes to the next one, `Shift+Enter` or `Shift+F3` to the previous one; a match further back is
   read in first. The **Match case** button makes `Parser` and `parser` different. A match stays
   inside one message (a word at the end of one message and the start of the next is not found),
@@ -320,8 +320,8 @@ shows. The agent then picks by itself, from the models of all your endpoints, or
   above the message box as the agent's own do, with the subagent's number and task; click
   **Waiting for you** to go to it. The other subagents go on meanwhile. See
   [Modes and approvals](modes-and-approvals.md).
-- When it ends the card closes, and says **Failed** or **Stopped** if it did not finish. Click it to
-  read everything again, with its answer at the end. This also works in a thread you open later.
+- When it ends the card closes, and says **Failed** or **Stopped** if it did not finish; under a failed
+  one's line is why. Click it to read everything again, with its answer at the end. This also works in a thread you open later.
 
 The agent itself is given only the answers. Of a very long run the newest 200 steps are kept, and
 long tool output is shortened.

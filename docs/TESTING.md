@@ -342,7 +342,8 @@ themes, `-t3-light.png` / `-t3-dark.png`; the frame, the sidebar, the thread and
 also under Delta, the app's dark default since v0.5.2, `-delta.png`: `Themes::T3AndDelta`),
 cropped to the story's element, states side by side, and
 compared with `crates/native/snapshots/<story>-<theme>.png` (a pixel counts as changed when a
-channel moves by more than 8). On a difference the test writes `<name>.actual.png` and
+channel moves by more than 8, or by more than 2 all over a square of 4 by 4 pixels: a quiet fill that
+moved or changed, which an edge drawn by another driver never is). On a difference the test writes `<name>.actual.png` and
 `<name>.diff.png` (changed pixels red over the faded baseline) to `target/claude/snapshots/` and
 fails; a story with no baseline writes only `.actual.png`. Images are at scale 2 (the test
 window's). Run alone: `cargo test -p athena --features snapshots --lib gallery::snapshots`. It takes about

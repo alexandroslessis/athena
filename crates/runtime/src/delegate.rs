@@ -38,7 +38,7 @@ use athena_agent::operation::Emitter;
 use athena_agent::retry::RetryEvent;
 use athena_agent::tool::{ToolOperation, ToolProvider};
 use athena_llm::conversation::Conversation;
-use athena_llm::conversation::message::{Message, MessageContent};
+use athena_llm::conversation::message::{Message, MessageContent, MessageErrorKind};
 use athena_llm::model::ModelConfig;
 use athena_store::Store;
 use athena_tools::agent_files::{self, AgentDef, AgentsConfig};
@@ -330,7 +330,7 @@ fn finished_job(
             (JobEnd::Stopped, text)
         }
         _ => {
-            let error = said("error").unwrap_or_else(|| "It ended without an answer.".into());
+            let error = said("error").unwrap_or_else(|| NO_ANSWER.into());
             (JobEnd::Failed, error)
         }
     };
@@ -537,12 +537,21 @@ impl Relay {
     }
 }
 
-/// The text of the last reply, whole: one that a broken stream cut off is stored as its parts,
+/// What a child that left neither an answer nor an error is said to have come to.
+const NO_ANSWER: &str = "It ended without an answer.";
+
+/// The child's last message of its own. One nobody is shown is not it: an empty reply after the
+/// answer was written beside a todo list is hidden, and the answer is the message before
+/// (`ops::EmptyResponseRecovery`).
+fn last_said(messages: &[Arc<Message>]) -> Option<usize> {
+    messages.iter().rposition(|m| {
+        m.role == Role::Assistant && (m.is_user_visible() || m.is_agent_visible())
+    })
+}
+
+/// The text of the reply at `at`, whole: one that a broken stream cut off is stored as its parts,
 /// each but the first asked for with [`CONTINUE_NUDGE`].
-fn last_reply(messages: &[Arc<Message>]) -> String {
-    let Some(mut at) = messages.iter().rposition(|m| m.role == Role::Assistant) else {
-        return String::new();
-    };
+fn whole_reply(messages: &[Arc<Message>], mut at: usize) -> String {
     let mut text = messages[at].as_concat_text();
     while crate::ops::goes_on(messages, at) {
         at -= 2;
@@ -552,18 +561,25 @@ fn last_reply(messages: &[Arc<Message>]) -> String {
 }
 
 /// What went wrong, from the message a failed request leaves: its own account when it has text,
-/// else the error it carries.
+/// else the error it carries, else the notice (a used-up account is told in one, with neither
+/// text nor error: `Message::from_provider_error`). Never empty: a card that says "Failed" and
+/// nothing else leaves the user to guess.
 fn failure(message: &Message) -> String {
-    let text = message.as_concat_text();
-    if !text.trim().is_empty() {
-        return text;
-    }
-    message
-        .content
-        .iter()
-        .find_map(|content| content.as_error())
-        .map(|error| error.message.clone())
-        .unwrap_or_default()
+    let said = |text: &str| (!text.trim().is_empty()).then(|| text.to_string());
+    let content = &message.content;
+    said(&message.as_concat_text())
+        .or_else(|| said(&content.iter().find_map(|c| c.as_error())?.message))
+        .or_else(|| {
+            let notice = content.iter().find_map(|c| c.as_system_notification())?;
+            let text = said(&notice.msg)?;
+            Some(match message.error_kind() {
+                Some(MessageErrorKind::CreditsExhausted) => {
+                    format!("The provider's credits are used up. {text}")
+                }
+                _ => text,
+            })
+        })
+        .unwrap_or_else(|| "The model's provider failed and gave no reason.".into())
 }
 
 /// A child's [`RetryEvent`] for the card: `state` is `waiting`, `trying` or `over`.
@@ -1253,19 +1269,18 @@ impl Delegator {
             .iter()
             .filter(|m| m.role == Role::Assistant && m.is_agent_visible())
             .collect();
-        let last = messages.iter().rev().find(|m| m.role == Role::Assistant);
+        let last = last_said(&messages);
+        let failed = last.map(|at| &messages[at]).filter(|m| m.error_kind().is_some());
         let error = match &outcome {
             Err(error) => Some(capped(&format!("{error:#}"))),
-            Ok(_) => last
-                .filter(|m| m.error_kind().is_some())
-                .map(|m| capped(&failure(m))),
+            Ok(_) => failed.map(|m| capped(&failure(m))),
         };
         if let Some(error) = &error {
             self.models.learn_limit(&pick.provider, error);
         }
         let summary = last
-            .filter(|m| m.error_kind().is_none())
-            .map(|_| last_reply(&messages))
+            .filter(|_| failed.is_none())
+            .map(|at| whole_reply(&messages, at))
             .unwrap_or_default();
         let truncated = state.lock().summary_requested;
         let (status, exit_reason) = if cancel.is_cancelled() {
@@ -1277,6 +1292,7 @@ impl Delegator {
         } else {
             ("completed", "completed")
         };
+        let error = error.or_else(|| (status == "failed").then(|| NO_ANSWER.to_string()));
         // The tool trace: which tools ran and whether they failed.
         let failed_results: std::collections::HashSet<&str> = messages
             .iter()
@@ -1303,11 +1319,11 @@ impl Delegator {
             })
             .collect();
         let duration = (started.elapsed().as_secs_f64() * 100.0).round() / 100.0;
-        // Its summary, or what went wrong: the card's last row.
-        let account = if summary.trim().is_empty() {
-            error.clone().unwrap_or_default()
-        } else {
-            capped(&summary)
+        // Its summary, or what went wrong: the card's last row. One that failed after it had
+        // written something says why (what it wrote is among its steps).
+        let account = match &error {
+            Some(error) if status == "failed" || summary.trim().is_empty() => error.clone(),
+            _ => capped(&summary),
         };
         if let Some(mut recorder) = relay.recorder.take() {
             if let Some(text) = &unread {
@@ -1488,9 +1504,32 @@ mod tests {
             asked(CONTINUE_NUDGE),
             said("parser.rs."),
         ];
-        assert_eq!(last_reply(&messages), "The bug is in parser.rs.");
-        assert_eq!(last_reply(&messages[..2]), "Earlier. ");
-        assert_eq!(last_reply(&messages[..1]), "");
+        let last_reply = |messages: &[Arc<Message>]| {
+            last_said(messages).map(|at| whole_reply(messages, at))
+        };
+        assert_eq!(last_reply(&messages).unwrap(), "The bug is in parser.rs.");
+        assert_eq!(last_reply(&messages[..2]).unwrap(), "Earlier. ");
+        assert_eq!(last_reply(&messages[..1]), None);
+        // An empty reply that was hidden is not the answer: the one before it is.
+        let hidden = Arc::new(Message::assistant().with_text("").with_visibility(false, false));
+        let with_hidden = [said("All done."), hidden];
+        assert_eq!(last_reply(&with_hidden).unwrap(), "All done.");
+    }
+
+    /// Flaw 6 of Phase 12: some of these had no text to show, and the card said "Failed" alone.
+    #[test]
+    fn every_failed_request_has_a_reason() {
+        use athena_llm::errors::ProviderError as E;
+        let reason = |error: E| failure(&Message::from_provider_error(&error));
+        let credits = |url: Option<&str>| E::CreditsExhausted {
+            details: "402".into(),
+            top_up_url: url.map(str::to_string),
+        };
+        let used_up = reason(credits(None));
+        assert!(used_up.starts_with("The provider's credits are used up. Please check"), "{used_up}");
+        assert!(reason(credits(Some("https://x.example"))).contains("add credits"));
+        assert!(reason(E::ServerError("it broke".into())).contains("it broke"));
+        assert!(!failure(&Message::assistant()).is_empty());
     }
 
     #[test]

@@ -192,6 +192,12 @@ fn card_view(card: &Card, cx: &App) -> AnyElement {
         (_, Some(word)) => word,
         _ => "done",
     };
+    // Closed, its line is followed by why it failed; open, that is the card's last row.
+    let why = task.why().filter(|_| !shown).map(tools::first_line);
+    let spoken = match &why {
+        Some(why) => format!("{spoken}: {why}"),
+        None => spoken.to_string(),
+    };
     let facts = facts(task, now_ms);
     let toggle = card.act(|m, row, entry, i, cx| m.toggle_subtask(row, entry, i, cx));
     let head = div()
@@ -319,6 +325,19 @@ fn card_view(card: &Card, cx: &App) -> AnyElement {
                     .text_color(palette.warning_foreground.hsla())
                     .child(super::retry::subtask_line(retry, now_ms))
                     .probe(),
+            )
+        })
+        .when_some(why, |d, why| {
+            d.child(
+                div()
+                    .id(card.id("subtask-why"))
+                    .ml(px(NEST))
+                    .min_w_0()
+                    .truncate()
+                    .text_size(text::XS.size())
+                    .text_color(palette.destructive.hsla())
+                    .child(why.clone())
+                    .probe_text(why),
             )
         })
         .when(shown, |d| d.child(body(card, &palette, cx)))

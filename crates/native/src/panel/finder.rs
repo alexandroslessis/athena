@@ -518,6 +518,10 @@ impl FileFinder {
             .items_center()
             .gap(px(8.))
             .h(px(ROW_HEIGHT))
+            // A `uniform_list` gives a row the width of its content: the highlight and the click
+            // area were as wide as the file's name.
+            .w_full()
+            .overflow_hidden()
             .px(px(10.))
             .rounded(menu::LIST.row_radius())
             .text_size(text::SM.size())

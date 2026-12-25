@@ -29,6 +29,13 @@ use crate::theme::ThemeChoice;
 /// A pixel counts as changed when any channel moved by more than this (GPU rasterisation of
 /// anti-aliased edges and glyphs may differ by a step or two between drivers).
 const CHANNEL_TOLERANCE: u8 = 8;
+/// A smaller change counts too where it is a whole [`FILL`] by [`FILL`] square of pixels, each
+/// moved by more than this: a fill that moved or changed its colour. Drivers differ along edges,
+/// never over an area; and the dark theme's quiet fills are 8 steps or fewer from what they stand
+/// on, so without this rule a baseline whose code-block label had no padding stayed in use after the
+/// label was fixed (flaw 28 of Phase 12).
+const FILL_TOLERANCE: u8 = 2;
+const FILL: u32 = 4;
 /// Space between two states in a story's image, filled with [`GAP_COLOR`].
 const GAP: u32 = 4;
 const GAP_COLOR: Rgba<u8> = Rgba([255, 0, 255, 255]);
@@ -124,19 +131,42 @@ fn compare(baseline: &RgbaImage, actual: &RgbaImage) -> (u64, RgbaImage) {
         baseline.width().max(actual.width()),
         baseline.height().max(actual.height()),
     );
+    let at = |x: u32, y: u32| (y * w + x) as usize;
+    // How far each pixel moved, on its most different channel; one that only one image has: all.
+    // Worked out once: the largest sheets have seven million pixels, and this is a debug build.
+    let mut moved = vec![0u8; (w * h) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            moved[at(x, y)] = match (
+                baseline.get_pixel_checked(x, y),
+                actual.get_pixel_checked(x, y),
+            ) {
+                (Some(a), Some(b)) if a == b => 0,
+                (Some(a), Some(b)) => {
+                    let steps = a.0.iter().zip(b.0).map(|(p, q)| p.abs_diff(q));
+                    steps.max().unwrap_or(0)
+                }
+                _ => u8::MAX,
+            };
+        }
+    }
+    let mut filled = vec![false; (w * h) as usize];
+    for y in 0..h.saturating_sub(FILL - 1) {
+        for x in 0..w.saturating_sub(FILL - 1) {
+            if moved[at(x, y)] <= FILL_TOLERANCE {
+                continue;
+            }
+            let square = || (0..FILL).flat_map(|dy| (0..FILL).map(move |dx| at(x + dx, y + dy)));
+            if square().all(|at| moved[at] > FILL_TOLERANCE) {
+                square().for_each(|at| filled[at] = true);
+            }
+        }
+    }
     let mut diff = RgbaImage::new(w, h);
     let mut changed = 0;
     for (x, y, out) in diff.enumerate_pixels_mut() {
         let before = baseline.get_pixel_checked(x, y);
-        let after = actual.get_pixel_checked(x, y);
-        let same = match (before, after) {
-            (Some(a), Some(b)) => {
-                a.0.iter()
-                    .zip(b.0)
-                    .all(|(p, q)| p.abs_diff(q) <= CHANNEL_TOLERANCE)
-            }
-            _ => false,
-        };
+        let same = moved[at(x, y)] <= CHANNEL_TOLERANCE && !filled[at(x, y)];
         *out = if same {
             // The baseline, faded towards white, so the red stands out.
             let p = before.copied().unwrap_or(Rgba([255; 4])).0;
@@ -275,6 +305,21 @@ fn rendering_a_story_twice_gives_the_same_pixels() {
         "only {} colours rendered",
         distinct.len()
     );
+}
+
+/// Flaw 28 of Phase 12: a quiet box that grew by 16 pixels is a change; a faint line along an
+/// edge, as another driver draws it, is not.
+#[core::prelude::v1::test]
+fn a_quiet_fill_that_moved_is_a_change_and_a_faint_edge_is_not() {
+    let ground = Rgba([9, 9, 9, 255]);
+    let boxed = |from: u32| {
+        RgbaImage::from_fn(120, 60, |x, y| match (from..110).contains(&x) && y < 48 {
+            true => Rgba([17, 17, 17, 255]),
+            false => ground,
+        })
+    };
+    assert_eq!(compare(&boxed(32), &boxed(16)).0, 16 * 48);
+    assert_eq!(compare(&boxed(32), &boxed(31)).0, 0, "one column of an edge");
 }
 
 /// The deliberately broken variant (the button squeezed too narrow for its label) does not match

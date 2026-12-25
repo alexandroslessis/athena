@@ -11,13 +11,14 @@ use gpui_kit::{
     Anchor, AnyElement, App, Div, IntoElement, ParentElement as _, RenderOnce, Stateful,
     StyleRefinement, Styled as _, Window, div,
     component::{Selectable, popover::Popover},
-    InteractiveElement as _, StatefulInteractiveElement as _,
+    InteractiveElement as _,
     prelude::FluentBuilder as _,
     px,
 };
 
 use super::details::{ROW, hover_fill};
 use crate::design::{Palette, menu, menu::MenuStyle as _, tokens::radius};
+use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 
 /// The ids of a split row and its parts (the label part is the caller's own element).
@@ -70,7 +71,7 @@ pub fn split_row(
                 .rounded_r(radius::LG)
                 .hover(move |s| s.bg(fill))
                 .when(lit, move |d| d.bg(fill))
-                .tooltip(move |window, cx| {
+                .tip(move |window, cx| {
                     crate::design::tooltip::view(chevron_tip.into(), None, window, cx)
                 })
                 .child(

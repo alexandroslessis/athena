@@ -110,6 +110,7 @@ use crate::design::{
     MiddleTruncate, Palette, Panel, ToastSpec, toast,
     tokens::{radius, text},
 };
+use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::model::AppModel;
 use crate::settings::editor::{Editor, EditorChoice, EditorIcon, default_choice, unavailable};
@@ -724,7 +725,7 @@ fn agent_row(agent: &ThreadAgent, palette: &Palette) -> AnyElement {
     let hover = format!("{}\n{}", agent.description, agent.file);
     row_frame("details-agent-row", palette)
         .named(gpui_kit::Role::Label, label.clone())
-        .tooltip(tip(hover))
+        .tip(tip(hover))
         .child(row_icon(IconName::Users, palette))
         .child(
             div()
@@ -792,7 +793,7 @@ impl ThreadDetails {
             .rounded_r_none()
             .cursor_pointer()
             .hover(move |s| s.bg(fill))
-            .tooltip(tip(match &missing {
+            .tip(tip(match &missing {
                 Some(missing) => format!("{label} ({missing} was not found)"),
                 None => label.clone(),
             }))
@@ -881,7 +882,7 @@ impl ThreadDetails {
         let mut part = row_frame("details-branch", palette)
             .flex_1()
             .text_color(ink.hsla())
-            .tooltip(tip(tooltip));
+            .tip(tip(tooltip));
         part = if blocked {
             part.named(gpui_kit::Role::Button, name)
         } else {
@@ -1044,7 +1045,7 @@ impl ThreadDetails {
             .when(row.active.is_none(), |d| {
                 d.text_color(palette.muted_foreground.hsla())
             })
-            .tooltip(tip(match (&row.active, &row.suggested) {
+            .tip(tip(match (&row.active, &row.suggested) {
                 (Some(active), _) => format!("{PYTHON_TIP}\n{}", active.path),
                 (None, Some(suggested)) => {
                     format!("{PYTHON_SUGGESTED_TIP}\n{}", suggested.path)
@@ -1130,7 +1131,7 @@ impl ThreadDetails {
         let note = state.note();
         let hover = hover_fill(cx);
         let this = cx.entity();
-        let mut push = row_frame("details-push", palette).tooltip(tip(state.tooltip()));
+        let mut push = row_frame("details-push", palette).tip(tip(state.tooltip()));
         push = if can_push {
             let name = match (&state, armed) {
                 (PushState::Ready { upstream, .. }, true) => {
@@ -1196,12 +1197,15 @@ impl ThreadDetails {
         row_frame("details-changes", palette)
             .control(
                 gpui_kit::Role::Button,
-                format!("Changes, {}: {added} {removed}", ChangesRow::LABEL.to_lowercase()),
+                match row.uncounted.note() {
+                    Some(note) => format!("Changes, {}: {added} {removed}. {note}", ChangesRow::LABEL.to_lowercase()),
+                    None => format!("Changes, {}: {added} {removed}", ChangesRow::LABEL.to_lowercase()),
+                },
                 palette.ring.hsla(),
             )
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            .tooltip(move |window, cx| super::details_tip::view(tip_row.clone(), window, cx))
+            .tip(move |window, cx| super::details_tip::view(tip_row.clone(), window, cx))
             .on_click(move |_, _, cx| {
                 this.update(cx, |this, cx| this.open_diff(cx));
             })
@@ -1412,7 +1416,7 @@ impl ThreadDetails {
             .text_size(text::XS.size())
             .line_height(text::XS.line_height())
             .text_color(palette.muted_foreground.hsla())
-            .tooltip(tip(requests_tooltip(requests)))
+            .tip(tip(requests_tooltip(requests)))
             .child(div().id("requests-title").flex_shrink_0().child("Requests").probe())
             .child(
                 div()
@@ -1458,7 +1462,7 @@ impl ThreadDetails {
             .text_size(text::XS.size())
             .line_height(text::XS.line_height())
             .text_color(palette.muted_foreground.hsla())
-            .tooltip(tip(tooltip))
+            .tip(tip(tooltip))
             .child(div().id("context-title").flex_shrink_0().child("Context").probe())
             .child(
                 div()

@@ -39,6 +39,7 @@ use crate::design::{
     scroll::ScrollAreaExt as _,
     tokens::{radius, text},
 };
+use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::model::Backend;
 use crate::sidebar::data::relative_time;
@@ -545,7 +546,7 @@ impl BranchMenu {
                             let ink = palette.error_foreground.hsla();
                             move |s| s.text_color(ink)
                         })
-                        .tooltip(|window, cx| {
+                        .tip(|window, cx| {
                             crate::design::tooltip::view(
                                 "Delete branch (Ctrl+Shift+Backspace)".into(),
                                 None,

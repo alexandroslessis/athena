@@ -73,6 +73,7 @@ use crate::design::{
     scroll::{self, ScrollAreaExt as _},
     tokens::{radius, text},
 };
+use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::select::Block;
 use crate::theme::DesignTheme as _;
@@ -1378,7 +1379,7 @@ pub fn footer_row(model: &Entity<ThreadModel>, row: &Row, footer: &Footer, cx: &
                             .id(("footer-usage", key as usize))
                             .ml(px(8.))
                             .when_some(usage_tip.clone(), |d, tip| {
-                                d.tooltip(move |window, cx| {
+                                d.tip(move |window, cx| {
                                     crate::design::tooltip::view(tip.clone(), None, window, cx)
                                 })
                             })

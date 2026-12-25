@@ -32,6 +32,7 @@ use crate::design::{
     icons::icon,
     tokens::{Palette, radius, text},
 };
+use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
 
@@ -123,7 +124,7 @@ impl ComposerView {
             .border_1()
             .border_color(palette.border.fade(204).hsla())
             .bg(palette.background.hsla())
-            .tooltip(move |window, cx| crate::design::tooltip::view(tip.clone(), None, window, cx))
+            .tip(move |window, cx| crate::design::tooltip::view(tip.clone(), None, window, cx))
             .child(match thumb {
                 // The image is rounded itself: the tile's `overflow_hidden` clips to its box, not
                 // to its rounded corners, so the picture's corners showed past the border.

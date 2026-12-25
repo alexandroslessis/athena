@@ -768,7 +768,8 @@ impl ComposerView {
                     .flex()
                     .items_start()
                     .gap(px(10.))
-                    .w_full()
+                    .flex_shrink_0()
+                    .mx(px(8.))
                     .px(px(8.))
                     .py(px(6.))
                     .rounded(radius::MD)
@@ -826,6 +827,7 @@ impl ComposerView {
             (view.clone(), view, id.clone(), id.clone());
         let answer = div()
             .id("ask-field")
+            .flex_shrink_0()
             .mx(px(16.))
             .mt(px(4.))
             .px(px(10.))
@@ -914,9 +916,13 @@ impl ComposerView {
                     .flex_col()
                     .max_h(px(BODY_MAX))
                     .overflow_y_scroll()
+                    // Its children: the question, a row for each choice, the field
+                    // (`Self::ask_key` keeps the highlighted one in sight).
+                    .track_scroll(&self.question_scroll)
                     .child(
                         div()
                             .id("ask-question")
+                            .flex_shrink_0()
                             .mx(px(16.))
                             .mt(px(6.))
                             .mb(px(4.))
@@ -926,17 +932,7 @@ impl ComposerView {
                             .child(SharedString::from(question.text.clone()))
                             .probe(),
                     )
-                    .when(choices > 0, |col| {
-                        col.child(
-                            div()
-                                .id("ask-choices")
-                                .flex()
-                                .flex_col()
-                                .mx(px(8.))
-                                .children(rows)
-                                .probe(),
-                        )
-                    })
+                    .children(rows)
                     .child(answer)
                     .probe(),
             )
@@ -1009,6 +1005,9 @@ impl ComposerView {
                 if matches!(request.ask, Ask::Models(_)) {
                     self.keep_picks(cx);
                     self.models_scroll.scroll_to_item(self.nav.row);
+                }
+                if let (Ask::Clarify(_), Some(row)) = (&request.ask, self.nav.highlight) {
+                    self.question_scroll.scroll_to_item(1 + row);
                 }
                 cx.notify();
                 true
@@ -1131,6 +1130,7 @@ impl ComposerView {
         self.ask_shown_at = id.as_ref().map(|_| now);
         self.ask_for = id;
         self.nav = current.as_ref().map(|r| Nav::start(&r.ask)).unwrap_or_default();
+        crate::design::scroll::reveal(&self.question_scroll, 0, 0);
         // A menu of the panel before goes with it; its search box may have the keyboard.
         if self.menu.is_some_and(super::view::Menu::of_child) {
             self.close_menu(window, cx);

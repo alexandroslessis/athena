@@ -292,6 +292,36 @@ fn search_finds_rows_across_sections_and_opens_the_page_with_the_row_outlined() 
     assert!(!rig.has("nav-nothing"));
 }
 
+/// The lists' check of CP12.6: the search's results were squeezed when they did not fit, and the
+/// list did not follow the arrow keys.
+#[test]
+fn the_search_results_keep_their_height_and_follow_the_keys() {
+    let mut rig = rig(MEDIUM);
+    rig.open();
+    rig.with(|v, w, cx| v.set_query("Default mode for new threads", w, cx));
+    let height = rig.layout().bounds("hit:0").size.height;
+    rig.with(|v, w, cx| v.set_query("the", w, cx));
+    let hits = rig.with(|v, _, _| v.hits().len());
+    assert!(hits > 20, "{hits} results: more than fit");
+    for n in 0..=30 {
+        if n > 0 {
+            rig.with(|v, _, cx| v.move_hit(1, cx));
+        }
+        let l = rig.layout();
+        let (row, list) = (l.bounds(&format!("hit:{}", n % hits)), l.bounds("settings-sections"));
+        assert_eq!(row.size.height, height, "not squeezed");
+        assert!(row.top() >= list.top() && row.bottom() <= list.bottom(), "{n}: {row:?} in {list:?}");
+    }
+    // Another search from far down the list: its first result is chosen, and in view.
+    for _ in 0..(hits - 1 - 30 % hits) {
+        rig.with(|v, _, cx| v.move_hit(1, cx));
+    }
+    rig.with(|v, w, cx| v.set_query("th", w, cx));
+    let l = rig.layout();
+    let (row, list) = (l.bounds("hit:0"), l.bounds("settings-sections"));
+    assert!(row.top() >= list.top() && row.bottom() <= list.bottom(), "{row:?} in {list:?}");
+}
+
 #[test]
 fn search_matches_descriptions_and_every_word() {
     let mut rig = rig(MEDIUM);

@@ -19,6 +19,7 @@ use anyhow::{Context as _, Result, bail};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
 
+use crate::design::button::contrast;
 use crate::design::tokens::{Appearance, Color, PANEL_ALPHA, Palette};
 
 /// A colour field: the string if the value is one, nothing for `null` or anything else (a theme
@@ -131,7 +132,7 @@ struct RawTheme {
 /// Which token takes which Zed `style` key (token, Zed key). The first token listed for a key is
 /// the main one; several tokens share a surface where t3code's CSS does (`--input` and
 /// `--border` are one colour in Zed's). Tokens that no key is listed for keep the default
-/// palette's value, or are derived in [`map_style`] (`message_action_hover`).
+/// palette's value, or are derived in [`map_style`] (`message_action_hover`, `switch_track`).
 pub const MAPPING: &[(&str, &str)] = &[
     ("background", "editor.background"),
     ("foreground", "text"),
@@ -235,7 +236,33 @@ pub fn map_style(appearance: Appearance, style: &Style) -> Palette {
         .popover
         .with_alpha((PANEL_ALPHA * 255.).round() as u8);
     palette.panel_edge = palette.foreground.with_alpha(25);
+    palette.switch_track = switch_track(&palette);
     palette
+}
+
+/// The least contrast of a switch's track with what it stands on (WCAG 1.4.11, a control).
+const TRACK_CONTRAST: f32 = 3.;
+
+/// The track of a switch that is off. Zed's themes have no key for it (its own is outlined), and
+/// Kit's switch takes a fill but no border, so the fill itself must show in every theme, one of
+/// the user's too: the theme's border colour, moved towards its text until it is
+/// [`TRACK_CONTRAST`] away from every surface. A theme whose text is too faint for that gets
+/// black or white, whichever shows better.
+fn switch_track(palette: &Palette) -> Color {
+    let surfaces = palette.switch_surfaces();
+    let least = |track: Color| {
+        surfaces
+            .iter()
+            .map(|surface| contrast(track, *surface))
+            .fold(f32::INFINITY, f32::min)
+    };
+    let border = palette.input.over(palette.background);
+    let ink = palette.foreground.over(palette.background);
+    let (black, white) = (Color::rgb(0x000000), Color::rgb(0xffffff));
+    (0..=20)
+        .map(|step| border.mix(ink, step as f32 * 0.05))
+        .find(|track| least(*track) >= TRACK_CONTRAST)
+        .unwrap_or(if least(black) > least(white) { black } else { white })
 }
 
 /// Reads a Zed theme family file. Errors when the file is not JSON, has no `themes` list, or has
@@ -370,6 +397,45 @@ mod tests {
                     theme.name
                 );
             }
+        }
+    }
+
+    /// Flaw 24 of Phase 12: a switch that is off had a track of 1.07:1 with its card.
+    #[test]
+    fn a_switch_that_is_off_shows_in_every_theme() {
+        // Themes of the user's: text hardly darker than the canvas, and a border that is it.
+        let faint = r##"{"name": "Faint", "themes": [
+            {"name": "Faint Dark", "appearance": "dark", "style": {
+                "editor.background": "#202020", "surface.background": "#242424",
+                "elevated_surface.background": "#242424", "panel.background": "#202020",
+                "text": "#404040", "border": "#202020"
+            }},
+            {"name": "Faint Light", "appearance": "light", "style": {
+                "text": "#d0d0d0", "border": "#ffffff00"
+            }}
+        ]}"##;
+        let mut palettes = vec![
+            ("t3 dark".to_string(), Palette::dark()),
+            ("t3 light".to_string(), Palette::light()),
+        ];
+        for json in [ONE, AYU, DELTA, faint] {
+            for theme in parse_family(json).expect("parses").themes {
+                palettes.push((theme.name, theme.palette));
+            }
+        }
+        assert!(palettes.len() > 8, "every shipped theme: {}", palettes.len());
+        for (name, palette) in &palettes {
+            for surface in palette.switch_surfaces() {
+                let seen = contrast(palette.switch_track, surface);
+                assert!(
+                    seen >= TRACK_CONTRAST,
+                    "{name}: {} on {} is {seen:.2}:1",
+                    palette.switch_track.hex(),
+                    surface.hex()
+                );
+            }
+            let kit = crate::theme::kit::colors(palette);
+            assert_eq!(kit["switch.background"], palette.switch_track.hex(), "{name}");
         }
     }
 

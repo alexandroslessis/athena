@@ -159,6 +159,42 @@ fn prompt(text: &str) -> SubmitTurn {
     }
 }
 
+/// Flaw 5 of Phase 12: t3code wraps the first prompt, and the thread was named by the wrapper's tag.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_thread_is_not_named_by_the_block_an_editor_puts_before_the_prompt() {
+    let mut f = fixture().await;
+    let title = |f: &Fixture, id: &str| {
+        f.core.runtime().store().session(id).unwrap().unwrap().title
+    };
+    let mut named = Vec::new();
+    for text in [
+        "<t3_code_instructions>\nBe an editor's agent.\n</t3_code_instructions>\n\n\
+         <user_request>\nPlease introduce yourself\n</user_request>",
+        "Please introduce yourself",
+    ] {
+        let (record, _) = f
+            .core
+            .create_session(NewSession {
+                provider: f.hooks.provider.clone().unwrap(),
+                model: "mock".into(),
+                cwd: f._work.path().to_path_buf(),
+                title: None,
+                seeded: vec![],
+                parent: None,
+            })
+            .unwrap();
+        f.session = record.id.clone();
+        drop(f.release.take());
+        f.submit(prompt(text)).await.unwrap();
+        f.until(|event| matches!(event, CoreEvent::TurnEnded { .. })).await;
+        named.push(title(&f, &record.id).unwrap());
+        // The model still gets the whole prompt.
+        let sent = &f.core.runtime().messages(&record.id).unwrap()[0];
+        assert!(sent.as_concat_text().contains(text));
+    }
+    assert_eq!(named, ["Introduce Yourself", "Introduce Yourself"]);
+}
+
 fn texts(events: &[CoreEvent]) -> String {
     events
         .iter()

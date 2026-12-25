@@ -829,6 +829,9 @@ fn a_double_click_on_the_title_opens_the_field_and_enter_renames_like_the_sideba
     l.check()
         .inside("header-title-field", "thread-header")
         .same_row("header-title-field", "header-project")
+        // Flaw 8 of Phase 12: the field's text, which Kit centres in its input, was lower than
+        // the text beside it.
+        .same_row("header-title-input", "project-name")
         .assert();
     rig.press("ctrl-a");
     rig.type_text("Shiny new name");

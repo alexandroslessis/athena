@@ -572,6 +572,23 @@ pub struct ChangeStats {
     pub untracked_skipped: usize,
 }
 
+impl ChangeStats {
+    /// Lines added and removed in all of them.
+    pub fn lines(&self) -> (u64, u64) {
+        self.files
+            .iter()
+            .fold((0, 0), |(added, removed), f| (added + f.added, removed + f.removed))
+    }
+
+    /// The new files too large to read ([`UNTRACKED_READ_MAX`]): their lines are not counted.
+    pub fn too_large(&self) -> usize {
+        self.files
+            .iter()
+            .filter(|f| f.untracked && f.size.is_some_and(|size| size > UNTRACKED_READ_MAX))
+            .count()
+    }
+}
+
 /// A file whose hunks [`review_files_patch`] writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PatchFile {

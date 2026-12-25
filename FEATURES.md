@@ -50,7 +50,7 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   itself while it runs) it shows the subagent's own timeline live, its words, thinking and tool cards
   with their output, in one bounded area that follows its end, with **Message** (it reads it after its
   next tool results) and **Stop** (the others and the turn go on). It closes when the subagent ends,
-  its answer the last row. What each did is kept in the data folder (the newest 200 steps, long tool
+  its answer the last row; a failed one says why on the closed card (CP12.6). What each did is kept in the data folder (the newest 200 steps, long tool
   output cut) and deleted with its part of the thread, so a reopened thread shows the same; the
   agent itself is still given the answers only. A subagent's flagged commands, edits and questions
   reach you in the thread's own drawer under its name ("Subagent 2 · its task wants to run this"),
@@ -79,7 +79,7 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   older part a jump needs; a context compaction leaves a lasting "Context compacted: 231k to 40k
   tokens" line where it happened, CP10.4; `Ctrl+F` finds in the whole thread, typed messages
   and replies, with "3 of 17", a case toggle, `Enter`/`F3` and the matches highlighted in the
-  text, CP10.7; every row starts on one left edge; every body (cards and their arguments, output
+  text, the conversation moving down to make room for the bar, CP10.7, CP12.6; every row starts on one left edge; every body (cards and their arguments, output
   and diffs, reasoning, subagents' cards, notes, errors) can be selected and has a right-click
   menu with Copy and Copy all; in YOLO the note after untrusted content is one short line with
   "Details" for every source, counted when it repeats in a turn, CP11.10),

@@ -162,10 +162,13 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   redraws, which builds a new workspace that opens it again, for ever. `gallery/tabs.rs` keeps its
   workspace in `window.use_keyed_state`.
 - **`UPDATE_SNAPSHOTS=1` (`check.ps1 -Update`) saves every story's image without comparing.** Images
-  that render within the tolerance (a channel within 8) but not byte for byte are rewritten too:
-  in Phase 11 `thread-t3-dark` and `thread-navigator-t3-dark` changed on every update with nothing
-  different. After an update, `git status crates/native/snapshots` and restore
-  (`git checkout -- <file>`) every baseline that the run did not report as different.
+  that render within the tolerance (a channel within 8) but not byte for byte are rewritten too.
+  After an update, `git status crates/native/snapshots`: a baseline that the run did not report as
+  different and that changed anyway is **looked at before it is restored** (`git checkout -- <file>`).
+  In Phase 11 `thread-t3-dark` and `thread-navigator-t3-dark` were restored on every update as
+  "nothing different"; they showed a code block's label as it was before CP8.5 fixed it, 8 colour steps from
+  its ground in the dark theme (flaw 28 of Phase 12). Since CP12.6 a fill that moved counts at any
+  step above 2 (`FILL_TOLERANCE` in `gallery/snapshots.rs`).
   With `SNAPSHOT_ONLY` an icon's edge may come out a pixel different from the full run
   (`thread-background-told-t3-dark`: one pixel of the ring): accept the full run's `.actual.png`.
 - **Usage has two sources that do not add up.** The `usage` table (tokens, cost) holds only the calls stored with a
@@ -362,6 +365,19 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
 - **Kit's tooltips and dialogs need `Root`.** `TooltipOverlay` is per window "via `Root`", so the
   app window's root view is `Root::new(workspace, ..)`; our design `Tooltip` uses GPUI's own
   `.tooltip(..)` and does not need it, but Kit's `Button::tooltip` would.
+- **A control gets its tooltip with `.tip(..)`** (`design/tooltip.rs`), never with GPUI's `.tooltip(..)`:
+  GPUI shows a tooltip again half a second after a click, over the menu the click opened. `.tip` keeps
+  it away after a press or a key until the pointer has left the control. It needs `tooltip::watch()`
+  in the window's root view (the workspace and the gallery have it).
+- **Fixed-height rows shrink.** A row with `.h(px(32.))` in a `flex_col` that scrolls or has a `max_h`
+  gives up its height once the rows do not fit (the palette's were 20 px): `.flex_shrink_0()` on every
+  row, headings too, and a test with more rows than fit. A list walked with the arrow keys also needs a
+  tracked `ScrollHandle` and `design::scroll::reveal`, which brings the list's padding along at both ends
+  (`scroll_to_item` alone leaves it cut off).
+- **A `uniform_list`'s rows are as wide as their content** unless each says `.w_full()`: the highlight
+  and the click area then end with the text.
+- **Kit's scrollbar has a track in the canvas's colour** when the theme names none
+  (`scrollbar.background`): a black strip on a dark card. `theme/kit.rs` sets it transparent.
 - **Resize handles of our own.** The frame does not use Kit's `h_resizable`: a handle is an
   absolutely positioned 6 px `div` with `on_drag` and one `on_drag_move` on the root that sets
   *one* size (`Workspace::drag_border`), so no other pane can move. Sizes are decided by the pure

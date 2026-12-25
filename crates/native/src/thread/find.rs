@@ -1,4 +1,4 @@
-//! Find in the thread (`Ctrl+F`, CP10.7): a bar over the timeline's top right corner with the
+//! Find in the thread (`Ctrl+F`, CP10.7): a bar at the timeline's top right corner with the
 //! query, "3 of 17", a case toggle, previous and next, and close. `Enter` and `F3` go to the next
 //! match, `Shift+Enter` and `Shift+F3` to the previous one, `Esc` closes the bar and leaves the
 //! thread where it was read.
@@ -20,12 +20,9 @@
 //! ([`athena_core::find::Hit::occurrence`]) the core's answer names. A highlight never changes
 //! layout (Kit paints it behind the glyphs).
 //!
-//! **The current match is never under the bar** (the CP10.7 review's finding: the first match of
-//! a thread read from its top sat under it). While the bar is open the timeline's top inset grows
-//! to [`CLEARANCE`], so the first row starts below it; a match gone to has its row scrolled below
-//! the band (`TimelineScroller::scroll_below`), and Kit's reveal of the match's line is asked for
-//! with the band added above it (the list's `Clearance` wrapper), since GPUI's list scrolls a line
-//! to its very edge.
+//! **The bar covers nothing.** While it is open the conversation starts [`BAND`] lower, below it,
+//! wherever the thread is read, and goes back up when it closes. (Until CP12.6 the bar floated over
+//! the messages: only the first row and the current match were kept from under it.)
 //!
 //! t3code has no find in a thread; the bar has the look of the panel's file finder
 //! (`panel/finder.rs`: the search icon, a bare input, the glass panel's surface and edge) in the
@@ -80,10 +77,8 @@ pub const WIDTH: f32 = 400.;
 pub const HEIGHT: f32 = 40.;
 /// Its distance from the timeline's top and right edges.
 pub const INSET: f32 = 12.;
-/// The band at the timeline's top the bar covers, with a little air under it: while the bar is
-/// open, the current match is scrolled below it (`TimelineScroller::scroll_below`, the list's
-/// `Clearance`) and the first row starts below it.
-pub const CLEARANCE: f32 = INSET + HEIGHT + 8.;
+/// The band at the timeline's top that is the bar's while it is open, with a little air under it.
+pub const BAND: f32 = INSET + HEIGHT + 8.;
 
 /// Binds the find keys: `Esc` in the bar, `F3` and `Shift+F3` anywhere in the thread view.
 /// (`Enter` and `Shift+Enter` are the input's own: it says which with its `PressEnter` event.)
@@ -135,6 +130,8 @@ pub struct FindState {
     pub(super) target: Option<u64>,
     /// The current match is scrolled into view when its row is next drawn.
     pub(super) reveal: bool,
+    /// The bar opened and the conversation has not been laid out below it yet.
+    pub(super) placing: bool,
     /// Each drawn message's highlights, by row key.
     pub(super) painted: HashMap<u64, Painted>,
     /// Searches started (tests).
@@ -145,6 +142,11 @@ impl FindState {
     /// Whether the bar is open.
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Whether the conversation is still to be laid out below the bar that opened.
+    pub fn placing(&self) -> bool {
+        self.open && self.placing
     }
 
     /// The query typed.

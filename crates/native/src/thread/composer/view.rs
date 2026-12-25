@@ -94,6 +94,7 @@ use crate::design::{
     toast::{Kind, ToastSpec},
     tokens::{Color, Palette, TextSize, radius, text},
 };
+use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::model::backend::AttachmentSource;
 use crate::theme::DesignTheme as _;
@@ -276,6 +277,8 @@ pub struct ComposerView {
     model_scroll: ScrollHandle,
     /// The scroll of the panel's list of subagents (CP11.23).
     pub(super) models_scroll: ScrollHandle,
+    /// The question panel's body.
+    pub(super) question_scroll: ScrollHandle,
     /// Where each of its rows' menu buttons starts in the window, as last drawn: how tall a menu
     /// above it can be.
     pub(super) models_tops: Rc<std::cell::RefCell<std::collections::HashMap<usize, Pixels>>>,
@@ -439,6 +442,7 @@ impl ComposerView {
             model_reveal: false,
             model_scroll: ScrollHandle::new(),
             models_scroll: ScrollHandle::new(),
+            question_scroll: ScrollHandle::new(),
             models_tops: Rc::default(),
             pasting: None,
             seen_len,
@@ -1367,7 +1371,7 @@ impl ComposerView {
         let from = self.highlighted_model(&matches, cx) as isize;
         let to = (from + by).rem_euclid(matches.len() as isize) as usize;
         self.model_highlight = Some((matches[to].provider.clone(), matches[to].model.clone()));
-        self.model_scroll.scroll_to_item(to);
+        crate::design::scroll::reveal(&self.model_scroll, to, matches.len());
         cx.notify();
     }
 
@@ -1883,7 +1887,7 @@ impl ComposerView {
                     .rounded_full()
                     .text_color(fg)
                     .accessibility_label(tip)
-                    .tooltip(move |window, cx| {
+                    .tip(move |window, cx| {
                         crate::design::tooltip::view(tip_view.clone(), None, window, cx)
                     })
                     .on_click(move |_, window, cx| {
@@ -2869,7 +2873,7 @@ fn chip(
         .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
         .styles(move |s| s.selected(move |s| s.bg(hover_bg).text_color(hover_fg)))
         .accessibility_label(tip.clone())
-        .tooltip(move |window, cx| crate::design::tooltip::view(tip.clone(), None, window, cx))
+        .tip(move |window, cx| crate::design::tooltip::view(tip.clone(), None, window, cx))
         .on_click(move |event, window, cx| on_click(event, window, cx))
         .child(
             div()

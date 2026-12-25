@@ -44,7 +44,7 @@ use crate::{
         python_menu::PythonPicker,
         change_kinds::Breakdown,
         details_tip,
-        header_data::{ChangesRow, GitState, GitSummary, HeaderInfo, ThreadAgent},
+        header_data::{ChangesRow, GitState, GitSummary, HeaderInfo, ThreadAgent, Uncounted},
     },
     settings::editor::{Editor, EditorChoice},
 };
@@ -60,7 +60,7 @@ const fn on(name: &'static str, interaction: Interaction) -> State {
     State { name, interaction }
 }
 
-const STATES: [State; 13] = [
+const STATES: [State; 14] = [
     at_rest("default"),
     at_rest("edge"),
     at_rest("usage"),
@@ -74,6 +74,7 @@ const STATES: [State; 13] = [
     on("menu-editors", Interaction::Click("details-open-menu")),
     at_rest("changes-tip"),
     at_rest("changes-tip-small"),
+    at_rest("changes-tip-large"),
 ];
 
 /// One card of a story.
@@ -359,19 +360,25 @@ fn make_with(
 }
 
 /// The Changes tooltip beside nothing: the label and the table (`changes-tip`), or only the label
-/// for a clean tree (`changes-tip-small`).
+/// for a clean tree (`changes-tip-small`), or both and what is not counted (`changes-tip-large`).
 fn tooltip(state: &str, cx: &App) -> AnyElement {
     let row = if state == "changes-tip-small" {
         ChangesRow {
             added: 0,
             removed: 0,
             kinds: Breakdown::default(),
+            uncounted: Uncounted::default(),
         }
     } else {
         ChangesRow {
             added: 6_770,
             removed: 0,
             kinds: kinds(),
+            uncounted: if state == "changes-tip-large" {
+                Uncounted { too_large: 2, too_many: 1_250 }
+            } else {
+                Uncounted::default()
+            },
         }
     };
     div()
@@ -669,7 +676,7 @@ pub static BRANCH_SELECTOR: Story = Story {
 pub static THREAD_DETAILS: Story = Story {
     name: "thread-details",
     title: "Thread details",
-    size: (320., 760.),
+    size: (380., 760.),
     themes: Themes::T3,
     states: &STATES,
     render: cell,
@@ -861,6 +868,11 @@ mod tests {
             // A clean tree: the label only.
             let small = open(&mut cx, "changes-tip-small", theme);
             assert!(small.get("changes-table").is_err(), "no table without changes");
+            assert!(small.get("changes-uncounted").is_err() && l.get("changes-uncounted").is_err());
+            // Files that are in none of the numbers: said under the table.
+            let large = open(&mut cx, "changes-tip-large", theme);
+            large.check().inside("changes-uncounted", "story").assert();
+            assert!(large.bounds("changes-uncounted").top() >= large.bounds("changes-table").bottom());
         }
     }
 

@@ -3,13 +3,15 @@
 //! Enter to run, Esc to close; the matching characters are drawn bold. For now the threads and
 //! projects are fake ([`crate::fake::palette_threads`]); Phase 3 feeds it from the core.
 //!
-//! Two parts. The **search** ([`fuzzy`], [`search`]) is plain functions: a query is split on
-//! spaces and every word must be found, in order, inside the title (or its subtitle); scores
-//! favour a match at the start, at word starts (after a space, `-`, `_`, `/` or `.`) and in an
-//! unbroken run, and punish gaps. It is our own matcher (about sixty lines) rather than a crate:
-//! nothing in `Cargo.lock` does this and the lists are a few hundred entries. The **view**
-//! ([`Palette`]) is a GPUI entity that emits [`PaletteEvent`]s; the workspace decides what
-//! running an item does.
+//! Two parts. The **search** ([`near`], [`search`]) is plain functions: a query is split on
+//! spaces and every word must be found inside the title (or its subtitle), as letters that belong
+//! together: a run, a word with a letter or two left out, or the first letters of words. Scores
+//! favour a match at the start, at word starts and in an unbroken run, and punish gaps. ([`fuzzy`]
+//! takes letters however far apart: right for a path or a branch, whose lists use it, but in a
+//! list of sentences "tog" found "Quick question about regex".) It is our own matcher rather than
+//! a crate: nothing in `Cargo.lock` does this and the lists are a few hundred entries. The
+//! **view** ([`Palette`]) is a GPUI entity that emits [`PaletteEvent`]s; the workspace decides
+//! what running an item does.
 //!
 //! t3code: `apps/web/src/components/CommandPalette.tsx`, `CommandPalette.logic.ts`,
 //! `CommandPaletteResults.tsx` (groups, the active row, the kbd hints), `shortcuts/
@@ -17,12 +19,12 @@
 //! run to take one (progress note); gallery story: `palette`. Not copied: the thread preview
 //! pane, the theme and add-project sub-pages (later phases).
 
-use crate::design::menu;
+use crate::design::{menu, scroll};
 use crate::menu::FieldMenu as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, actions,
     assets::IconName,
     component::{
@@ -174,6 +176,79 @@ pub fn fuzzy(word: &str, text: &str) -> Option<(i32, Vec<usize>)> {
     best
 }
 
+/// The most letters a word of the query may leave out in one place and still be that word.
+const LEFT_OUT: usize = 2;
+
+/// A way to match the first letters of a word, up to the text's character `at`.
+struct Partial {
+    at: usize,
+    /// It began at the start of a word: only then may it go on at the start of another.
+    anchored: bool,
+    score: i32,
+    positions: Vec<usize>,
+}
+
+/// Matches `word` in `text` like [`fuzzy`], but only by letters that belong together: each is the
+/// next one, one after at most [`LEFT_OUT`] others of the same word ("tgl" in "Toggle"), or the
+/// first of a later word when the match began at one ("ts" in "Toggle sidebar").
+pub fn near(word: &str, text: &str) -> Option<(i32, Vec<usize>)> {
+    let word: Vec<char> = word.chars().flat_map(char::to_lowercase).collect();
+    let Some((first, rest)) = word.split_first() else {
+        return Some((0, Vec::new()));
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let lower: Vec<char> = chars
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
+    let starts = |p: usize| chars[p].is_alphanumeric() && (p == 0 || !chars[p - 1].is_alphanumeric());
+    let place = |p: usize| 10 + if starts(p) { 12 } else { 0 } + if p == 0 { 8 } else { 0 };
+    let mut found: Vec<Partial> = (0..lower.len())
+        .filter(|p| lower[*p] == *first)
+        .map(|p| Partial {
+            at: p,
+            anchored: starts(p),
+            score: place(p),
+            positions: vec![p],
+        })
+        .collect();
+    for letter in rest {
+        let mut next: Vec<Partial> = Vec::new();
+        for p in (0..lower.len()).filter(|p| lower[*p] == *letter) {
+            for anchored in [true, false] {
+                let step = |from: &Partial| {
+                    let gap = (p - from.at - 1) as i32;
+                    from.score + place(p) + if gap == 0 { 14 } else { -gap.min(8) }
+                };
+                let mut best: Option<&Partial> = None;
+                for from in found.iter().filter(|f| f.at < p && f.anchored == anchored) {
+                    let between = &chars[from.at + 1..p];
+                    let goes_on = between.is_empty()
+                        || (anchored && starts(p))
+                        || (between.len() <= LEFT_OUT
+                            && chars[from.at].is_alphanumeric()
+                            && between.iter().all(|c| c.is_alphanumeric()));
+                    if goes_on && best.is_none_or(|b| step(from) > step(b)) {
+                        best = Some(from);
+                    }
+                }
+                if let Some(from) = best {
+                    let mut positions = from.positions.clone();
+                    positions.push(p);
+                    next.push(Partial { at: p, anchored, score: step(from), positions });
+                }
+            }
+        }
+        if next.is_empty() {
+            return None;
+        }
+        found = next;
+    }
+    // The first of equals; shorter texts win ties, as in `fuzzy`.
+    let best = found.into_iter().reduce(|a, b| if b.score > a.score { b } else { a })?;
+    Some((best.score - (chars.len() / 8) as i32, best.positions))
+}
+
 /// A match: which entry, how well, and which characters of its title matched.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hit {
@@ -195,10 +270,10 @@ pub fn search(items: &[Item], query: &str) -> Vec<Hit> {
         let mut score = 0;
         let mut positions = Vec::new();
         for word in &words {
-            if let Some((s, p)) = fuzzy(word, &item.title) {
+            if let Some((s, p)) = near(word, &item.title) {
                 score += s;
                 positions.extend(p);
-            } else if let Some((s, _)) = item.subtitle.as_deref().and_then(|t| fuzzy(word, t)) {
+            } else if let Some((s, _)) = item.subtitle.as_deref().and_then(|t| near(word, t)) {
                 // Found in the note: counts, but less than a title match.
                 score += s - 10;
             } else {
@@ -240,6 +315,8 @@ pub struct Palette {
     all: Vec<Item>,
     hits: Vec<Hit>,
     selected: usize,
+    /// The result list's: it follows the arrow keys.
+    scroll: ScrollHandle,
     query: Entity<InputState>,
     focus: FocusHandle,
     _subscription: Subscription,
@@ -288,6 +365,7 @@ impl Palette {
             all: Vec::new(),
             hits: Vec::new(),
             selected: 0,
+            scroll: ScrollHandle::new(),
             query,
             focus: cx.focus_handle(),
             _subscription: subscription,
@@ -338,6 +416,7 @@ impl Palette {
         // would otherwise all be laid out on every keystroke).
         self.hits.truncate(MAX_RESULTS);
         self.selected = 0;
+        scroll::reveal(&self.scroll, 0, 0);
         cx.notify();
     }
 
@@ -347,7 +426,17 @@ impl Palette {
         }
         let n = self.hits.len() as isize;
         self.selected = (self.selected as isize + by).rem_euclid(n) as usize;
+        let last = self.child_of(self.hits.len() - 1);
+        scroll::reveal(&self.scroll, self.child_of(self.selected), last + 1);
         cx.notify();
+    }
+
+    /// The place of the result `ix` among the list's children: the headings are children too. The
+    /// first result's is its heading, so the list goes back to its very top.
+    fn child_of(&self, ix: usize) -> usize {
+        let kind = |ix: usize| self.all[self.hits[ix].index].kind;
+        let headings = 1 + (1..=ix).filter(|at| kind(*at) != kind(*at - 1)).count();
+        if ix == 0 { 0 } else { ix + headings }
     }
 
     fn confirm(&mut self, cx: &mut Context<Self>) {
@@ -368,6 +457,8 @@ impl Palette {
             .flex()
             .items_center()
             .gap(px(8.))
+            // A list taller than its room scrolls; its rows are never squeezed (they were 20 px).
+            .flex_shrink_0()
             .h(px(ROW_HEIGHT))
             .px(px(10.))
             .rounded(menu::LIST.row_radius())
@@ -454,6 +545,7 @@ impl Render for Palette {
                 rows.push(
                     div()
                         .id(("heading", ix))
+                        .flex_shrink_0()
                         .px(px(10.))
                         .pt(px(8.))
                         .pb(px(4.))
@@ -519,6 +611,7 @@ impl Render for Palette {
                     .p(menu::LIST.inset)
                     .max_h(px(LIST_HEIGHT))
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .when(empty, |d| {
                         d.child(
                             div()
@@ -580,9 +673,52 @@ mod tests {
         assert_eq!(positions, vec![0, 7], "the T and the s of sidebar");
     }
 
+    /// Flaw 29 of Phase 12: "tog" found "Quick question about regex".
+    #[core::prelude::v1::test]
+    fn letters_far_apart_are_not_a_match() {
+        for (word, text) in [
+            ("tog", "Quick question about regex"),
+            ("tog", "Port the parser"),
+            ("se", "Close tab"),
+            ("side", "Slide the window open"),
+            ("ts", "Port the sidebar"),
+            ("nt", "Open in a tab"),
+        ] {
+            let found = near(word, text);
+            let whole = found.as_ref().map(|(_, at)| at.clone());
+            let close = |at: &[usize]| at.windows(2).all(|w| w[1] - w[0] <= LEFT_OUT + 1);
+            let initials = |at: &[usize]| {
+                at.iter().all(|p| *p == 0 || !text.chars().nth(p - 1).unwrap().is_alphanumeric())
+            };
+            assert!(
+                whole.as_deref().is_none_or(|at| close(at) || initials(at)),
+                "{word} in {text}: {whole:?}"
+            );
+        }
+        assert_eq!(near("tog", "Quick question about regex"), None);
+        assert_eq!(near("tog", "Quit the old plugin"), None);
+        assert_eq!(near("se", "Slow machine"), None);
+        // What stays: a run anywhere, a word with letters left out, first letters.
+        let at = |word: &str, text: &str| near(word, text).map(|(_, at)| at);
+        assert_eq!(at("gex", "Quick question about regex"), Some(vec![23, 24, 25]));
+        assert_eq!(at("tgl", "Toggle sidebar"), Some(vec![0, 3, 4]));
+        assert_eq!(at("ts", "Toggle sidebar"), Some(vec![0, 7]));
+        // The first "s" on the way is not the one: every way is tried.
+        assert_eq!(at("nts", "New test, then sidebar"), Some(vec![0, 4, 15]));
+        assert_eq!(near("", "anything"), Some((0, vec![])));
+        assert_eq!(near("x", ""), None);
+        // And the list says so.
+        let items = vec![
+            item(Kind::Action, "Toggle sidebar"),
+            item(Kind::Thread, "Quick question about regex"),
+        ];
+        let hits = search(&items, "tog");
+        assert_eq!(hits.iter().map(|h| h.index).collect::<Vec<_>>(), [0]);
+    }
+
     #[core::prelude::v1::test]
     fn word_starts_and_runs_beat_scattered_letters() {
-        let score = |q, t| fuzzy(q, t).unwrap().0;
+        let score = |q, t| near(q, t).unwrap().0;
         // "side" as a run at a word start beats the same letters spread out.
         assert!(score("side", "Toggle sidebar") > score("side", "Slide in the editor"));
         // A prefix beats a middle match.
@@ -642,8 +778,9 @@ mod tests {
     #[core::prelude::v1::test]
     fn unicode_titles_match_by_character_and_highlight_the_right_ones() {
         // Greek, case-insensitive; positions count characters, not bytes.
-        let (_, positions) = fuzzy("καλη", "Καλημέρα κόσμε").unwrap();
+        let (_, positions) = near("καλη", "Καλημέρα κόσμε").unwrap();
         assert_eq!(positions, vec![0, 1, 2, 3]);
+        assert!(near("ΚΣΜ", "Καλημέρα κόσμε").is_some());
         assert!(fuzzy("ΚΣΜ", "Καλημέρα κόσμε").is_some());
         // Accents count: "ο" is not "ό" (no accent folding yet).
         assert!(fuzzy("κοσ", "Καλημέρα κόσμε").is_none());

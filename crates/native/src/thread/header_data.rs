@@ -12,6 +12,7 @@
 
 use athena_core::export::Format;
 use athena_core::git::RepoStatus;
+use athena_core::git_review::{ChangeStats, STATS_UNTRACKED_MAX};
 
 use super::change_kinds::Breakdown;
 
@@ -49,12 +50,39 @@ pub struct GitSummary {
     pub unstaged: usize,
     pub untracked: usize,
     pub conflicted: usize,
-    /// Lines added and removed against `HEAD` (untracked files' lines are in `added`).
+    /// Lines added and removed against `HEAD` (untracked files' lines are in `added`), as the diff
+    /// panel counts them ([`GitSummary::count`]).
     pub added: u64,
     pub removed: u64,
     /// The same lines sorted by the kind of file (code, tests, mocks, generated, docs): the
     /// details card's "Changes" tooltip.
     pub kinds: Breakdown,
+    /// The new files whose lines are in none of these.
+    pub uncounted: Uncounted,
+}
+
+/// New files whose lines nobody counted; the tooltips say so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Uncounted {
+    /// Too large to read.
+    pub too_large: usize,
+    /// Past the number of new files that are read (`git_review::STATS_UNTRACKED_MAX`).
+    pub too_many: usize,
+}
+
+impl Uncounted {
+    /// `Not counted: 1 file too large to read`; `None` when every file was counted.
+    pub fn note(self) -> Option<String> {
+        let files = |n: usize| format!("{} {}", thousands(n as u64), if n == 1 { "file" } else { "files" });
+        let mut parts = Vec::new();
+        if self.too_large > 0 {
+            parts.push(format!("{} too large to read", files(self.too_large)));
+        }
+        if self.too_many > 0 {
+            parts.push(format!("{} past the first {}", files(self.too_many), thousands(STATS_UNTRACKED_MAX as u64)));
+        }
+        (!parts.is_empty()).then(|| format!("Not counted: {}", parts.join(", ")))
+    }
 }
 
 impl GitSummary {
@@ -71,10 +99,23 @@ impl GitSummary {
             unstaged: status.count(|f| f.unstaged && !f.untracked),
             untracked: status.count(|f| f.untracked),
             conflicted: status.count(|f| f.conflicted),
-            added: status.added,
-            removed: status.removed,
-            kinds: Breakdown::default(),
+            ..Self::default()
         }
+    }
+
+    /// Takes the changed lines from `stats`: the working tree's, as the diff panel lists them.
+    pub fn count(&mut self, stats: &ChangeStats) {
+        (self.added, self.removed) = stats.lines();
+        self.kinds = Breakdown::of(
+            stats
+                .files
+                .iter()
+                .map(|f| (f.path.as_str(), f.added, f.removed)),
+        );
+        self.uncounted = Uncounted {
+            too_large: stats.too_large(),
+            too_many: stats.untracked_skipped,
+        };
     }
 
     /// What the details card's "Changes" row says: the working tree's lines against `HEAD`
@@ -84,6 +125,7 @@ impl GitSummary {
             added: self.added,
             removed: self.removed,
             kinds: self.kinds,
+            uncounted: self.uncounted,
         }
     }
 
@@ -168,6 +210,9 @@ impl GitSummary {
                 parts.join(", ")
             ));
         }
+        if let Some(note) = self.uncounted.note() {
+            out.push_str(&format!(" · {note}"));
+        }
         match (self.ahead, self.behind) {
             (0, 0) => {}
             (a, 0) => out.push_str(&format!(" · {a} ahead of upstream")),
@@ -227,6 +272,8 @@ pub struct ChangesRow {
     pub removed: u64,
     /// The same lines by kind of file, for the tooltip's table.
     pub kinds: Breakdown,
+    /// The new files that are not in the lines, which the tooltip says.
+    pub uncounted: Uncounted,
 }
 
 impl ChangesRow {
@@ -245,7 +292,11 @@ impl ChangesRow {
     /// sentence.
     pub fn tooltip(&self) -> String {
         let (added, removed) = self.counts();
-        format!("{added} {removed} uncommitted lines")
+        let mut out = format!("{added} {removed} uncommitted lines");
+        if let Some(note) = self.uncounted.note() {
+            out.push_str(&format!(". {note}"));
+        }
+        out
     }
 
     /// Whether the tooltip has a table: only when lines changed and the files were sorted.
@@ -537,8 +588,6 @@ mod tests {
             ahead: 0,
             behind: 0,
             files,
-            added: 0,
-            removed: 0,
         }
     }
 
@@ -554,7 +603,7 @@ mod tests {
 
     #[core::prelude::v1::test]
     fn dirty_counts_split_staged_modified_untracked_and_conflicted() {
-        let mut raw = status(vec![
+        let raw = status(vec![
             file("a.rs", true, false, false, false),
             // Staged and changed again after: counts in both.
             file("b.rs", true, true, false, false),
@@ -562,9 +611,8 @@ mod tests {
             file("new.txt", false, true, true, false),
             file("clash.rs", false, false, false, true),
         ]);
-        raw.added = 6770;
-        raw.removed = 3;
-        let summary = GitSummary::from_status(&raw);
+        let mut summary = GitSummary::from_status(&raw);
+        (summary.added, summary.removed) = (6770, 3);
         assert_eq!(
             (
                 summary.changed,
@@ -583,6 +631,13 @@ mod tests {
         assert_eq!(
             summary.tooltip(),
             "Branch main · 5 changed files (2 staged, 2 modified, 1 untracked, 1 in conflict)"
+        );
+        // What is in none of the numbers is said, in the header's tooltip and the card's.
+        summary.uncounted.too_large = 1;
+        assert!(summary.tooltip().ends_with(" · Not counted: 1 file too large to read"));
+        assert_eq!(
+            summary.changes_row().tooltip(),
+            "+6,770 -3 uncommitted lines. Not counted: 1 file too large to read"
         );
         // One file reads in the singular.
         let one = GitSummary::from_status(&status(vec![file("a", false, true, false, false)]));

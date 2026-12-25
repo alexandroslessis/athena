@@ -27,6 +27,7 @@
 
 use crate::design::kit_menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use crate::menu::FieldMenu as _;
+use crate::design::tooltip::TipExt as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::{
@@ -966,7 +967,7 @@ impl Sidebar {
                 }
             }))
             .when_some(tooltip, |d, path| {
-                d.tooltip(move |window, cx| {
+                d.tip(move |window, cx| {
                     crate::design::tooltip::view(path.clone().into(), None, window, cx)
                 })
             })

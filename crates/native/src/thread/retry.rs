@@ -14,7 +14,7 @@ use athena_core::RetryEvent;
 use athena_core::request_retry::wait_label;
 use gpui_kit::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, assets::IconName,
+    SharedString, Styled as _, assets::IconName,
     component::Sizable as _, component::Size as KitSize, div, prelude::FluentBuilder as _, px,
 };
 
@@ -27,6 +27,7 @@ use crate::design::{
     motion,
     tokens::text,
 };
+use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
 
@@ -155,7 +156,7 @@ pub fn retry_row(
                         .child(retry.error.clone())
                         // One line: a longer error is whole in its tip (and in the notice, if
                         // every try fails).
-                        .tooltip(move |window, cx| {
+                        .tip(move |window, cx| {
                             crate::design::tooltip::view(tip.clone(), None, window, cx)
                         })
                         .probe(),

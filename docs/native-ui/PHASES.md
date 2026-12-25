@@ -1687,7 +1687,7 @@ diff page, 100% and 150% display scale, text sizes other than the stories'.
 | 4 | A tooltip stays over the menu its own button opened (model picker, permissions, sidebar filter), and over Settings | App | 12.6 |
 | 5 | Threads started from t3code are titled `<t3_code_instructions>`: the title is the first line of the prompt, which that editor wraps (`provisional_title`, `crates/core/src/turns.rs`) | App, code | 12.6 |
 | 6 | A failed subagent does not say why: opened, it shows its task only | App (a thread from the editor agent) | 12.6 |
-| 7 | A real click on Maximize did nothing, twice; a double click on the title bar worked. Not explained: it may come from the simulated mouse, so it is checked by hand first | App | 12.6 |
+| 7 | A real click on Maximize did nothing, twice; a double click on the title bar worked. Not explained: it may come from the simulated mouse, so it is checked by hand first. **Struck 2026-12-24:** the user clicked Maximize with a real mouse and the window maximized | App | struck |
 | 8 | In the renamed title's field the text sits lower than the text beside it | Snapshot `thread-header` | 12.6 |
 | 9 | A thread opened for the first time shows an empty page for a moment | App | 12.8 |
 | 10 | "No project" has a speech bubble in the sidebar and an "NP" monogram in the header | App | 12.7 |
@@ -1764,7 +1764,8 @@ Flaws 1 to 8 and 24 to 31, each with a test that fails before the fix.
 - **5:** a wrapper block at the start of a prompt is skipped for the title and for the title model.
   Threads that already have such a title show their first real line instead; nothing is stored anew.
 - **6:** the row and the pane say the reason. The implementer first finds where it is lost.
-- **7:** first tried by hand. If it works there, the finding is struck.
+- **7:** struck. The user clicked Maximize with a real mouse on 2026-12-24 and it maximized, so nothing is
+  changed.
 - **24:** the track gets a token of its own with 3:1 against every surface it stands on, in each theme
   Athena ships. An imported theme that is too faint gets a border.
 - **25:** a default of "off" in `defaults()`. Every other choice in Settings is checked for the same: none

@@ -1064,17 +1064,10 @@ fn the_list_and_the_opened_files_read_every_kind_of_file() {
     assert!(list.sections.is_empty(), "the list reads no hunk");
 
     // The details card's "Changes" counts the same lines.
-    let card = athena_core::git_review::review_list(top, "uncommitted", None);
-    for file in &card.files {
-        if let Some(entry) = list.entries.iter().find(|e| e.path == file.path) {
-            assert_eq!(
-                (entry.added, entry.removed),
-                (file.added as usize, file.removed as usize),
-                "{}",
-                file.path
-            );
-        }
-    }
+    let card = card_of(top);
+    assert_eq!((card.added, card.removed), totals(&list));
+    assert_eq!(card.changed, list.entries.len());
+    assert_eq!(card.uncounted.too_large, 1, "the video");
 
     // The files opened: one patch, in the order asked; the big copy is left out.
     let asked: Vec<_> = list.entries.iter().cloned().collect();
@@ -1139,4 +1132,78 @@ fn the_list_and_the_opened_files_read_every_kind_of_file() {
     // The tree now has a.txt committed: it is no longer in the working tree's list.
     let tree = w.backend.diff_list(&tree).unwrap();
     assert!(tree.entries.iter().all(|e| e.path != "a.txt"));
+}
+
+/// What the header and the details card say of `folder`.
+fn card_of(folder: &Path) -> crate::thread::header_data::GitSummary {
+    match crate::model::backend::git_state(&folder.display().to_string()) {
+        crate::thread::header_data::GitState::Repo(summary) => summary,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The lines the panel's list adds up to.
+fn totals(list: &super::data::DiffList) -> (u64, u64) {
+    list.entries.iter().fold((0, 0), |(added, removed), e| {
+        (added + e.added as u64, removed + e.removed as u64)
+    })
+}
+
+/// Flaw 1 of Phase 12: the header and the card said +1,038 for a folder whose panel said +2.9k,
+/// since the files of a new folder were not counted. In every kind of repository the three say one
+/// thing: no commit yet, a new folder, ignored files, a binary file, a repository inside, a subfolder as the thread's folder, a file
+/// too large to read, and a clean tree.
+#[test]
+fn the_header_the_card_and_the_panel_count_the_same_lines() {
+    let dir = athena_testdir::tempdir().unwrap();
+    let top = dir.path();
+    std::fs::create_dir_all(top.join("new/deep")).unwrap();
+    std::fs::create_dir_all(top.join("target")).unwrap();
+    git(top, &["init", "-q", "-b", "main"]);
+    git(top, &["config", "user.email", "test@example.com"]);
+    git(top, &["config", "user.name", "Test"]);
+    git(top, &["config", "core.autocrlf", "false"]);
+    let lines = |n: usize| "a line\n".repeat(n);
+    let write = |name: &str, n: usize| std::fs::write(top.join(name), lines(n)).unwrap();
+    write("staged.rs", 5);
+    write("new/a.rs", 20);
+    write("new/deep/b.md", 300);
+    write("target/built.o", 9_000);
+    std::fs::write(top.join(".gitignore"), "target/\n").unwrap();
+    let huge = std::fs::File::create(top.join("new/huge.log")).unwrap();
+    huge.set_len(athena_core::git_review::UNTRACKED_READ_MAX + 1).unwrap();
+    git(top, &["add", "staged.rs"]);
+    // A binary file and a repository of its own inside: listed, without lines.
+    std::fs::write(top.join("new/blob.bin"), b"a\0b\nc\n").unwrap();
+    std::fs::create_dir_all(top.join("nested")).unwrap();
+    git(&top.join("nested"), &["init", "-q", "-b", "main"]);
+    write("nested/inner.rs", 50);
+
+    let same = |added: u64, removed: u64, files: usize, too_large: usize| {
+        for folder in [top.to_path_buf(), top.join("new")] {
+            let card = card_of(&folder);
+            let list = super::backend::working_tree(&folder).unwrap();
+            assert_eq!((card.added, card.removed), (added, removed), "{}", folder.display());
+            assert_eq!(totals(&list), (added, removed), "{}", folder.display());
+            assert_eq!((card.changed, list.entries.len()), (files, files));
+            assert_eq!(card.uncounted.too_large, too_large);
+            let row = card.changes_row();
+            assert_eq!((row.added, row.removed), (added, removed));
+            let (_, up, down) = row.kinds.rows().into_iter().fold((0, 0, 0), |sum, (_, a, r)| {
+                (0, sum.1 + a, sum.2 + r)
+            });
+            assert_eq!((up, down), (added, removed), "the table adds up to its total");
+        }
+    };
+    // No commit yet: the staged file's lines count too.
+    same(5 + 20 + 300 + 1, 0, 7, 1);
+    git(top, &["add", "staged.rs", ".gitignore"]);
+    git(top, &["commit", "-q", "-m", "first"]);
+    write("staged.rs", 3);
+    same(20 + 300, 2, 6, 1);
+    std::fs::remove_file(top.join("new/huge.log")).unwrap();
+    std::fs::remove_dir_all(top.join("nested")).unwrap();
+    git(top, &["add", "-A"]);
+    git(top, &["commit", "-q", "-m", "second"]);
+    same(0, 0, 0, 0);
 }

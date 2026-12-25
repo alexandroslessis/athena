@@ -95,6 +95,7 @@ use crate::design::{
     toast,
     tokens::{radius, text},
 };
+use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::model::AppModel;
 use crate::theme::DesignTheme as _;
@@ -1462,7 +1463,7 @@ impl DiffPanel {
                                 })
                         }
                     })
-                    .tooltip(move |window, cx| {
+                    .tip(move |window, cx| {
                         crate::design::tooltip::view(hint.clone(), None, window, cx)
                     })
                     .on_click(cx.listener(move |this, _, _, cx| this.set_scope(scope, cx)))

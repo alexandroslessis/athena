@@ -574,9 +574,7 @@ fn work_tree(folder: &Path) -> String {
 
 /// The changed-file list's cap.
 const FILE_CAP: usize = 200;
-/// Untracked files whose lines are counted (`_UNTRACKED_SCAN_CAP`), and the size past which one
-/// counts as 0 (`_UNTRACKED_LINE_MAX_BYTES`).
-const UNTRACKED_SCAN_CAP: usize = 500;
+/// The size past which an untracked file counts as 0 lines (`_UNTRACKED_LINE_MAX_BYTES`).
 const UNTRACKED_LINE_MAX_BYTES: u64 = 1024 * 1024;
 
 /// `git rev-parse <ref>` (HEAD by default): the commit, or `None` outside a repository.
@@ -638,21 +636,6 @@ pub fn entries(raw: &str) -> Vec<(char, String, String)> {
         }
     }
     out
-}
-
-/// `git diff --numstat` as `(added, removed)` sums; binary files count 0.
-fn numstat_totals(cwd: &Path, args: &[&str]) -> (u64, u64) {
-    let mut command = vec!["diff", "--numstat"];
-    command.extend_from_slice(args);
-    let (ok, out) = git(cwd, &command);
-    if !ok {
-        return (0, 0);
-    }
-    out.lines().fold((0, 0), |(added, removed), line| {
-        let mut parts = line.split('\t');
-        let count = |part: Option<&str>| part.and_then(|p| p.parse::<u64>().ok()).unwrap_or(0);
-        (added + count(parts.next()), removed + count(parts.next()))
-    })
 }
 
 /// An untracked file's line count (its `+N`); binary or oversized files count 0.
@@ -717,11 +700,9 @@ pub struct RepoStatus {
     pub upstream: Option<String>,
     pub ahead: i64,
     pub behind: i64,
-    /// Every changed path (the page shows the first [`RepoStatus::FILE_CAP`]).
+    /// Every changed path (the page shows the first [`RepoStatus::FILE_CAP`]), the files in a new
+    /// folder one by one.
     pub files: Vec<FileStatus>,
-    /// Lines added and removed against `HEAD`, untracked files' lines included.
-    pub added: u64,
-    pub removed: u64,
 }
 
 impl RepoStatus {
@@ -734,12 +715,14 @@ impl RepoStatus {
     }
 }
 
-/// The working tree's branch and changes (`repo_status`); `None` outside a repository.
+/// The working tree's branch and changes (`repo_status`); `None` outside a repository. The
+/// changed lines are not here: one place counts them, [`crate::git_review::review_stats`], for
+/// the header, the details card and the diff panel alike (they said three different numbers).
 pub fn repo_status(cwd: &Path) -> Option<RepoStatus> {
     if !cwd.is_dir() {
         return None;
     }
-    let (ok, raw) = git(cwd, &["status", "--porcelain=v2", "--branch", "-z"]);
+    let (ok, raw) = git(cwd, &["status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z"]);
     if !ok {
         return None;
     }
@@ -761,7 +744,7 @@ pub fn repo_status(cwd: &Path) -> Option<RepoStatus> {
             }
         }
     }
-    let files: Vec<FileStatus> = entries(&raw)
+    let files = entries(&raw)
         .into_iter()
         .map(|(tag, xy, path)| {
             let mut codes = xy.chars();
@@ -776,14 +759,6 @@ pub fn repo_status(cwd: &Path) -> Option<RepoStatus> {
             }
         })
         .collect();
-    let (mut added, removed) = numstat_totals(cwd, &["HEAD"]);
-    // `git diff HEAD` leaves untracked files out: a new-file-only change would read +0.
-    added += files
-        .iter()
-        .take(UNTRACKED_SCAN_CAP)
-        .filter(|f| f.untracked)
-        .map(|f| untracked_lines(cwd, &f.path))
-        .sum::<u64>();
     Some(RepoStatus {
         branch,
         default_branch: default_branch(cwd),
@@ -792,8 +767,6 @@ pub fn repo_status(cwd: &Path) -> Option<RepoStatus> {
         ahead,
         behind,
         files,
-        added,
-        removed,
     })
 }
 
@@ -1147,16 +1120,22 @@ mod tests {
     }
 
     #[test]
-    fn a_new_repository_counts_its_untracked_lines() {
+    fn a_new_repository_lists_every_file_of_a_new_folder() {
         let dir = athena_testdir::tempdir().unwrap();
         let repo = dir.path();
         assert!(git(repo, &["init", "-q", "-b", "main"]).0);
-        std::fs::write(repo.join("a.txt"), "one\ntwo").unwrap();
-        let status = repo_status(repo).unwrap();
-        assert_eq!(status.branch.as_deref(), Some("main"));
-        assert_eq!(status.files.len(), 1);
-        assert!(status.files[0].untracked && status.files[0].unstaged);
-        assert_eq!(status.count(|f| f.staged), 0);
-        assert_eq!(status.added, 2);
+        std::fs::create_dir_all(repo.join("new/deep")).unwrap();
+        for file in ["a.txt", "new/b.txt", "new/deep/c.txt", "new/skipped.log"] {
+            std::fs::write(repo.join(file), "one\ntwo").unwrap();
+        }
+        std::fs::write(repo.join(".git/info/exclude"), "*.log\n").unwrap();
+        // The same from a folder inside.
+        for cwd in [repo.to_path_buf(), repo.join("new")] {
+            let status = repo_status(&cwd).unwrap();
+            assert_eq!(status.branch.as_deref(), Some("main"));
+            let paths: Vec<&str> = status.files.iter().map(|f| f.path.as_str()).collect();
+            assert_eq!(paths, ["a.txt", "new/b.txt", "new/deep/c.txt"]);
+            assert!(status.files.iter().all(|f| f.untracked && f.unstaged && !f.staged));
+        }
     }
 }

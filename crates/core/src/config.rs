@@ -59,6 +59,9 @@ pub fn defaults() -> Value {
             "project_char_limit": 1500,
             "write_approval": false,
         },
+        // Settings ▸ Sandbox: "off" (commands run as the user) or "low" (`settings.rs` hands it to
+        // `athena_tools`; an unset one always acted as off).
+        "terminal": {"sandbox": "off"},
     })
 }
 
@@ -368,6 +371,19 @@ mod tests {
         assert_eq!(again.value("future.knob"), 3);
         assert_eq!(again.value("display.show_reasoning"), false);
         assert_eq!(again.value("checkpoints.enabled"), false);
+    }
+
+    /// The Sandbox page showed neither Off nor Low as chosen (flaw 25 of Phase 12).
+    #[test]
+    fn the_sandbox_is_off_until_it_is_picked() {
+        let dir = athena_testdir::tempdir().unwrap();
+        let record = ConfigRecord::load(dir.path());
+        assert_eq!(record.value("terminal.sandbox"), "off");
+        // A file that has other keys of the group gets it too, and a pick stays.
+        record.set_value("terminal.sandbox_grants", json!(["C:\\a"]));
+        assert_eq!(ConfigRecord::load(dir.path()).value("terminal.sandbox"), "off");
+        record.set_value("terminal.sandbox", json!("low"));
+        assert_eq!(ConfigRecord::load(dir.path()).value("terminal.sandbox"), "low");
     }
 
     #[test]

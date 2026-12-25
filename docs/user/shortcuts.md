@@ -34,7 +34,8 @@ The same list is always in the app: **Settings ▸ Keybindings**, and **Show all
 | Close tab | `Ctrl+W` | |
 | Reopen closed tab | `Ctrl+Shift+T` | |
 
-The command palette (`Ctrl+K`) finds threads, projects and actions by name. **Show project files**
+The command palette (`Ctrl+K`) finds threads, projects and actions by name: type the start of a word
+in it, a part of it, or its letters close together (`tgl` finds **Toggle sidebar**). **Show project files**
 and **Show changes** open the right panel on the Files or the Diff tab; pressed again while that
 tab shows, they close it. `Ctrl+F` finds in the part of the window you are in: in the sidebar it
 filters the threads, in **Settings** it searches the settings,

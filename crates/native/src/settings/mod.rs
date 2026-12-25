@@ -821,6 +821,10 @@ impl SettingsView {
             .collect();
         self.hits.clear();
         self.hit = 0;
+        // The new results start at the top, wherever the arrow keys had scrolled the last ones;
+        // with the search emptied the sections are back, at the open one.
+        crate::design::scroll::reveal(&self.nav_scroll, 0, 0);
+        self.nav_reveal = true;
         if !words.is_empty() {
             let mut hits = Vec::new();
             for section in Section::ALL.iter().copied() {
@@ -857,6 +861,7 @@ impl SettingsView {
             return;
         }
         self.hit = (self.hit as isize + by).rem_euclid(self.hits.len() as isize) as usize;
+        crate::design::scroll::reveal(&self.nav_scroll, self.hit, self.hits.len());
         cx.notify();
     }
 
@@ -885,6 +890,7 @@ impl SettingsView {
     pub fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.query.update(cx, |q, cx| q.set_value("", window, cx));
         self.hits.clear();
+        self.nav_reveal = true;
         cx.notify();
     }
 

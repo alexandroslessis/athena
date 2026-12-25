@@ -64,6 +64,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::design::tooltip::TipExt as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardItem, Context, Entity, EntityId,
@@ -640,7 +641,7 @@ impl ThreadHeader {
             GitState::NoFolder => Some(
                 chip("header-git", palette)
                     .text_color(palette.warning_foreground.hsla())
-                    .tooltip(tip(format!("Folder not found: {}", info.cwd)))
+                    .tip(tip(format!("Folder not found: {}", info.cwd)))
                     .child(Icon::new(IconName::TriangleAlert).with_size(KitSize::Size(px(12.))))
                     .child(div().id("label").child("folder missing").probe())
                     .probe()
@@ -660,7 +661,7 @@ impl ThreadHeader {
                         // the part that truncates), never below.
                         .flex_shrink_1()
                         .max_w(px(GIT_CHIP_MAX))
-                        .tooltip(tip(git.tooltip()))
+                        .tip(tip(git.tooltip()))
                         .child(div().flex_shrink_0().child(
                             Icon::new(IconName::GitBranch).with_size(KitSize::Size(px(12.))),
                         ))
@@ -713,7 +714,7 @@ impl ThreadHeader {
                 .flex_shrink_1()
                 .min_w(px(MODEL_CHIP_MIN))
                 .max_w(px(CHIP_MAX))
-                .tooltip(tip(info.model_tooltip()))
+                .tip(tip(info.model_tooltip()))
                 .child(
                     div()
                         .flex_shrink_0()
@@ -783,7 +784,7 @@ impl Render for ThreadHeader {
                     s.bg(palette.accent.hsla())
                         .text_color(palette.foreground.hsla())
                 })
-                .tooltip(tip(hint))
+                .tip(tip(hint))
                 .on_click(move |_, _, cx| {
                     app.update(cx, |app, cx| app.new_thread(&project_id, cx));
                 })
@@ -823,6 +824,10 @@ impl Render for ThreadHeader {
                 .min_w(px(120.))
                 .max_w(px(FIELD_WIDTH))
                 .h(px(28.))
+                // Kit's field is taller than the box: centred, or its text sits lower than the
+                // text beside it (as in the sidebar's rename).
+                .flex()
+                .items_center()
                 .rounded(radius::SM)
                 .border_1()
                 .border_color(palette.ring.hsla())
@@ -832,9 +837,16 @@ impl Render for ThreadHeader {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(palette.foreground.hsla())
                 .child(
-                    Input::new(&rename.input)
-                        .aria_label("Thread title")
-                        .appearance(false),
+                    div()
+                        .id("header-title-input")
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            Input::new(&rename.input)
+                                .aria_label("Thread title")
+                                .appearance(false),
+                        )
+                        .probe(),
                 )
                 .probe()
                 .into_any_element(),
@@ -872,7 +884,7 @@ impl Render for ThreadHeader {
                         .cursor_pointer()
                         .hover(move |s| s.bg(palette.accent.hsla()))
                         .when(menu_open, |d| d.bg(palette.accent.hsla()))
-                        .tooltip(tip(crumbs.title.clone()))
+                        .tip(tip(crumbs.title.clone()))
                         .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
                             this.title_pressed_open = this.title_menu_open(window, cx);
                         }))

@@ -255,6 +255,13 @@ pub fn read_list(core: &Core, request: &DiffRequest) -> Result<DiffList, String>
     }
 }
 
+/// The working tree's list, which the header and the details card count from too
+/// (`model::backend::git_state`).
+#[cfg(test)]
+pub(crate) fn working_tree(cwd: &Path) -> Result<DiffList, String> {
+    stats(cwd, "uncommitted", None, &|_| true, Revert::None)
+}
+
 /// `review_stats` as the tab's list.
 fn stats(
     cwd: &Path,

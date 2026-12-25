@@ -473,7 +473,7 @@ fn title(given: &str, messages: &[Message]) -> String {
     }
     let first = transcript::user_messages(messages, None)
         .into_iter()
-        .map(|m| one(&m.text, FIRST_WORDS))
+        .map(|m| one(athena_store::user_request(&m.text), FIRST_WORDS))
         .find(|t| !t.is_empty());
     first.unwrap_or_else(|| "Untitled thread".to_string())
 }

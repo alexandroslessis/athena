@@ -10,7 +10,7 @@
 //! t3code: `apps/web/src/components/pullRequest/ChangeBreakdownGrid.tsx` (the grid: label, `+n`,
 //! `-n` in three columns, a rule, then Total; mono numbers, 16 px between columns) and
 //! `GitActionsControl.tsx` (the two tooltips). Reference: `details-changes-hover.png`. Gallery
-//! story: `thread-details` (states `changes-tip`, `changes-tip-small`).
+//! story: `thread-details` (states `changes-tip`, `changes-tip-small`, `changes-tip-large`).
 
 use gpui_kit::{
     AnyElement, AnyView, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
@@ -146,6 +146,10 @@ pub fn bubble(row: &ChangesRow, cx: &App) -> AnyElement {
         .gap(px(GAP))
         .child(Tooltip::new(ChangesRow::LABEL))
         .when(row.has_table(), |d| d.child(table(row, cx)))
+        // What the numbers leave out (CP12.6): a new file too large to read counts no lines.
+        .when_some(row.uncounted.note(), |d, note| {
+            d.child(div().id("changes-uncounted").child(Tooltip::new(note)).probe())
+        })
         .probe()
         .into_any_element()
 }

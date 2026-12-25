@@ -661,7 +661,7 @@ fn a_question_with_no_choices_puts_the_cursor_in_its_field() {
         })
         .unwrap();
     assert!(focused);
-    assert!(!rig.present("ask-choices"));
+    assert!(!rig.present("ask-choice-0"));
 }
 
 #[core::prelude::v1::test]
@@ -823,6 +823,24 @@ fn the_question_panel_fits_with_many_choices_a_long_question_and_the_field() {
         check.assert();
         // The panel never swallows the window.
         assert!(layout.bounds("question-panel").size.height.as_f32() < 520., "{width}");
+    }
+}
+
+/// The lists' check of CP12.6: the arrow keys went on to rows below the question's visible part.
+#[core::prelude::v1::test]
+fn a_question_taller_than_its_room_follows_the_arrow_keys() {
+    let many: Vec<String> = (0..24).map(|n| format!("choice {n}")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    let mut rig = ask_rig(1100., |rig| {
+        rig.ask_question("q1", "Which one?", &many, false);
+    });
+    let height = rig.layout().bounds("ask-choice-0").size.height;
+    for n in 0..20 {
+        rig.with_window(|window, cx| window.press("down", cx));
+        let l = rig.layout();
+        let (row, body) = (l.bounds(&format!("ask-choice-{n}")), l.bounds("ask-body"));
+        assert_eq!(row.size.height, height);
+        assert!(row.top() >= body.top() && row.bottom() <= body.bottom(), "{n}: {row:?} in {body:?}");
     }
 }
 

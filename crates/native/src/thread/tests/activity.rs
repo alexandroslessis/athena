@@ -601,16 +601,22 @@ fn the_work_clock_stands_and_the_dots_go_while_the_agent_waits_for_the_user() {
 
 #[core::prelude::v1::test]
 fn a_code_blocks_language_tag_has_room_to_its_left() {
-    let mut rig = empty();
-    rig.emit(started());
-    rig.emit(text_delta("```python\nprint(1)\n```\n"));
-    rig.emit(ended());
-    rig.settle();
-    let layout = rig.layout();
-    let (header, lang) = (layout.bounds("code-header"), layout.bounds("code-lang"));
-    let room = (lang.left() - header.left()).as_f32();
-    assert!(room >= 8., "{room}");
-    layout.check().inside("code-lang", "code-header").assert();
+    // Any language, one line or many, in a list too.
+    for code in [
+        "```python\nprint(1)\n```\n",
+        "```rust\nfn main() {\n    run();\n}\n```\n",
+        "- one\n\n  ```sh\n  ls\n  ```\n",
+    ] {
+        let mut rig = empty();
+        rig.emit(started());
+        rig.emit(text_delta(code));
+        rig.emit(ended());
+        rig.settle();
+        let layout = rig.layout();
+        let (header, lang) = (layout.bounds("code-header"), layout.bounds("code-lang"));
+        assert_eq!((lang.left() - header.left()).as_f32(), 8., "{code}");
+        layout.check().inside("code-lang", "code-header").assert();
+    }
 }
 
 // --- a thread opened during its turn ----------------------------------------------------------

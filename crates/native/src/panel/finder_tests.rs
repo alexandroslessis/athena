@@ -98,6 +98,35 @@ fn ctrl_p_opens_a_dialog_in_the_palettes_place_that_ranks_the_projects_files() {
     }
 }
 
+/// Flaw 26 of Phase 12: the highlight, and what takes a click, is the whole row; and the lists'
+/// check of CP12.6: rows of one height, the selected one in view after 30 presses of Down.
+#[core::prelude::v1::test]
+fn a_row_fills_the_list_and_the_selected_one_stays_in_view() {
+    for window in [SMALL, MEDIUM] {
+        let mut rig = files_rig(window);
+        let f = open_finder(&mut rig);
+        let l = rig.layout();
+        let list = l.bounds("finder-results");
+        let inset = crate::design::menu::LIST.inset.as_f32();
+        for row in ["found:0", "found:1", "found:2"] {
+            let row = l.bounds(row);
+            assert!((row.left() - list.left()).as_f32() - inset < 0.5, "{window:?}: {row:?} in {list:?}");
+            assert!(((list.right() - row.right()).as_f32() - inset).abs() < 0.5, "{window:?}: {row:?} in {list:?}");
+            assert_eq!(row.size.height.as_f32(), super::finder::ROW_HEIGHT);
+        }
+        for _ in 0..30 {
+            rig.dispatch(SelectNext);
+        }
+        let selected = rig.cx.update(|cx| f.read(cx).selected());
+        let l = rig.layout();
+        let row = l.bounds(&format!("found:{selected}"));
+        assert!(
+            row.top() >= list.top() && row.bottom() <= list.bottom(),
+            "{window:?}: row {selected} at {row:?}, the list at {list:?}"
+        );
+    }
+}
+
 #[core::prelude::v1::test]
 fn the_keys_move_enter_opens_the_file_and_escape_closes() {
     let mut rig = files_rig(MEDIUM);

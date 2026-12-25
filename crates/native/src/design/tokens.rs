@@ -326,6 +326,10 @@ palette! {
     sidebar_row_selected,
     /// The sidebar's edge.
     sidebar_border,
+    /// The track of a switch that is off. t3code's is `--input`, a border's colour, which can
+    /// hardly be seen as a fill (1.07:1 against the card): this one has 3:1, the least for a
+    /// control, against everything a switch stands on ([`Palette::switch_surfaces`]).
+    switch_track,
     /// The sidebar scope's `--input`: borders of inputs and outline buttons in the sidebar.
     sidebar_input,
     /// The sidebar scope's `--accent`: hover fill of its icon buttons.
@@ -377,6 +381,8 @@ impl Palette {
             accent_foreground: foreground,
             border,
             input: Color::rgb(0xd4d4d8),
+            // Between zinc-400 and zinc-500.
+            switch_track: Color::rgb(0x86868f),
             ring: primary,
             // zinc-200 at 55% over zinc-100.
             message_surface: Color::rgb(0xebebed),
@@ -462,6 +468,7 @@ impl Palette {
             // white at 8% and at 11%.
             border: white_8,
             input: Color::rgba(0xffffff1c),
+            switch_track: Color::rgb(0x6a6a6a),
             ring: primary,
             // neutral-950 at 92% over white.
             message_surface: Color::rgb(0x1e1e1e),
@@ -507,6 +514,21 @@ impl Palette {
             scrollbar_thumb: Color::rgba(0xffffff5c),
             scrollbar_thumb_hover: Color::rgba(0xffffff73),
         }
+    }
+
+    /// What a switch can stand on, as painted: the canvas, cards, popovers, the sidebar, and
+    /// the washes a row of a card may have.
+    pub fn switch_surfaces(&self) -> [Color; 6] {
+        let canvas = self.background;
+        let card = self.card.over(canvas);
+        [
+            canvas,
+            card,
+            self.popover.over(canvas),
+            self.sidebar.over(canvas),
+            self.muted.over(card),
+            self.accent.over(card),
+        ]
     }
 
     /// The default palette of an appearance.

@@ -78,6 +78,7 @@ use crate::design::{
     motion,
     tokens::{Palette, text},
 };
+use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
 
@@ -136,19 +137,11 @@ impl Render for TimelinePane {
         let rows = self.model.clone();
         let shift = self.shift;
         let editor = self.editor.clone();
-        // While the find bar is open (CP10.7) it covers the timeline's top: the first row starts
-        // below it and a match scrolled into view stops below it.
-        let clearance = if model.find_state().is_open() {
-            find::CLEARANCE
-        } else {
-            0.
-        };
         Timeline::new("timeline-list", scroller, move |ix, window, cx| {
             render_row(&rows, ix, shift, editor.as_ref(), window, cx)
         })
         .rows(ROW_PAD, crate::design::tokens::scale::space(ROW_GAP))
-        .insets(TOP_INSET.max(clearance), 24.)
-        .clearance(clearance)
+        .insets(TOP_INSET, 24.)
     }
 }
 
@@ -524,8 +517,8 @@ impl ThreadView {
             .into_any_element()
     }
 
-    /// The find bar over the timeline's top, its right edge on the text column's (so it never
-    /// covers the details card beside the column), while it is open.
+    /// The find bar in its band at the timeline's top ([`find::BAND`]), its right edge on the text
+    /// column's (so it never covers the details card beside the column), while it is open.
     fn find_overlay(&self, cx: &App) -> Option<AnyElement> {
         let bar = self.find_bar.clone()?;
         if !self.model.read(cx).find_state().is_open() {
@@ -770,6 +763,7 @@ impl Render for ThreadView {
         let phase = model.phase().clone();
         let scroller = model.scroller().clone();
         let scrolled_up = scroller.read(cx).is_scrolled_up();
+        let finding = model.find_state().is_open();
 
         let timeline = match phase {
             ThreadPhase::Failed(why) => {
@@ -790,12 +784,15 @@ impl Render for ThreadView {
                 );
                 let this = cx.weak_entity();
                 let navigator = self.navigator(window, cx);
+                let placing = self.model.read(cx).find_state().placing().then(|| self.model.downgrade());
                 div()
                     .id("timeline")
                     .relative()
                     .flex_1()
                     .min_h_0()
                     .size_full()
+                    // The find bar has a band of its own: the conversation is below it.
+                    .when(finding, |d| d.pt(px(find::BAND)))
                     // Where the timeline is: the navigator's room is decided from it.
                     .child(
                         canvas(
@@ -806,10 +803,21 @@ impl Render for ThreadView {
                                         cx.notify();
                                     }
                                 });
+                                // After this frame, when the list has its place below the bar.
+                                if let Some(model) = placing {
+                                    cx.defer(move |cx| {
+                                        let _ = model.update(cx, |m, cx| m.find_placed(cx));
+                                    });
+                                }
                             },
                             |_, _, _, _| {},
                         )
+                        // From the very top, over the find bar's band too: the navigator is
+                        // placed from there, and an absolute child without a place starts after
+                        // the padding.
                         .absolute()
+                        .top_0()
+                        .left_0()
                         .size_full(),
                     )
                     .child(list)
@@ -1277,7 +1285,7 @@ fn sent_files(key: usize, files: &[FileChip], alone: bool, palette: &Palette) ->
                 .border_color(palette.border.fade(204).hsla())
                 .bg(palette.background.with_alpha(178).hsla())
                 .text_color(palette.foreground.hsla())
-                .tooltip(move |window, cx| {
+                .tip(move |window, cx| {
                     crate::design::tooltip::view(tip.clone(), None, window, cx)
                 })
                 .child(
@@ -1350,7 +1358,7 @@ fn user_row(
                             .size_full()
                             .object_fit(ObjectFit::Cover),
                     )
-                    .tooltip({
+                    .tip({
                         let name = thumb.name.clone();
                         move |window, cx| {
                             crate::design::tooltip::view(name.clone(), None, window, cx)

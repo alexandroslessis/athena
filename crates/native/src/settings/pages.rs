@@ -18,6 +18,8 @@ use serde_json::Value;
 
 use super::Section;
 use super::api::{Data, EndpointForm, Tested};
+use athena_runtime::budget::BudgetProfile;
+
 use super::editor::{self, Editor, EditorChoice};
 use super::spec::{
     ButtonSpec, Control, FieldKind, FieldSpec, GroupSpec, Look, Opt, RowSpec, Tone,
@@ -925,7 +927,8 @@ fn budget(ctx: &Ctx) -> Vec<GroupSpec> {
         .note("Takes effect on the next message; the agent's instructions and the skill list change for new threads.")
         .choice(
             &[("requests", "Requests"), ("balanced", "Balanced"), ("tokens", "Tokens")],
-            &data.text("budget.profile"),
+            // As the runtime reads it: a word it does not know is its default.
+            BudgetProfile::parse(&data.text("budget.profile")).unwrap_or_default().as_str(),
         );
     let review = RowSpec::new(cfg("budget.review_mode"), "Background review")
         .describe("When the agent reviews a finished conversation to learn from it (memory, skills). The profile's own choice unless set.")
@@ -1019,7 +1022,7 @@ fn sandbox(ctx: &Ctx) -> Vec<GroupSpec> {
         .collect();
     grant_rows.push(
         RowSpec::new("grant.add", "Allow another folder")
-            .describe("A commands run in the sandbox may write here, as they may in the thread's own folder.")
+            .describe("Commands run in the sandbox may write here, as they may in the thread's own folder.")
             .field(FieldSpec::new(FieldKind::Path, "").placeholder("C:\\path\\to\\folder")),
     );
     let names: Vec<String> = data
@@ -1048,7 +1051,11 @@ fn sandbox(ctx: &Ctx) -> Vec<GroupSpec> {
                     .note("Applies to the next command.")
                     .choice(
                         &[("off", "Off"), ("low", "Low")],
-                        &data.text("terminal.sandbox"),
+                        // As the shell reads it: a word it does not know is off.
+                        match data.text("terminal.sandbox").trim().to_ascii_lowercase().as_str() {
+                            "low" => "low",
+                            _ => "off",
+                        },
                     ),
                 RowSpec::new(cfg("terminal.env_passthrough"), "Variables the shell keeps")
                     .describe("Names of environment variables passed to commands although they look like secrets, separated by commas. Names that hold a key, token or password are never passed whatever is written here.")
@@ -1338,6 +1345,68 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Flaw 25 of Phase 12: with nothing saved yet, or a word in the file nobody knows, a row of
+    /// choices has one chosen, a list shows its value or what stands for none, and a switch has a
+    /// default to show.
+    #[test]
+    fn every_choice_shows_what_is_in_use() {
+        let mut data = FixtureSettings::sample().read().unwrap();
+        let (native, curator) = (Native::default(), CuratorRun::default());
+        for odd in [false, true] {
+            data.config = athena_core::config::defaults();
+            if odd {
+                let odd = serde_json::json!({
+                    "approvals": {"mode": "sometimes"}, "terminal": {"sandbox": "high"},
+                    "budget": {"profile": "fast", "review_mode": "never"},
+                    "agent": {"reasoning_effort": "huge", "image_input_mode": "maybe"},
+                });
+                athena_core::config::deep_merge(&mut data.config, &odd);
+            }
+            let ctx = ctx_for(&data, &native, &[], &[], &curator);
+            for section in Section::ALL.iter().filter(|s| !s.reads_own_data()) {
+                let groups = page(*section, &ctx);
+                for row in groups.iter().flat_map(|group| group.all_rows()) {
+                    let has = |options: &[Opt], value: &str| options.iter().any(|o| o.value == value);
+                    match &row.control {
+                        Control::Choice { options, value } => {
+                            assert!(has(options, value), "{}: none of its choices is {value:?}", row.id)
+                        }
+                        Control::Select { options, value, placeholder } => assert!(
+                            has(options, value) || !placeholder.is_empty(),
+                            "{} shows nothing for {value:?}",
+                            row.id
+                        ),
+                        Control::Toggle(_) => {
+                            if let Some(key) = row.id.strip_prefix("cfg:") {
+                                assert!(data.get(key).is_boolean(), "{key} has no default");
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    /// Flaw 30 of Phase 12 read "A commands run in the sandbox may write here".
+    #[test]
+    fn the_sandboxs_folders_say_whose_commands_may_write_there() {
+        let data = FixtureSettings::sample().read().unwrap();
+        let (native, curator) = (Native::default(), CuratorRun::default());
+        let ctx = ctx_for(&data, &native, &[], &[], &curator);
+        let rows: Vec<RowSpec> = Section::ALL
+            .iter()
+            .filter(|s| !s.reads_own_data())
+            .flat_map(|section| page(*section, &ctx))
+            .flat_map(|group| group.all_rows().into_iter().cloned().collect::<Vec<_>>())
+            .collect();
+        let add = rows.iter().find(|row| row.id == "grant.add").expect("the row");
+        assert_eq!(
+            add.description,
+            "Commands run in the sandbox may write here, as they may in the thread's own folder."
+        );
     }
 
     #[test]

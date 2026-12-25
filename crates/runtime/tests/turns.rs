@@ -3047,6 +3047,73 @@ async fn three_subagents_at_once_keep_their_own_logs_to_their_own_ends() {
     }
 }
 
+/// Flaw 6 of Phase 12: a used-up account and a model that says nothing left the card with "Failed"
+/// and no reason, live and reopened. The reason is in the log, in the event and in what the parent
+/// is told.
+#[tokio::test]
+async fn a_failed_subagent_says_why() {
+    let h = harness(vec![]).await;
+    let tasks = json!({"tasks": [{"goal": "goal A"}, {"goal": "goal B"}, {"goal": "goal C"}]});
+    let (_server, provider) = answering(move |request| match first_words(request).as_str() {
+        "goal A" => ResponseTemplate::new(402)
+            .set_body_json(json!({"error": {"message": "Insufficient credits"}})),
+        "goal B" => streamed_body(text_reply("")),
+        // Its answer stands beside a call, and nothing comes after the call's result.
+        "goal C" if !has_results(request) => streamed_body(sse(vec![
+            delta(json!({"role": "assistant", "content": "C is done."}), None),
+            delta(
+                json!({"tool_calls": [
+                    {"index": 0, "id": "t1", "type": "function",
+                     "function": {"name": "todo_list", "arguments": "{}"}}]}),
+                Some("tool_calls"),
+            ),
+            usage(),
+        ])),
+        "goal C" => streamed_body(text_reply("")),
+        _ if !has_results(request) => {
+            streamed_body(tool_reply(&[("d1", "delegate_task", tasks.clone())]))
+        }
+        _ => streamed_body(text_reply("All back.")),
+    })
+    .await;
+    let session = session_in(&h);
+    let mut turn = h
+        .runtime
+        .start_turn(&session, &provider, TurnOptions::default(), "three things")
+        .unwrap();
+    let mut told: HashMap<u64, (String, String)> = HashMap::new();
+    while let Some(event) = tokio::time::timeout(Duration::from_secs(60), turn.events.recv())
+        .await
+        .unwrap()
+    {
+        match &event {
+            RuntimeEvent::Agent(AgentEvent::Subagent { kind, payload })
+                if *kind == "subagent.complete" =>
+            {
+                let text = |key: &str| payload[key].as_str().unwrap().to_string();
+                let index = payload["task_index"].as_u64().unwrap();
+                told.insert(index, (text("status"), text("summary")));
+            }
+            RuntimeEvent::TurnFinished(_) => break,
+            _ => {}
+        }
+    }
+    let logs = [0, 1, 2].map(|index| h.runtime.subagent_log(&session, "d1", index).unwrap());
+    for (index, log) in logs.iter().enumerate() {
+        assert_eq!(told[&(index as u64)].1, log.summary);
+    }
+    assert_eq!(logs[0].state, SubagentState::Failed);
+    assert!(logs[0].summary.contains("credits are used up"), "{:?}", logs[0]);
+    // Asked again and still silent: the notice of the turn is what it came to.
+    assert!(logs[1].summary.contains("no visible response"), "{:?}", logs[1]);
+    assert_eq!(logs[2].state, SubagentState::Completed);
+    assert_eq!(logs[2].summary, "C is done.");
+    // The parent's model reads the same, and so does the thread opened again.
+    let stored = h.runtime.messages(&session).unwrap();
+    let result = serde_json::to_string(&stored).unwrap();
+    assert!(result.contains("credits are used up"), "{result}");
+}
+
 /// Stop ends the parent's turn and drops its call: the children are written down as stopped, and
 /// none stays in the list of the running ones.
 #[tokio::test]

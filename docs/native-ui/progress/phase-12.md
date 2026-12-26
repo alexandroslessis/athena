@@ -1393,6 +1393,19 @@ visual check, no other, are accepted. Looked at after the fixes, in one theme ea
 `thread-edit`, `thread-background`, `thread-live`, `thread-tools-command`, `thread-tools-lookup`, `thread-edge`, `thread-now`,
 `panel-subagent`, `composer-asks`, `middle-truncate`. No live check with a model was run.
 
+### After the review: a stopped turn keeps its Retry after a restart (Opus 5.6, 2026-12-26)
+
+The user chose the mark. `athena_core::stopped` writes `stopped-turns.json` in the data folder: per thread, the message id of the last typed prompt of each turn that was stopped (`TurnRun::ending`, on a blocking thread). The history page
+marks that turn's footer as a stopped one, so its Retry is in sight; the conversation and `sessions.db` are not touched.
+
+- An id, not a row: a cut, an undo or a compaction moves rows, and an id that is gone names nothing. A retry and an edit store a new prompt, so the mark does not follow them. Ids no longer in the thread go when its next turn ends.
+- A branch gets the marks of the messages it starts with; deleting the thread, also from an editor, removes them.
+- Stopped before its prompt was stored: nothing is marked (the turn before is not the stopped one). A turn that background work started has no Retry and no mark.
+- Turns stopped before v0.5.15 have no mark: their Retry shows on hover.
+
+Tests: `stopped.rs` (the file, a branch, a retry, a damaged file), `a_stopped_turn_is_known_after_a_restart_until_it_is_retried` (a real turn, a second core on the same folder, a branch, a retry, a delete),
+`a_stopped_turns_footer_keeps_its_mark` (the page). `athena`: 1434 passed; `athena_core`: 482; `athena-acp`: all; `check.ps1` and `native-thread-check.ps1`: ok, no image changed.
+
 ## CP12.9 — The message box
 
 Model: Sonnet 5.6, effort high (subagent)

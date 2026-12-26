@@ -192,6 +192,12 @@ impl Core {
         Ok(transcript::user_messages(&messages, cwd.as_deref()))
     }
 
+    /// The message ids of the prompts whose turns the user stopped: the store does not say so of
+    /// a turn stopped in the middle of its text. Blocking (a file).
+    pub fn stopped_prompts(&self, id: &str) -> std::collections::HashSet<String> {
+        self.stopped.of(id)
+    }
+
     /// The thread's `delegate_task` calls ([`transcript::delegations`]). Blocking (a store read).
     pub fn delegations(&self, id: &str) -> Result<Vec<transcript::ToolEntry>> {
         let messages = self
@@ -226,12 +232,16 @@ impl Core {
         self.forget_archived(id).await
     }
 
-    /// A deleted session leaves the archive (a file write: off the async workers).
+    /// A deleted session leaves the archive, and the marks of its stopped turns go (file writes:
+    /// off the async workers).
     pub async fn forget_archived(self: &Arc<Self>, id: &str) -> Result<()> {
         let (this, id) = (self.clone(), id.to_string());
-        tokio::task::spawn_blocking(move || this.archive.forget(&id))
-            .await
-            .context("the archive's thread stopped")
+        tokio::task::spawn_blocking(move || {
+            this.stopped.forget(&id);
+            this.archive.forget(&id)
+        })
+        .await
+        .context("the archive's thread stopped")
     }
 
     /// Archives or restores a session (the sidebar, a shortcut, Settings ▸ Archived threads). An
@@ -526,6 +536,7 @@ impl Core {
             tracing::warn!("recording branch {}'s place: {e:#}", made.id);
         }
         self.branches.link(&made.id, &parent_id);
+        self.stopped.copy(&parent_id, &made.id, &kept);
         if let (Some(key), Ok(mut keys)) = (key, self.branch_keys.lock()) {
             keys.insert(key, made.id.clone());
         }

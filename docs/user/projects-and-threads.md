@@ -255,7 +255,7 @@ double-click the title to rename it. The menu (also a right click there) has **R
     activation failure, only an interpreter that is gone.
 - **Under an answer:** point at the last reply of a turn (or reach it with the keyboard) for
   **Copy**, **Retry**, **Branch from here** and the time. A turn that failed or that you stopped
-  keeps its **Retry** button in sight.
+  keeps its **Retry** button in sight, also after a restart, until you write the next message.
 - **What a turn used:** hover the time under the turn's last reply. A turn of
   one request reads `12.3k in, 480 out` (the same number as **Context**); a longer one reads
   `6.3M sent in total over 37 requests, 76k out`, because every request sends the whole

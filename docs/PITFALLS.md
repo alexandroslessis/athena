@@ -9,7 +9,7 @@ Two windows on one data folder (the app and an editor's `athena-acp.exe` are sep
   below), its effort pick, its mode (`ApprovalMode`), its todo list, the approvals' "always
   allowed" list (`command_allowlist.json` is read at start), running processes.
 - **Last writer wins** (small JSON side files, rewritten whole): `archived-sessions.json`,
-  `branches.json`, `generation-stats.json`, `session-workspaces.json`.
+  `branches.json`, `generation-stats.json`, `session-workspaces.json`. (`stopped-turns.json` is read again before each write.)
 - **One turn per thread across windows:** `athena_runtime::turnlock` holds
   `<data>/running/<session id>.lock` open without sharing while a turn runs; the other window's
   turn is refused with a readable error. Don't "fix" it with a pid file: the OS closing the handle

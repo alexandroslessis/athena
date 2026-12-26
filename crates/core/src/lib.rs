@@ -94,6 +94,7 @@ pub mod staging;
 #[cfg(test)]
 mod staging_tests;
 mod starts;
+mod stopped;
 pub mod stream;
 pub mod subagent_models;
 #[cfg(test)]
@@ -161,6 +162,8 @@ pub struct Core {
     actions: Arc<maintenance::Actions>,
     /// Branch → the session it was branched from (`branch.rs`).
     branches: branch::Links,
+    /// The turns the user stopped, which the store does not say.
+    stopped: stopped::StoppedTurns,
     /// Session id → the git identity of its workspace (`workspace.rs`), kept beside the store.
     workspaces: Arc<workspace::Workspaces>,
     /// Archived sessions and the auto-archive sweep (`archive.rs`).
@@ -211,6 +214,7 @@ impl Core {
             runtime,
             handle,
             branches: branch::Links::load(&data_dir),
+            stopped: stopped::StoppedTurns::new(&data_dir),
             workspaces: Arc::new(workspace::Workspaces::load(&data_dir)),
             archive: archive::Archive::load(&data_dir),
             cuts: Arc::new(cuts::Cuts::new(&data_dir)),

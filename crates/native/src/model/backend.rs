@@ -91,7 +91,7 @@ use crate::thread::composer::data::{
 };
 use crate::thread::composer::mention::{CommandOrigin, CommandSpec, Suggestion};
 use crate::thread::data::{
-    Attachment, FileChip, HistoryItem, HistoryPage, items_from_entries, page,
+    Attachment, FileChip, HistoryItem, HistoryPage, items_from_entries, items_of, page,
 };
 use athena_core::git::{Branches, DeleteError};
 use athena_core::python_env::api::{PythonMenu, PythonResolved, PythonRow};
@@ -878,18 +878,23 @@ pub fn images_of(message: Option<&Message>) -> Vec<Attachment> {
 /// A page of a thread's history (as [`page`]) from its stored messages. Every message is turned
 /// into an item (the page's place depends on all of them: the store has no ranged read), but
 /// only the page's images are decoded and only its attached files looked at (in `cwd`, the
-/// thread's folder).
+/// thread's folder). `stopped`: the ids of the prompts whose turns were stopped.
 pub fn history_page(
     messages: &[Message],
+    stopped: &HashSet<String>,
     cwd: Option<&Path>,
     before: Option<usize>,
     limit: usize,
 ) -> HistoryPage {
     let entries = athena_core::transcript::entries(messages);
-    let total = items_from_entries(&entries, |_, _| Vec::new()).len();
+    let was_stopped = |row: usize| {
+        let message = row.checked_sub(1).and_then(|ix| messages.get(ix));
+        message.and_then(|m| m.id.as_ref()).is_some_and(|id| stopped.contains(id))
+    };
+    let total = items_of(&entries, was_stopped, |_, _| Vec::new()).len();
     let end = before.unwrap_or(total).min(total);
     let wanted = end.saturating_sub(limit)..end;
-    let items = items_from_entries(&entries, |row, item| {
+    let items = items_of(&entries, was_stopped, |row, item| {
         if wanted.contains(&item) {
             images_of(row.checked_sub(1).and_then(|ix| messages.get(ix)))
         } else {
@@ -1551,7 +1556,8 @@ impl Backend for CoreBackend {
             .ok()
             .flatten()
             .map(|record| PathBuf::from(record.cwd));
-        Ok(history_page(&messages, cwd.as_deref(), before, limit))
+        let stopped = self.core.stopped_prompts(session);
+        Ok(history_page(&messages, &stopped, cwd.as_deref(), before, limit))
     }
 
     fn user_messages(

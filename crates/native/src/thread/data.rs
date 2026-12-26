@@ -141,6 +141,15 @@ pub fn items_from_entries(
     entries: &[Entry],
     images: impl Fn(usize, usize) -> Vec<Attachment>,
 ) -> Vec<HistoryItem> {
+    items_of(entries, |_| false, images)
+}
+
+/// [`items_from_entries`], where `stopped(row_id)` says that the turn of that prompt was stopped.
+pub fn items_of(
+    entries: &[Entry],
+    stopped: impl Fn(usize) -> bool,
+    images: impl Fn(usize, usize) -> Vec<Attachment>,
+) -> Vec<HistoryItem> {
     /// What the turn being read has so far, for its footer.
     #[derive(Default)]
     struct Turn {
@@ -149,7 +158,8 @@ pub fn items_from_entries(
         woken: bool,
         last_row: Option<usize>,
         edits: Vec<ToolCard>,
-        /// It failed, or Stop cut a tool call short (the only trace of a stop the store keeps).
+        /// It failed or was stopped (`stopped`, or a tool call that Stop cut short: the only trace
+        /// the store keeps).
         broken: bool,
     }
     fn close(turn: Turn, items: &mut Vec<HistoryItem>) {
@@ -221,6 +231,7 @@ pub fn items_from_entries(
                     Speaker::User => {
                         close(std::mem::take(&mut turn), &mut items);
                         turn.user_row = Some(message.row_id);
+                        turn.broken = stopped(message.row_id);
                         items.push(HistoryItem::User {
                             text: message.text.clone(),
                             images: images(message.row_id, items.len()),
@@ -592,6 +603,30 @@ mod tests {
             footers[0].0, 3,
             "after the turn's last item, before the next prompt"
         );
+    }
+
+    /// A turn stopped in the middle of its text keeps Retry in sight when the thread is read again;
+    /// so does one stopped before its first word, which has nothing else to show.
+    #[test]
+    fn a_stopped_turns_footer_keeps_its_mark() {
+        let entries = vec![
+            message(Speaker::User, "first", 1),
+            message(Speaker::Assistant, "whole", 2),
+            message(Speaker::User, "second", 3),
+            message(Speaker::Assistant, "hal", 4),
+            message(Speaker::User, "third", 5),
+        ];
+        let items = items_of(&entries, |row| row == 3 || row == 5, |_, _| Vec::new());
+        let footers: Vec<_> = items
+            .iter()
+            .filter_map(|item| match item {
+                HistoryItem::TurnFooter { user_row, last_row, broken, .. } => {
+                    Some((user_row.unwrap(), *last_row, *broken))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(footers, [(1, Some(2), false), (3, Some(4), true), (5, None, true)]);
     }
 
     /// A compaction's marker is a divider, not a reply: the turn before it keeps its footer

@@ -1584,9 +1584,18 @@ impl TurnRun {
         // The stored conversation, and the failed session's provider: store reads.
         let session = self.session_id.clone();
         let completed = outcome == Outcome::Complete;
+        // Of a prompt's own turn: whether it was stopped, and where it starts.
+        let stopped = (!self.compaction && !self.woken && !restored).then(|| {
+            let stopped = outcome == Outcome::Interrupted;
+            (stopped, self.last_before.clone(), self.first_row)
+        });
         let (stored, failed_route) = self
             .blocking(move |core, _| {
                 let stored = core.runtime.messages(&session).unwrap_or_default();
+                if let Some((stopped, last_before, first_row)) = stopped {
+                    let start = transcript::turn_start(&stored, last_before.as_deref(), first_row);
+                    core.stopped.ended(&session, &stored, start, stopped);
+                }
                 let route = (completed && transcript::message_error(&stored).is_some())
                     .then(|| core.runtime.store().session(&session).ok().flatten())
                     .flatten()

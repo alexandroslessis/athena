@@ -406,6 +406,53 @@ async fn a_queued_prompt_is_removed_and_a_stopped_turn_ends_interrupted() {
     assert!(!f.core.redirect(&f.session, "instead", &*hooks));
 }
 
+/// CP12.8: the store does not say that a turn was stopped in the middle of its text; the mark does,
+/// also to the next start, until the prompt is retried or the thread deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_turn_is_known_after_a_restart_until_it_is_retried() {
+    let mut f = fixture().await;
+    f.submit(prompt("first")).await.unwrap();
+    assert!(f.core.stop(&f.session));
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    let id = f.stored()[0].id.clone().unwrap();
+    let marked = std::collections::HashSet::from([id.clone()]);
+    assert_eq!(f.core.stopped_prompts(&f.session), marked);
+    // Another core on the same data folder, as after a restart.
+    let config = RuntimeConfig {
+        data_dir: f._data.path().to_path_buf(),
+        ..RuntimeConfig::for_current_user().unwrap()
+    };
+    let next = Core::new(config, tokio::runtime::Handle::current()).unwrap();
+    assert_eq!(next.stopped_prompts(&f.session), marked);
+    // A branch has it as well; its messages keep their ids.
+    let (core, parent, provider) = (f.core.clone(), f.session.clone(), f.hooks.provider.clone());
+    let branch = tokio::task::spawn_blocking(move || {
+        core.branch(
+            crate::BranchRequest {
+                parent,
+                point: crate::BranchPoint::Whole,
+                cwd: None,
+                name: None,
+                idempotency_key: None,
+            },
+            || Ok::<_, ()>(provider.unwrap()),
+        )
+    })
+    .await
+    .unwrap();
+    let Ok(branch) = branch else {
+        panic!("no branch");
+    };
+    assert_eq!(next.stopped_prompts(&branch.child), marked);
+    // Retried, and this time it ends.
+    f.release.take();
+    assert!(matches!(f.retry(1).await, Ok(Submitted::Started { .. })));
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    assert!(f.core.stopped_prompts(&f.session).is_empty());
+    f.core.delete_session(&branch.child).await.unwrap();
+    assert!(next.stopped_prompts(&branch.child).is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_queued_prompt_that_cannot_start_says_why_and_the_session_settles() {
     let mut f = fixture().await;

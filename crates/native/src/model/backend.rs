@@ -1892,6 +1892,7 @@ impl Backend for CoreBackend {
                 entries.push(ModelEntry {
                     provider: provider.id.clone(),
                     provider_name: provider_name.clone(),
+                    name: provider.names.get(&model).cloned(),
                     model,
                 });
             }
@@ -2017,7 +2018,10 @@ impl Backend for CoreBackend {
                     Origin::Builtin => CommandOrigin::Builtin,
                     _ => CommandOrigin::Skill,
                 };
-                CommandSpec::from_core(&entry.name, &entry.description, origin)
+                CommandSpec {
+                    last_used: entry.last_used,
+                    ..CommandSpec::from_core(&entry.name, &entry.description, origin)
+                }
             })
             .collect())
     }
@@ -2933,6 +2937,7 @@ impl FixtureBackend {
             provider: provider.into(),
             provider_name: name.into(),
             model: model.into(),
+            name: None,
         };
         ModelChoices {
             entries: vec![

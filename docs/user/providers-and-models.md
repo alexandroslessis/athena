@@ -60,13 +60,19 @@ last name there). The fields are the ones above:
 
 ## To choose a model
 
-- **For one thread:** the model button in the message box's footer ("Pick the model and the
-  reasoning effort"). The list is in your endpoints' order and opens on the thread's model. Search
-  with **Search models...**, move with the arrow keys, pick a model with `Enter` or a click (the
+- **For one thread:** the model button in the message box's footer. The list starts with your
+  **Favourites** (the star on a model's row adds or removes it) and the **Recent** picks, then
+  the other models under their provider's name, in your endpoints' order. A favourite or recent
+  one says its provider at the right. A star moves the model the next time you open the list. A model shows the
+  readable name its endpoint gives, when it gives one; point at it for the full name, which
+  **Search models...** also finds. The list opens on the thread's model. Search, move with the
+  arrow keys, pick a model with `Enter` or a click (the
   list stays open) and then a **Reasoning effort** for models that think (picking one closes it). `Esc` or a click outside
   closes it too. A thread keeps its model until you pick another. On a new
   thread, the model you pick also becomes the default for new threads.
 - **For new threads:** **Settings ▸ Models ▸ Default model**.
+- The same list, with the same favourites, picks a subagent's model and the models in
+  **Settings**.
 - `/model` in the message box opens the same picker.
 
 The model list is read from your endpoints once when Athena starts and kept, so the picker opens

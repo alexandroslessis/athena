@@ -71,8 +71,9 @@ A thread is one conversation with the agent, in one folder.
      typing their name offers them and a path into them (`@node_modules/react/`) lists what is
      there. `.git` is never listed. Only the project's folders are searched: `..`, a path of
      another folder and a link that leads out are not followed.
-   - `/` lists commands (`/plan`, `/review`, `/init`, `/learn`, `/status`, `/compact` ...) and
-     your skills; later in the message it lists the skills.
+   - `/` lists the **Commands** (`/plan`, `/review`, `/init`, `/learn`, `/status`, `/compact`
+     ...), then your **Skills**, those used last first; type more to search both. Later in the
+     message it lists the skills.
    - The paperclip (**Attach files**), pasting, or dropping a file anywhere on the
      thread attaches it.
 3. The answer streams in. What the agent does shows as cards in the conversation: the commands it
@@ -86,8 +87,8 @@ A thread is one conversation with the agent, in one folder.
 5. While it works you can type the next message: `Enter` queues it for after the turn, and
    `Ctrl+Enter` sends it into the running turn at once. The red square button (**Stop generating**)
    stops the turn.
-   A queued message waits above the message box with **Steer**, **Send now**, **Edit** and
-   **Remove from queue**. It shows two lines, then an ellipsis; click it to read all of it, and
+   A queued message waits above the message box, with **Steer**, **Send now**, **Edit** and
+   **Remove from queue** under it. It shows two lines, then an ellipsis; click it to read all of it, and
    click again to fold it.
    **Steer** on sends the message into the running turn at the agent's next step, without
    stopping it (off, the message waits for the turn to end), while **Send now** stops the turn

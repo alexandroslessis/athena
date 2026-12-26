@@ -13,7 +13,9 @@ use super::*;
 use crate::model::Backend as _;
 use crate::model::backend::ComposerOp;
 use crate::thread::composer::ask::{Answer, Choice};
-use crate::thread::composer::panel::{INSET, KEY_GUARD, NO_DIFF, OVERLAP};
+use crate::thread::composer::panel::{
+    INSET, KEY_GUARD, NO_DIFF, OPEN_WHOLE, OVERLAP, inline_code, shown_of,
+};
 
 // --- helpers ------------------------------------------------------------------------------------
 
@@ -1118,8 +1120,9 @@ fn a_double_click_does_not_answer_the_next_request_of_the_same_subagent() {
     assert_eq!(rig.answers().len(), 2);
 }
 
-/// The user allows no change they were not told about: a diff that is not whole says so, and of two
-/// writes to one file that wait at once none is shown as the other.
+/// The user allows no change they were not told about: a diff that is not all drawn says how much
+/// of it is, in one line (flaw 48), and of two writes to one file that wait at once none is shown
+/// as the other.
 #[core::prelude::v1::test]
 fn an_edit_that_is_not_shown_whole_says_so() {
     let mut rig = running_rig(Vec::new());
@@ -1128,25 +1131,93 @@ fn an_edit_that_is_not_shown_whole_says_so() {
     rig.child_edits(0, "a.txt", &[&long], true);
     rig.child_writes(1, "b.txt", &long);
     rig.child_edits(2, "c.txt", &["one", "two"], false);
-    for (index, id, path, diff, cut) in [
-        (0, "p0", "a.txt", true, true),
-        (1, "p1", "b.txt", true, false),
-        (2, "p2", "c.txt", false, false),
+    for (index, id, path, diff, count) in [
+        // Athena holds only the beginning of this one.
+        (0, "p0", "a.txt", true, Some(("Showing the first ", "Show more"))),
+        (1, "p1", "b.txt", true, Some(("Showing 8 of 40 lines", OPEN_WHOLE))),
+        (2, "p2", "c.txt", false, None),
     ] {
         rig.child_asks(index, id, Asked::Edit(path));
         assert_eq!(rig.present("approval-diff"), diff, "{path}");
         assert_eq!(rig.present("approval-no-diff"), !diff, "{path}");
-        assert_eq!(rig.present("approval-diff-cut"), cut, "{path}");
-        if cut {
-            rig.layout()
+        assert_eq!(rig.present("approval-diff-count"), count.is_some(), "{path}");
+        if let Some((words, button)) = count {
+            let layout = rig.layout();
+            let said = layout.get("approval-diff-count").unwrap().text.clone().unwrap();
+            assert!(said.starts_with(words), "{path}: {said}");
+            let label = layout.get("approval-diff-whole").unwrap().label.clone();
+            assert_eq!(label.as_deref(), Some(button), "{path}");
+            layout
                 .check()
-                .inside("approval-diff-cut", "approval-edit")
-                .apart("approval-diff-cut", "approval-diff")
+                .inside("approval-diff-count", "approval-edit")
+                .inside("approval-diff-whole", "approval-edit")
+                .apart("approval-diff-count", "approval-diff")
+                .apart("approval-diff-count", "approval-diff-whole")
                 .assert();
+            // Opened: every line Athena has, in a box that scrolls; then folded again.
+            let folded = rig.layout().bounds("approval-diff").size.height;
+            rig.click("approval-diff-whole");
+            let layout = rig.layout();
+            assert!(layout.bounds("approval-diff").size.height > folded, "{path}");
+            let said = layout.get("approval-diff-count").map(|e| e.text.clone());
+            // All 40 are drawn: there is nothing to count unless the rest is not known.
+            assert_eq!(said.is_ok(), button == "Show more", "{path}");
+            // The box shows more than the folded one held, not only more to scroll.
+            let line = layout.bounds("approval-diff").size.height - folded;
+            assert!(line > px(60.), "{path}: {line:?}");
+            rig.click("approval-diff-whole");
+            assert_eq!(rig.layout().bounds("approval-diff").size.height, folded);
         }
         rig.settle_ask(id, QuestionKind::Approval);
         rig.settle();
     }
+}
+
+/// A huge change is opened in steps (each line is drawn with every frame), and the next request
+/// starts folded and at its beginning.
+#[core::prelude::v1::test]
+fn a_huge_change_opens_in_steps_and_the_next_request_starts_folded() {
+    use crate::thread::composer::panel::CHANGE_STEP;
+    let mut rig = running_rig(Vec::new());
+    rig.delegated();
+    let lines = CHANGE_STEP + 50;
+    rig.child_writes(0, "a.txt", &"a line\n".repeat(lines));
+    rig.child_writes(1, "b.txt", &"b line\n".repeat(40));
+    rig.child_asks(0, "p0", Asked::Edit("a.txt"));
+    let folded = rig.layout().bounds("approval-diff").size.height;
+    let said = |rig: &mut Rig| {
+        let layout = rig.layout();
+        let label = layout.get("approval-diff-whole").unwrap().label.clone().unwrap();
+        (layout.get("approval-diff-count").ok().and_then(|e| e.text.clone()), label)
+    };
+    rig.click("approval-diff-whole");
+    let count = format!("Showing {CHANGE_STEP} of {lines} lines");
+    assert_eq!(said(&mut rig), (Some(count), "Show more".into()));
+    rig.click("approval-diff-whole");
+    assert_eq!(said(&mut rig).1, "Show less");
+    let view = rig.view.clone();
+    rig.cx.update(|cx| {
+        view.read(cx).change_scroll.set_offset(gpui_kit::point(px(0.), px(-200.)))
+    });
+    rig.settle_ask("p0", QuestionKind::Approval);
+    rig.child_asks(1, "p1", Asked::Edit("b.txt"));
+    rig.settle();
+    assert_eq!(rig.layout().bounds("approval-diff").size.height, folded);
+    let offset = rig.cx.update(|cx| view.read(cx).change_scroll.offset().y);
+    assert_eq!(offset, px(0.));
+}
+
+#[core::prelude::v1::test]
+fn a_change_s_count_is_one_line_and_backticks_mark_code() {
+    assert_eq!(shown_of(8, 40, false).as_deref(), Some("Showing 8 of 40 lines"));
+    assert_eq!(shown_of(8, 40, true).as_deref(), Some("Showing the first 8 lines"));
+    assert_eq!(shown_of(1, 1, true).as_deref(), Some(super::super::panel::LEFT_OUT));
+    assert_eq!(shown_of(3, 3, false), None);
+    let (shown, code) = inline_code("Removes `target` and `a b`, not a lone ` mark");
+    assert_eq!(shown, "Removes target and a b, not a lone ` mark");
+    let marked: Vec<&str> = code.into_iter().map(|r| &shown[r]).collect();
+    assert_eq!(marked, ["target", "a b"]);
+    assert_eq!(inline_code("``a ` b``").0, "a ` b");
 }
 
 /// Two subagents write the same file: each request shows its own subagent's change, also when what

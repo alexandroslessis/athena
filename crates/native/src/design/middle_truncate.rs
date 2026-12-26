@@ -9,11 +9,16 @@
 //! `splitForMiddleTruncate`). Reference: the branch line of a thread row,
 //! `button-session-variants-selected.png`, and the paths in `sidebar-diff.png`. Gallery story:
 //! `middle-truncate`.
+//!
+//! [`ModelName`] is the same cut for a button that names a model (CP12.9, flaw 51): in a narrow
+//! button the provider's part goes first, then the effort, and only then is the name's middle
+//! cut, so that its end stays.
 
 use gpui_kit::{
-    App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, InteractiveElement as _,
-    IntoElement, LayoutId, ParentElement as _, Pixels, RenderOnce, ShapedLine, SharedString, Style,
-    Styled as _, TextAlign, Window, div, prelude::FluentBuilder as _, px,
+    App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId,
+    InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels, RenderOnce,
+    ShapedLine, SharedString, Style, Styled as _, TextAlign, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::dev::ProbeExt as _;
@@ -244,6 +249,198 @@ impl Element for Cut {
     }
 }
 
+/// What [`ModelName`] can be drawn as, longest first: the name and what follows it, the short
+/// name and that, the short name alone.
+fn model_forms(full: &str, short: &str, detail: &str) -> Vec<(String, bool)> {
+    let detailed = !detail.is_empty();
+    let mut forms = vec![(full.to_string(), detailed)];
+    if short != full {
+        forms.push((short.to_string(), detailed));
+    }
+    if detailed {
+        forms.push((short.to_string(), false));
+    }
+    forms
+}
+
+/// The name and whether the detail follows it, in the room `fits` allows.
+fn fit_model(full: &str, short: &str, detail: &str, fits: impl Fn(&str) -> bool) -> (String, bool) {
+    for (name, detailed) in model_forms(full, short, detail) {
+        let whole = match detailed {
+            true => format!("{name}{detail}"),
+            false => name.clone(),
+        };
+        if fits(&whole) {
+            return (name, detailed);
+        }
+    }
+    // Not even the short name: its middle goes.
+    let tail = (short.chars().count() / 2).min(8);
+    let cut = match split(short, None).or_else(|| split(short, Some(tail))) {
+        Some((head, tail)) => cut_middle(&head, &tail, fits),
+        None => cut_middle("", short, fits),
+    };
+    (cut, false)
+}
+
+/// `word`, or as much of its beginning as fits before "\u{2026}".
+fn cut_end(word: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(word) {
+        return word.to_string();
+    }
+    let ends: Vec<usize> = word.char_indices().map(|(at, _)| at).collect();
+    let with = |end: usize| format!("{}\u{2026}", word[..end].trim_end());
+    let over = ends.partition_point(|end| fits(&with(*end)));
+    with(ends[over.saturating_sub(1)])
+}
+
+/// The separator between a model's name and its effort.
+pub const DETAIL_SEPARATOR: &str = " \u{b7} ";
+
+/// A model's name and, muted, its effort, on one line of the height given by the line height.
+/// It asks for the whole of both, gives way down to `least`, and draws what fits
+/// ([`fit_model`]).
+pub struct ModelName {
+    full: SharedString,
+    short: SharedString,
+    /// The effort with its separator, or empty.
+    detail: SharedString,
+    detail_color: Hsla,
+    /// With less room than this, and than its own width, nothing is drawn (a footer chip).
+    least: Option<Pixels>,
+    /// Another word than a model's name (a mode, an agent): cut at its end.
+    plain: bool,
+}
+
+impl ModelName {
+    pub fn new(
+        full: impl Into<SharedString>,
+        short: impl Into<SharedString>,
+        effort: &str,
+        detail_color: Hsla,
+    ) -> Self {
+        let detail = match effort.trim().is_empty() {
+            true => SharedString::default(),
+            false => format!("{DETAIL_SEPARATOR}{effort}").into(),
+        };
+        Self {
+            full: full.into(),
+            short: short.into(),
+            detail,
+            detail_color,
+            least: None,
+            plain: false,
+        }
+    }
+
+    /// `word` as a chip's label that is no model's name: whole, else cut at its end.
+    pub fn plain(word: impl Into<SharedString>, color: Hsla) -> Self {
+        let word = word.into();
+        Self {
+            plain: true,
+            ..Self::new(word.clone(), word, "", color)
+        }
+    }
+
+    /// Draws nothing where there is less room than `least` and than its own width: a chip is
+    /// its icon then, never a lone "o\u{2026}".
+    pub fn at_least(mut self, least: Pixels) -> Self {
+        self.least = Some(least);
+        self
+    }
+
+    fn line(&self, name: &str, detailed: bool, window: &Window) -> ShapedLine {
+        let style = window.text_style();
+        let size = style.font_size.to_pixels(window.rem_size());
+        let detail = if detailed { self.detail.as_ref() } else { "" };
+        let mut runs = vec![style.to_run(name.len())];
+        if !detail.is_empty() {
+            let mut muted = style.to_run(detail.len());
+            muted.color = self.detail_color;
+            runs.push(muted);
+        }
+        window
+            .text_system()
+            .shape_line(format!("{name}{detail}").into(), size, &runs, None)
+    }
+}
+
+impl IntoElement for ModelName {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for ModelName {
+    type RequestLayoutState = ();
+    type PrepaintState = ShapedLine;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let width = self.line(&self.full, true, window).width().ceil();
+        let mut style = Style::default();
+        style.size.width = width.into();
+        style.size.height = window.line_height().into();
+        style.min_size.width = px(0.).into();
+        style.flex_shrink = 1.;
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        _: &mut App,
+    ) -> ShapedLine {
+        let room = bounds.size.width + px(0.5);
+        if let Some(least) = self.least {
+            let whole = self.line(&self.full, true, window).width();
+            // A pixel for the layout's rounding.
+            if room + px(1.) < least.min(whole) {
+                return self.line("", false, window);
+            }
+        }
+        let fits = |text: &str| shape(text.to_string(), window).width() <= room;
+        let (name, detailed) = match self.plain {
+            true => (cut_end(&self.full, fits), false),
+            false => fit_model(&self.full, &self.short, &self.detail, fits),
+        };
+        self.line(&name, detailed, window)
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        line: &mut ShapedLine,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let height = window.line_height();
+        let _ = line.paint(bounds.origin, height, TextAlign::Left, None, window, cx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,6 +486,25 @@ mod tests {
         // Room for less than the tail: its end, never a letter cut through.
         assert_eq!(cut_middle("αβγδε", "ωψφ", room(3)), "\u{2026}ψφ");
         assert_eq!(cut_middle("αβγδε", "ωψφ", room(1)), "\u{2026}");
+    }
+
+    #[core::prelude::v1::test]
+    fn a_narrow_models_name_loses_the_provider_then_the_effort_then_its_middle() {
+        let room = |n: usize| move |text: &str| text.chars().count() <= n;
+        let shown = |n: usize| {
+            fit_model(
+                "openrouter/aion-labs/aion-rp-llama-3.1-8b",
+                "aion-rp-llama-3.1-8b",
+                " - High",
+                room(n),
+            )
+        };
+        assert_eq!(shown(60), ("openrouter/aion-labs/aion-rp-llama-3.1-8b".into(), true));
+        assert_eq!(shown(30), ("aion-rp-llama-3.1-8b".into(), true));
+        assert_eq!(shown(22), ("aion-rp-llama-3.1-8b".into(), false));
+        let (cut, detailed) = shown(14);
+        assert!(!detailed && cut.ends_with("3.1-8b") && cut.contains('\u{2026}'), "{cut}");
+        assert!(cut.chars().count() <= 14, "{cut}");
     }
 
     #[core::prelude::v1::test]

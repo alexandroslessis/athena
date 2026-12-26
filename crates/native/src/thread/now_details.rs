@@ -9,10 +9,9 @@
 //! command after a `$` over its output).
 
 use gpui_kit::{
-    AnyElement, Bounds, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    assets::IconName, canvas, component::ActiveTheme as _, div, fill, linear_color_stop,
-    linear_gradient, point, prelude::FluentBuilder as _, px, size,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    assets::IconName, component::ActiveTheme as _, div, prelude::FluentBuilder as _, px,
 };
 
 use super::OpenSubagent;
@@ -37,7 +36,6 @@ const COMMAND_LINES: f32 = 4.;
 /// Where the thin line stands: under the middle of the line's icon.
 const SPINE_AT: f32 = ICON_BOX / 2.;
 /// The fade over an edge the list goes on past.
-const FADE_H: f32 = 24.;
 /// Where the branch to a row ends: a little before the row's words.
 const BRANCH_W: f32 = 12.;
 
@@ -48,12 +46,6 @@ const END_INSET: f32 = 2. + 1. + CARD_PAD;
 const CARD_PAD: f32 = 12.;
 /// Between a time and its Stop.
 const STOP_GAP: f32 = 10.;
-
-/// Whether a list scrolled to `offset` (zero at the top, negative below) of at most `max` goes on
-/// above and below what it shows.
-fn beyond(offset: Pixels, max: Pixels) -> (bool, bool) {
-    (offset < px(-0.5), max + offset > px(0.5))
-}
 
 /// A row of the list on its branch. `head` is how tall its first line is, which the branch leads
 /// to; the thin line goes on past every row but the `last`.
@@ -142,42 +134,8 @@ impl ThreadNow {
             .relative()
             .min_w_0()
             .child(list)
-            .child(self.edges(palette.background.hsla()))
+            .child(crate::design::scroll::edges(&self.scroll, palette.background.hsla(), px(0.)))
             .into_any_element()
-    }
-
-    /// Fades the list's top or bottom edge where it goes on past it. Decided as it is painted,
-    /// when the list has been laid out: the first frame is right too.
-    fn edges(&self, page: Hsla) -> AnyElement {
-        let scroll = self.scroll.clone();
-        canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                let (above, below) = beyond(scroll.offset().y, scroll.max_offset().y);
-                let edge = size(bounds.size.width, px(FADE_H));
-                let mut fade = |top, from, to| {
-                    window.paint_quad(fill(
-                        Bounds::new(point(bounds.left(), top), edge),
-                        linear_gradient(
-                            180.,
-                            linear_color_stop(from, 0.),
-                            linear_color_stop(to, 1.),
-                        ),
-                    ));
-                };
-                if above {
-                    fade(bounds.top(), page, page.opacity(0.));
-                }
-                if below {
-                    fade(bounds.bottom() - px(FADE_H), page.opacity(0.), page);
-                }
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .into_any_element()
     }
 
     /// A subagent: its title and task (a click opens it in the panel), its state or what it asks,
@@ -407,18 +365,5 @@ impl ThreadNow {
             .children(output)
             .probe()
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[core::prelude::v1::test]
-    fn an_edge_fades_only_where_the_list_goes_on() {
-        assert_eq!(beyond(px(0.), px(0.)), (false, false), "it fits");
-        assert_eq!(beyond(px(0.), px(80.)), (false, true));
-        assert_eq!(beyond(px(-40.), px(80.)), (true, true));
-        assert_eq!(beyond(px(-80.), px(80.)), (true, false));
     }
 }

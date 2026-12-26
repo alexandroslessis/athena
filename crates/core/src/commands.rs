@@ -79,11 +79,18 @@ pub struct CommandEntry {
     pub name: String,
     pub description: String,
     pub origin: Origin,
+    /// When a skill or bundle was last used (RFC 3339, UTC); `None`: never, or a coding command.
+    pub last_used: Option<String>,
 }
 
 /// A command the `/` menu offers: the coding commands, then the skills and bundles.
 pub fn entries(skills: &SkillStore) -> Vec<CommandEntry> {
+    let records = skills.records();
     let entry = |name: String, description: String, origin| CommandEntry {
+        last_used: match origin {
+            Origin::Builtin => None,
+            _ => records.get(&name).and_then(|r| r.last_used.clone()),
+        },
         name,
         description,
         origin,

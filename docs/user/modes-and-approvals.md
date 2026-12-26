@@ -5,8 +5,8 @@ it asks you first.
 
 ## The modes
 
-The mode button sits at the left of the message box's footer. Click it to open **Permissions**
-and pick one (or use the arrow keys while the menu is open). Each thread has its own mode. The mode
+The mode button sits at the left of the message box's footer. Click it to open **Permissions**,
+which lists each mode with what it asks, and pick one (or use the arrow keys and `Enter`). Each thread has its own mode. The mode
 you pick holds while Athena runs; after a restart (or after moving the thread to another project)
 the thread is back in the default, so pick again if you want another mode.
 
@@ -42,6 +42,11 @@ with the command (or the file and its diff) and why it was flagged. Choose:
   confirm first, because this adds the pattern to your permanent allow-list.
 - **Deny** (`Esc`): the agent is told no and carries on without it.
 
+A file change shows its first lines, long ones wrapped. Under a longer one the panel says how
+much that is ("Showing 8 of 71 lines"), and **Open whole change** opens the rest in place, in a
+taller box that scrolls (a very long one 300 lines at a time, with **Show more**); **Show less**
+folds it again.
+
 Under the command the panel keeps to two short lines: **Agent says:** what the agent says the
 command does (one sentence of its own, like "Deletes the build folder"; it is the agent's claim, so
 read the command above it too), and **Flagged:** why Athena stopped it, like "recursive delete", with
@@ -60,8 +65,9 @@ build wants to run this". They are also in the right panel when that subagent is
 answer in one place closes both. Your answer goes to that subagent. Subagents follow the thread's mode, also
 when you change it while they run, and what you allow one of them for the session, or always, is
 allowed for the whole thread. Right after one request replaces another the buttons wait half a
-second, so that a double click answers only one. When a subagent's file change is too long to be
-shown, the panel says that parts of it are left out.
+second, so that a double click answers only one. When a subagent's file change is so long that
+Athena keeps only its beginning and its end, the panel says "Showing the first 8 lines";
+**Show more** shows all that is kept and says that a part is left out.
 
 **In YOLO** nothing is asked, but once the thread has read a web page, an MCP tool's results or a
 file outside the project, each command or write that would have asked leaves a short note in the

@@ -1347,22 +1347,23 @@ fn the_card_keeps_its_footer_on_one_row_with_the_paperclip() {
             layout.bounds("composer-send").right() <= layout.bounds("composer").right() - gpui_kit::px(8.),
             "{w}: the send button is inside the card"
         );
-        // Each chip's name is shown with room for a few letters, or not at all (it fell under
-        // the chip's 28 px, which clip it): never a lone `o...`.
+        // Each chip's name is on the chip's line, and has the room it is drawn in: all of its own
+        // width or a few letters' (with less the chip is its icon: never a lone `o...`).
+        // "Auto" is shorter than the least a longer name is shown in, and it has the room.
         for chip in ["model-chip", "mode-chip"] {
             let (outer, label) = (layout.bounds(chip), layout.bounds(&format!("{chip}/label")));
-            let shown = label.top() < outer.bottom();
+            let needs = layout
+                .get(&format!("{chip}/label"))
+                .unwrap()
+                .text_width
+                .map_or(0., |w| w.as_f32())
+                .min(crate::thread::composer::view::LABEL_MIN);
             assert!(
-                !shown || label.size.width.as_f32() >= crate::thread::composer::view::LABEL_MIN - 1.,
+                label.size.width.as_f32() >= needs - 1.,
                 "{w}: {chip}'s label is {} px",
                 label.size.width.as_f32()
             );
-            if shown {
-                assert!((label.center().y - outer.center().y).abs() < gpui_kit::px(1.5), "{w}: {chip} centred");
-            }
-        }
-        if w >= 1100. {
-            assert!(layout.bounds("model-chip/label").top() < layout.bounds("model-chip").bottom(), "{w}: the name shows");
+            assert!((label.center().y - outer.center().y).abs() < gpui_kit::px(1.5), "{w}: {chip} centred");
         }
     }
 }
@@ -1380,6 +1381,46 @@ fn a_footer_too_narrow_for_the_models_name_shows_its_icon_and_keeps_the_modes_na
     let mut check = layout.check();
     check.no_overflow("mode-chip/label").inside("composer-send", "composer");
     check.assert();
+}
+
+/// The same with a new thread's agent chip beside them.
+#[core::prelude::v1::test]
+fn the_narrowest_footer_of_a_new_thread_with_agents_keeps_send_in_the_card() {
+    for mode in Mode::ALL {
+        let mut rig = rig_with(Target::Draft("prj_structure".into()), (330., 600.), |b: &FixtureBackend| {
+            b.set_agents(fixture::agents());
+            b.set_controls("", controls(|c| (c.model, c.mode) = ("fixture-model".into(), mode)));
+        });
+        let layout = rig.layout();
+        let mut check = layout.check();
+        check
+            .inside("composer-send", "composer")
+            .apart("agent-chip", "mode-chip")
+            .apart("agent-chip", "model-chip");
+        check.assert();
+    }
+}
+
+/// Flaw 51: in the narrowest card the model keeps its short name and a long mode name is cut, and
+/// Send stays in the card.
+#[core::prelude::v1::test]
+fn the_narrowest_footer_keeps_send_in_the_card_and_the_models_short_name() {
+    for model in ["fixture-model", "vendor/a-very-long-model-name-indeed"] {
+        for mode in Mode::ALL {
+            let mut rig = rig_with(Target::Thread("t1".into()), (330., 600.), |b: &FixtureBackend| {
+                b.set_controls("t1", controls(|c| (c.model, c.mode) = (model.into(), mode)))
+            });
+            let layout = rig.layout();
+            let mut check = layout.check();
+            check
+                .inside("composer-send", "composer")
+                .inside("model-chip", "composer")
+                .apart("model-chip", "mode-chip")
+                .apart("model-chip", "composer-send");
+            check.assert();
+            assert!(layout.bounds("model-chip").size.width > px(80.), "{model} {mode:?}");
+        }
+    }
 }
 
 use std::cell::RefCell;
@@ -1404,4 +1445,32 @@ fn reading_the_trigger_in_a_one_megabyte_draft_is_cheap() {
     eprintln!("sync_trigger on a 1.1 MB draft: {each:?} each");
     // Every caret move and every edit reads it (0.8 ms measured in a debug build): under a frame.
     assert!(each < std::time::Duration::from_millis(16), "{each:?}");
+}
+
+/// Flaws 19 and 47: the attachments, the text's hint and the paperclip's sign start on one line.
+/// Flaw 20: a hint with no room ends in an ellipsis, on one line.
+#[core::prelude::v1::test]
+fn the_attachments_the_hint_and_the_paperclip_start_on_one_line() {
+    use crate::thread::composer::view::TEXT_EDGE;
+    let dir = athena_testdir::tempdir().unwrap();
+    for size in [(800., 600.), (352., 600.)] {
+        let mut rig = rig_with(Target::Thread("t1".into()), size, |_: &FixtureBackend| {});
+        rig.add(vec![path_source(&png_file(&dir, "shot.png", 8, 8))]);
+        let layout = rig.layout();
+        let card = layout.bounds("composer").left();
+        let starts = [
+            ("the attachments", layout.bounds("composer-attachments").left()),
+            ("the hint", layout.bounds("input-hint").left()),
+            // The sign is 16 px in the middle of its 28 px button.
+            ("the paperclip", layout.bounds("attach-button").left() + gpui_kit::px(6.)),
+        ];
+        for (what, left) in starts {
+            let from = (left - card).as_f32();
+            // The card's own border is a pixel.
+            assert!((from - TEXT_EDGE - 1.).abs() <= 1., "{size:?}: {what} at {from}");
+        }
+        let hint = layout.bounds("input-hint");
+        assert!(hint.size.height.as_f32() < 30., "{size:?}: one line");
+        layout.check().inside("input-hint", "composer").assert();
+    }
 }

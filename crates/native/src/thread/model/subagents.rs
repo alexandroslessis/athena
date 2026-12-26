@@ -97,6 +97,11 @@ pub struct PendingEdit {
 }
 
 impl ThreadModel {
+    /// The endpoint's readable name of a subagent's model, else its id.
+    pub fn model_title(&self, model: &str, cx: &gpui_kit::App) -> String {
+        crate::model::models::ModelList::title_of(&self.backend, model, cx)
+    }
+
     /// The thread's subagents.
     pub fn subagents(&self) -> &Subagents {
         &self.subagents

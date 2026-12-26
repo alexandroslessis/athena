@@ -18,11 +18,15 @@
 //! t3code: `apps/web/src/components/chat/ChatComposer.tsx` (the card: `rounded-2xl`, body
 //! `px-4 pt-4 pb-2`, the footer row), `ComposerSurface.tsx` (the surface and its outline),
 //! `ComposerPrimaryActions.tsx` (the round `size-8` send, queue and stop buttons, tooltips),
-//! `ComposerFooterControls.tsx` (the permissions menu: a row of icon segments, the shown mode's
-//! name and description below), `ComposerModelEffort.tsx` and `ModelPickerContent.tsx` (the
-//! picker: a search box and the models on the left, "Reasoning effort" on the right),
+//! `ComposerFooterControls.tsx` (the permissions; t3code shows a row of icon segments and the
+//! shown mode's name below, this menu lists each mode with its name and what it asks, CP12.9),
+//! `ComposerModelEffort.tsx` and `ModelPickerContent.tsx` (the
+//! picker: a search box and the models on the left, "Reasoning effort" on the right; its
+//! favourites on top and the star of a row, `ModelListRow.tsx`; t3code has them in a side rail,
+//! here they are headings in one list),
 //! `QueuedRunsControl.tsx` (the queued messages above the composer: first two of a long queue,
-//! "Show all N queued", send now, edit, remove), `ComposerPromptEditorTiptap.tsx` (`max-h-52`,
+//! "Show all N queued", send now, edit, remove; the buttons under the message, at its right
+//! edge), `ComposerPromptEditorTiptap.tsx` (`max-h-52`,
 //! two lines at least), `DraftHeroHeadline.tsx` (the new-thread screen). References:
 //! `app-thread-dark.png` and `app-empty-dark.png` (the card, the footer, the send button),
 //! `composer-model-picker.png` (the picker) and `composer-model-picker-permission.png` (the
@@ -61,10 +65,10 @@ use std::rc::Rc;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, ClipboardEntry, Context, ElementId,
-    Entity, EntityInputHandler as _, EventEmitter, FocusHandle, Focusable, FontWeight, ImageFormat,
-    InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels, Point,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, Window,
+    Entity, EntityInputHandler as _, EventEmitter, FocusHandle, Focusable, FontWeight,
+    ImageFormat, InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels,
+    Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window,
     assets::IconName,
     base,
     component::{
@@ -81,7 +85,10 @@ use gpui_kit::{
 };
 
 use super::ask::Nav;
-use super::data::{EFFORTS, MODELS_SHOWN, Mode, ModelEntry, effort_label, sendable, visible_queue};
+use super::data::{
+    EFFORTS, FAVOURITES, MODELS_SHOWN, RECENT, Mode, ModelEntry, ModelMemory, effort_label, sendable,
+    short_model, visible_queue,
+};
 use super::editor;
 use super::mention::{self, AppCommand, Chip, Trigger, Typed};
 use super::model::{Choices, ComposerEvent, ComposerModel};
@@ -94,6 +101,7 @@ use crate::design::{
     toast::{Kind, ToastSpec},
     tokens::{Color, Palette, TextSize, radius, text},
 };
+use crate::design::middle_truncate::{DETAIL_SEPARATOR, ModelName};
 use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::model::backend::AttachmentSource;
@@ -112,6 +120,9 @@ const QUEUED_LINES: usize = 2;
 const QUEUE_WAITS: &str = "Waiting: send a message, or press Send now.";
 /// The fewest rows (`min-h-[calc(2lh + ...)]`).
 pub const MIN_ROWS: usize = 2;
+/// Where the attachments, the text, its hint and the paperclip's icon start, from the card's
+/// edge (the footer's 12 px and the 6 px between a button's box and its icon; flaws 19 and 47).
+pub const TEXT_EDGE: f32 = 18.;
 /// The composer's widest (the timeline's content lane, `--chat-content-max-width`).
 pub const LANE: f32 = crate::thread::view::LANE;
 /// What the input says while it is empty: t3code's "Ask anything. @ files, $ skills, / commands"
@@ -120,13 +131,18 @@ pub const PLACEHOLDER: &str = "Ask anything. @ files, / commands";
 /// The file dialog of the paperclip, behind a seam so a test answers without a window: it gives
 /// the paths picked (`None`: cancelled).
 pub type FilePicker = Rc<dyn Fn(&mut App) -> Task<Option<Vec<PathBuf>>>>;
-/// The narrowest the model chip gets: its icon (the name is shown from [`LABEL_MIN`] of room).
-pub const MODEL_FLOOR: f32 = 32.;
-/// The narrowest the mode chip gets: its icon alone.
-pub const MODE_FLOOR: f32 = 32.;
+/// What a chip has beside its label: its padding, its icon and the gap after that.
+const CHIP_REST: f32 = 38.;
+/// The room a model's short name keeps in the narrowest footer, before the mode's name: a longer
+/// one is cut in the middle there and still says which model it is (flaw 51: "...odel" does not).
+const MODEL_FLOOR: f32 = 112.;
+/// The narrowest the agent's chip gets: its icon alone.
+const AGENT_FLOOR: f32 = 32.;
 /// The least room a footer chip's label is shown in (about four letters and the ellipsis);
 /// with less, the chip is its icon.
 pub const LABEL_MIN: f32 = 36.;
+/// The permissions menu's width.
+const MODES_WIDTH: f32 = 288.;
 /// The model picker's size.
 const PICKER_WIDTH: f32 = 560.;
 const PICKER_HEIGHT: f32 = 340.;
@@ -134,8 +150,18 @@ const PICKER_HEIGHT: f32 = 340.;
 const PICKER_LEAST: f32 = 180.;
 /// A subagent's picker, which has no efforts beside the models.
 const CHILD_PICKER_WIDTH: f32 = 380.;
-/// A model's row in the picker.
+/// A model's row in the picker, and a heading between them.
 const MODEL_ROW: f32 = 32.;
+const MODEL_HEADING: f32 = 28.;
+/// The effort column's width, and in a picker narrower than [`PICKER_NARROW`], where the models'
+/// names need the room (flaw 51).
+const EFFORTS_WIDTH: f32 = 180.;
+const EFFORTS_NARROW: f32 = 128.;
+const PICKER_NARROW: f32 = 460.;
+/// The narrowest the thread's picker gets where the window has no room for [`PICKER_WIDTH`].
+const PICKER_NARROWEST: f32 = 360.;
+/// An id longer than this may not fit its row: the tooltip says it.
+const TIP_FROM: usize = 40;
 /// The rows left above the current model when the picker opens on it (CP11.9).
 const MODEL_ROWS_ABOVE: usize = 3;
 /// The models listed after a current one that is past the list's cut.
@@ -146,9 +172,9 @@ gpui_kit::actions!(
     [
         /// Escape in an open composer menu: close it.
         CloseMenu,
-        /// Left or Up in the permissions menu: the segment before.
+        /// Left or Up in the permissions menu: the row before.
         PrevMode,
-        /// Right or Down in the permissions menu: the segment after.
+        /// Right or Down in the permissions menu: the row after.
         NextMode,
         /// Up in the agent menu: the row before.
         PrevAgent,
@@ -159,7 +185,7 @@ gpui_kit::actions!(
 
 /// The key context of an open menu (active while the focus is inside it).
 pub const MENU_CONTEXT: &str = "ComposerMenu";
-/// The added key context of the permissions menu: the arrows go along its segments.
+/// The added key context of the permissions menu: the arrows go along its rows.
 const MODES_CONTEXT: &str = "ComposerModes";
 /// The added key context of the agent menu: the arrows go along its rows.
 const AGENTS_CONTEXT: &str = "ComposerAgents";
@@ -246,10 +272,8 @@ pub struct ComposerView {
     /// The menu that closed itself on a mouse-down outside it, and where that press went down:
     /// the click that the same press makes on the menu's chip must not open it again.
     closed_by_outside: Option<(Menu, Point<Pixels>)>,
-    /// The mode under the pointer, whose description the menu shows.
-    preview: Option<Mode>,
-    /// One focus handle per segment of the permissions menu (in [`Mode::ALL`]'s order): used
-    /// with the keyboard, the description follows the focused one.
+    /// One focus handle per row of the permissions menu (in [`Mode::ALL`]'s order), for the
+    /// arrows.
     mode_focus: [FocusHandle; Mode::ALL.len()],
     /// One focus handle per row of the agent menu ("No agent" first), and its scroll.
     agent_focus: Vec<FocusHandle>,
@@ -272,8 +296,21 @@ pub struct ComposerView {
     model_highlight: Option<(String, String)>,
     model_reveal: bool,
     model_scroll: ScrollHandle,
+    /// The favourites and recent picks as they were when the picker opened: a star or a pick moves
+    /// no row while it is open (the second click of a double click would take another model).
+    picker_memory: ModelMemory,
+    /// The picker's height while nothing is searched, kept for the searches.
+    picker_height_kept: Rc<Cell<Option<Pixels>>>,
+    /// The model chip's top right corner and the window's width, at the last frame: the thread's
+    /// picker is no wider than the window left of that, and no menu of the footer taller than what
+    /// is above it.
+    chip_corner: Rc<Cell<Option<(Point<Pixels>, Pixels)>>>,
+    /// The scroll of the permissions menu, which a low window cuts.
+    mode_scroll: ScrollHandle,
     /// The scroll of the panel's list of subagents (CP11.23).
     pub(super) models_scroll: ScrollHandle,
+    /// The scroll of a change that waits for approval.
+    pub(super) change_scroll: ScrollHandle,
     /// The question panel's body.
     pub(super) question_scroll: ScrollHandle,
     /// Where each of its rows' menu buttons starts in the window, as last drawn: how tall a menu
@@ -331,7 +368,10 @@ pub struct ComposerView {
     pub(super) of_child: bool,
     /// The keyboard on that one's round button, Send or Stop: a click puts it there.
     pub(super) button_focus: FocusHandle,
-    /// The window's height when that was last drawn: what waits there takes a share of it.
+    /// When a message of the thread's was last sent (the executor's clock): for
+    /// [`super::panel::KEY_GUARD`] a click on Stop, which stands where Send did, does nothing.
+    sent_at: Option<std::time::Instant>,
+    /// The window's height when it was last drawn: what waits takes a share of it.
     pub(super) window_height: f32,
     _subscriptions: Vec<Subscription>,
 }
@@ -369,7 +409,8 @@ impl ComposerView {
                 .auto_grow(least, most)
                 .submit_on_enter(true)
                 // A subagent's is drawn over the input: Kit's does not go on in a second line.
-                .placeholder(if of_child { "" } else { hint })
+                // Drawn by the composer, over the empty input.
+                .placeholder("")
         });
         let draft = draft.filter(|d| !d.text.is_empty());
         let seen_len = draft.as_ref().map_or(0, |d| d.text.len());
@@ -421,7 +462,6 @@ impl ComposerView {
             focus: cx.focus_handle(),
             menu: None,
             closed_by_outside: None,
-            preview: None,
             mode_focus: std::array::from_fn(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
             agent_focus: Vec::new(),
             agent_scroll: ScrollHandle::new(),
@@ -434,8 +474,13 @@ impl ComposerView {
             model_highlight: None,
             model_reveal: false,
             model_scroll: ScrollHandle::new(),
+            picker_memory: ModelMemory::default(),
+            picker_height_kept: Rc::default(),
+            chip_corner: Rc::default(),
+            mode_scroll: ScrollHandle::new(),
             models_scroll: ScrollHandle::new(),
             question_scroll: ScrollHandle::new(),
+            change_scroll: ScrollHandle::new(),
             models_tops: Rc::default(),
             pasting: None,
             seen_len,
@@ -459,6 +504,7 @@ impl ComposerView {
             keyboard: None,
             of_child,
             button_focus: cx.focus_handle(),
+            sent_at: None,
             window_height: 0.,
             _subscriptions: subscriptions,
         };
@@ -511,11 +557,6 @@ impl ComposerView {
     /// The open menu.
     pub fn open_menu(&self) -> Option<Menu> {
         self.menu
-    }
-
-    /// The mode the open permissions menu describes in `window`.
-    pub fn described(&self, window: &Window, cx: &App) -> Mode {
-        self.described_mode(self.model.read(cx).controls().mode, window)
     }
 
     /// What the input holds.
@@ -944,7 +985,7 @@ impl ComposerView {
             // Enter takes the highlighted model, as t3code's picker does.
             InputEvent::PressEnter { .. } => {
                 let matches = self.matches(cx);
-                if let Some(row) = matches.get(self.highlighted_model(&matches, cx)).cloned() {
+                if let Some((_, row)) = matches.get(self.highlighted_model(&matches, cx)).cloned() {
                     self.pick_model(&row.provider, &row.model, window, cx);
                 }
             }
@@ -994,6 +1035,7 @@ impl ComposerView {
                     self.set_text("", window, cx);
                 }
                 self.restore_stash(window, cx);
+                self.sent_at = Some(cx.background_executor().now());
                 // Send was clicked, and Stop takes its place: what is typed next is the next message.
                 if self.of_child && self.button_focus.is_focused(window) {
                     self.focus_input(window, cx);
@@ -1119,6 +1161,32 @@ impl ComposerView {
         self.model.update(cx, |m, cx| m.stop(cx));
     }
 
+    /// A click on the round button, Send or Stop.
+    fn round_clicked(&mut self, stop: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // A subagent's has the same two rules in its own places ([`super::child`]).
+        if self.of_child {
+            match stop {
+                true => self.stop(cx),
+                false => self.submit(false, window, cx),
+            }
+            return;
+        }
+        let now = cx.background_executor().now();
+        if stop {
+            // The second click of a double click on Send does not stop what the first started.
+            let just_sent =
+                |at| now.saturating_duration_since(at) < super::panel::KEY_GUARD;
+            if !self.sent_at.is_some_and(just_sent) {
+                self.stop(cx);
+            }
+        } else {
+            self.sent_at = Some(now);
+            self.submit(false, window, cx);
+        }
+        // The click took the keyboard: what is typed next is the next message.
+        self.focus_input(window, cx);
+    }
+
     // --- the menus ----------------------------------------------------------------------------
 
     /// A click on a menu's chip: opens the menu, or closes it when it is open. The open menu
@@ -1153,7 +1221,6 @@ impl ComposerView {
             return;
         }
         self.menu = Some(menu);
-        self.preview = None;
         if let Some(trigger) = &self.trigger {
             self.dismissed = Some(trigger.key());
         }
@@ -1161,13 +1228,20 @@ impl ComposerView {
             Menu::Model | Menu::ChildModel(_) => {
                 self.model_highlight = None;
                 self.model_reveal = true;
+                self.picker_height_kept.set(None);
                 self.model.update(cx, |m, cx| m.load_choices(cx));
+                self.picker_memory = self.model.read(cx).model_memory(cx);
                 self.search
                     .update(cx, |search, cx| search.set_value("", window, cx));
                 self.search
                     .update(cx, |search, cx| search.focus(window, cx));
             }
-            Menu::Mode => window.focus(&self.focus, cx),
+            Menu::Mode => {
+                let current = self.model.read(cx).controls().mode;
+                let at = Mode::ALL.iter().position(|&m| m == current).unwrap_or(0);
+                crate::design::scroll::reveal(&self.mode_scroll, at, Mode::ALL.len());
+                window.focus(&self.focus, cx)
+            }
             Menu::Agent => {
                 // Another program may have written or removed an agent since.
                 self.model.update(cx, |m, cx| m.refresh_agents(cx));
@@ -1189,7 +1263,6 @@ impl ComposerView {
     /// panel, for a menu of the panel's).
     pub fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(menu) = self.menu.take() {
-            self.preview = None;
             if menu.of_child() {
                 window.focus(&self.ask_focus, cx);
             } else {
@@ -1262,23 +1335,7 @@ impl ComposerView {
         self.close_menu(window, cx);
     }
 
-    /// The pointer came onto (`true`) or left a segment of the permissions menu. A fast pointer
-    /// reaches the next segment and leaves the last one in one move, and the two are told in
-    /// either order (the new segment first when it moves to the right): leaving only takes back
-    /// what the same segment set.
-    fn hover_mode(&mut self, mode: Mode, hovered: bool, cx: &mut Context<Self>) {
-        let next = match (hovered, self.preview) {
-            (true, _) => Some(mode),
-            (false, Some(shown)) if shown == mode => None,
-            (false, kept) => kept,
-        };
-        if self.preview != next {
-            self.preview = next;
-            cx.notify();
-        }
-    }
-
-    /// An arrow in the permissions menu: the focus moves `by` segments from the focused one
+    /// An arrow in the permissions menu: the focus moves `by` rows from the focused one
     /// (from the thread's mode when none is), round the ends.
     fn step_mode(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.model.read(cx).controls().mode;
@@ -1287,25 +1344,15 @@ impl ComposerView {
             .unwrap_or_else(|| Mode::ALL.iter().position(|&m| m == current).unwrap_or(0));
         let to = (from as isize + by).rem_euclid(Mode::ALL.len() as isize) as usize;
         window.focus(&self.mode_focus[to], cx);
+        crate::design::scroll::reveal(&self.mode_scroll, to, Mode::ALL.len());
         cx.notify();
     }
 
-    /// The focused segment of the permissions menu, as an index of [`Mode::ALL`].
+    /// The focused row of the permissions menu, as an index of [`Mode::ALL`].
     fn focused_mode(&self, window: &Window) -> Option<usize> {
         self.mode_focus
             .iter()
             .position(|handle| handle.is_focused(window))
-    }
-
-    /// The mode the permissions menu describes: the focused segment's while the keyboard is
-    /// used, else the one under the pointer, else the thread's.
-    fn described_mode(&self, current: Mode, window: &Window) -> Mode {
-        let focused = window
-            .last_input_was_keyboard()
-            .then(|| self.focused_mode(window))
-            .flatten()
-            .map(|at| Mode::ALL[at]);
-        focused.or(self.preview).unwrap_or(current)
     }
 
     pub(super) fn close_by_outside_click(
@@ -1320,7 +1367,6 @@ impl ComposerView {
         }
         if let Some(menu) = self.menu.take() {
             self.closed_by_outside = Some((menu, down.position));
-            self.preview = None;
             // The search box that had the keyboard is gone with the menu.
             if menu.of_child() {
                 window.focus(&self.ask_focus, cx);
@@ -1340,8 +1386,9 @@ impl ComposerView {
         (controls.provider.clone(), controls.model.clone())
     }
 
-    /// The models matching the search.
-    fn matches(&self, cx: &App) -> Vec<ModelEntry> {
+    /// The models matching the search, as the list shows them, each with the heading it stands
+    /// under: favourites, recent picks, then the providers ([`ModelMemory::arrange`]).
+    fn matches(&self, cx: &App) -> Vec<(String, ModelEntry)> {
         let model = self.model.read(cx);
         let Choices::Ready(choices) = model.choices() else {
             return Vec::new();
@@ -1349,25 +1396,26 @@ impl ComposerView {
         let (provider, id) = self.picker_current(cx);
         let query = self.search.read(cx).value().to_string();
         let found = choices.filter(&query);
+        let arranged = self.picker_memory.arrange(&found);
         // The list is cut at `MODELS_SHOWN`, but never at or before the current model: the picker
         // opens on it, with the models after it a Down away.
-        let current = found
+        let current = arranged
             .iter()
-            .position(|e| e.provider == provider && e.model == id);
-        found
+            .position(|(_, e)| e.provider == provider && e.model == id);
+        arranged
             .into_iter()
             .take(MODELS_SHOWN.max(current.map_or(0, |at| at + 1 + MODELS_AFTER)))
-            .cloned()
+            .map(|(heading, entry)| (heading, entry.clone()))
             .collect()
     }
 
     /// The picker's highlighted row, which Enter takes: the one the arrows or the pointer chose,
     /// else the current model's while nothing is searched, else the first.
-    fn highlighted_model(&self, matches: &[ModelEntry], cx: &App) -> usize {
+    fn highlighted_model(&self, matches: &[(String, ModelEntry)], cx: &App) -> usize {
         let row_of = |provider: &str, model: &str| {
             matches
                 .iter()
-                .position(|e| e.provider == provider && e.model == model)
+                .position(|(_, e)| e.provider == provider && e.model == model)
         };
         if let Some((provider, model)) = &self.model_highlight
             && let Some(row) = row_of(provider, model)
@@ -1389,8 +1437,12 @@ impl ComposerView {
         }
         let from = self.highlighted_model(&matches, cx) as isize;
         let to = (from + by).rem_euclid(matches.len() as isize) as usize;
-        self.model_highlight = Some((matches[to].provider.clone(), matches[to].model.clone()));
-        crate::design::scroll::reveal(&self.model_scroll, to, matches.len());
+        let entry = &matches[to].1;
+        self.model_highlight = Some((entry.provider.clone(), entry.model.clone()));
+        // The list's children are the rows and the headings between them.
+        let child = to + headings_before(&matches, to + 1);
+        let children = matches.len() + headings_before(&matches, matches.len());
+        crate::design::scroll::reveal(&self.model_scroll, if to == 0 { 0 } else { child }, children);
         cx.notify();
     }
 
@@ -1415,7 +1467,8 @@ impl ComposerView {
             return;
         }
         let row = self.highlighted_model(&matches, cx);
-        let above = row.saturating_sub(MODEL_ROWS_ABOVE) as f32 * MODEL_ROW;
+        let first = row.saturating_sub(MODEL_ROWS_ABOVE);
+        let above = first as f32 * MODEL_ROW + headings_before(&matches, first) as f32 * MODEL_HEADING;
         self.model_scroll
             .set_offset(gpui_kit::point(px(0.), px(-above)));
         self.model_reveal = false;
@@ -1432,6 +1485,8 @@ impl ComposerView {
     ) {
         // A subagent's row has its effort in a menu of its own: this one is done.
         if let Some(Menu::ChildModel(row)) = self.menu {
+            self.model
+                .update(cx, |m, cx| m.used_model(provider, model, cx));
             self.nav.set_model(row, provider, model);
             self.keep_picks(cx);
             self.close_menu(window, cx);
@@ -1535,6 +1590,7 @@ impl Render for ComposerView {
         if self.of_child {
             return self.child_card(window, cx);
         }
+        self.window_height = f32::from(window.viewport_size().height);
         let (palette, dark) = {
             let theme = cx.design_theme();
             (theme.palette, theme.appearance.is_dark())
@@ -1594,12 +1650,16 @@ impl Render for ComposerView {
             .child(
                 div()
                     .id("composer-body")
-                    .px(px(16.))
+                    .px(px(TEXT_EDGE) - KitSize::Medium.input_px())
                     .pt(px(16.))
                     .pb(px(8.))
                     .text_size(text::SM.size())
                     .text_color(palette.foreground.hsla())
-                    .children(strip)
+                    // The attachments start where the text does (flaw 47), and the button that
+                    // removes a file stands over Send.
+                    .children(strip.map(|strip| {
+                        div().pl(KitSize::Medium.input_px()).pr(px(10.)).child(strip)
+                    }))
                     .child(input),
             )
             .children(copy)
@@ -1714,6 +1774,26 @@ impl ComposerView {
             .capture_action(cx.listener(|this, _: &Copy, _, cx| this.copy_chips(cx)))
             .capture_action(cx.listener(|this, _: &Cut, _, cx| this.copy_chips(cx)))
             .field_menu(&self.input)
+            // The hint of an empty input, before it so that a click there is the input's. Kit's
+            // placeholder cut it mid-word without an ellipsis (flaw 20). A subagent's wraps, and
+            // its card draws it ([`super::child`]).
+            .when(!self.of_child && self.input.read(cx).value().is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("input-hint")
+                        .absolute()
+                        // Where the input has its text: inside Kit's own padding.
+                        .top(KitSize::Medium.input_py())
+                        .left(KitSize::Medium.input_px())
+                        .right(KitSize::Medium.input_px())
+                        .truncate()
+                        .text_size(size.size())
+                        .line_height(size.line_height())
+                        .text_color(palette.placeholder.hsla())
+                        .child(self.input_hint)
+                        .probe_text(self.input_hint),
+                )
+            })
             .child(
                 Textarea::new(&self.input)
                     // Kit's own `text_sm` would hold it at 14 px, whatever the conversation's size.
@@ -1768,7 +1848,9 @@ impl ComposerView {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .px(px(16.))
+                // From where the text starts to where Send ends.
+                .pl(px(TEXT_EDGE))
+                .pr(px(12.))
                 .pb(px(8.))
                 .child(
                     div()
@@ -1776,6 +1858,8 @@ impl ComposerView {
                         .items_center()
                         .justify_between()
                         .gap(px(8.))
+                        // The button's words end with the bar.
+                        .mr(px(-8.))
                         .child(
                             div()
                                 .id("composer-copy-text")
@@ -1933,13 +2017,7 @@ impl ComposerView {
                         crate::design::tooltip::view(tip_view.clone(), None, window, cx)
                     })
                     .on_click(move |_, window, cx| {
-                        view.update(cx, |this, cx| {
-                            if stop {
-                                this.stop(cx)
-                            } else {
-                                this.submit(false, window, cx)
-                            }
-                        });
+                        view.update(cx, |this, cx| this.round_clicked(stop, window, cx));
                     })
                     .child(match does {
                         Primary::Send(glyph) => Icon::new(glyph)
@@ -2149,12 +2227,14 @@ impl ComposerView {
                 div()
                     .id(ElementId::Name(format!("queued-{ix}").into()))
                     .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(8.))
+                    .flex_col()
+                    .items_end()
+                    .gap(px(2.))
                     .w_full()
-                    .child(controls)
+                    // Under the message, at its right edge: every row's buttons stand in one
+                    // column, whatever the message's length (flaw 49).
                     .child(bubble)
+                    .child(controls)
                     .probe(),
             );
         }
@@ -2219,7 +2299,7 @@ impl ComposerView {
         let chip = chip(
             "mode-chip",
             mode_icon(controls.mode),
-            controls.mode.label().into(),
+            ChipLabel::Text(controls.mode.label().into()),
             open,
             format!(
                 "Permissions: {}. {}",
@@ -2238,70 +2318,100 @@ impl ComposerView {
             .relative()
             .flex()
             // In a narrow footer the model chip gives way first (to its floor); only in a
-            // footer narrower still does the mode's name, down to its icon (the tooltip names
-            // it), so the send button never leaves the card.
-            .min_w(px(MODE_FLOOR))
-            .flex_shrink(0.001)
+            // footer narrower still does a long mode name, down to a few letters (the tooltip
+            // has it whole). A short one stays: it says what may run without asking.
+            .min_w(chip_floor(controls.mode.label(), CHIP_REST + LABEL_MIN, window))
+            .flex_shrink(1.)
             .child(chip)
             .when(open, |d| {
-                d.child(self.mode_panel(controls.mode, palette, window, cx))
+                d.child(self.mode_panel(controls.mode, palette, cx))
             })
             .into_any_element()
     }
 
-    fn mode_panel(
-        &self,
-        current: Mode,
-        palette: &Palette,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let shown = self.described_mode(current, window);
+    /// The permission modes, each with its sign, its name and what it asks (flaw 50: five signs
+    /// in a row named only the chosen one).
+    fn mode_panel(&self, current: Mode, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut handles = self.mode_focus.iter();
-        let segments = Mode::ALL.map(|mode| {
+        let rows = Mode::ALL.map(|mode| {
             let focus = handles.next().expect("one handle per mode");
             let view = cx.entity();
-            let hover = cx.entity();
             let selected = mode == current;
             div()
                 .id(ElementId::Name(format!("mode-option-{}", mode.id()).into()))
                 .control(
                     gpui_kit::Role::MenuItem,
-                    format!("Mode: {}", mode.label()),
+                    format!("Mode: {}. {}", mode.label(), mode.description()),
                     palette.ring.hsla(),
                 )
                 .track_focus(focus)
                 .aria_selected(selected)
                 .flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .h(px(24.))
+                .flex_shrink_0()
+                .items_start()
+                .gap(px(8.))
+                .px(px(8.))
+                .py(px(6.))
                 .cursor_pointer()
-                .rounded(radius::MD)
-                .text_color(if selected {
-                    palette.foreground.hsla()
-                } else {
-                    palette.muted_foreground.hsla()
-                })
-                .when(selected, |d| d.bg(palette.chosen.hsla()))
-                .when(!selected, |d| {
-                    d.hover(|s| {
-                        s.bg(palette.accent.hsla())
-                            .text_color(palette.foreground.hsla())
-                    })
-                })
-                .on_hover(move |hovered, _, cx| {
-                    let hovered = *hovered;
-                    hover.update(cx, |this, cx| this.hover_mode(mode, hovered, cx));
-                })
+                .rounded(menu::LIST.row_radius())
+                .hover(|s| s.bg(palette.accent.hsla()))
                 .on_click(move |_, window, cx| {
                     view.update(cx, |this, cx| this.pick_mode(mode, window, cx))
                 })
-                .child(icon(mode_icon(mode)).with_size(KitSize::Size(px(14.))))
+                .child(
+                    // The sign on the name's line.
+                    div()
+                        .flex_shrink_0()
+                        .h(text::SM.line_height())
+                        .flex()
+                        .items_center()
+                        .child(
+                            icon(mode_icon(mode))
+                                .with_size(KitSize::Size(px(14.)))
+                                .text_color(palette.muted_foreground.hsla()),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .id("mode-name")
+                                .weight_medium()
+                                .text_size(text::SM.size())
+                                .line_height(text::SM.line_height())
+                                .child(mode.label())
+                                .probe_text(mode.label()),
+                        )
+                        .child(
+                            div()
+                                .id("mode-description")
+                                .text_size(text::XS.size())
+                                .line_height(text::XS.line_height())
+                                .text_color(palette.muted_foreground.hsla())
+                                .child(mode.description())
+                                .probe(),
+                        ),
+                )
+                .child(
+                    // The chosen mode's check; its room is kept on every row.
+                    div()
+                        .flex_shrink_0()
+                        .w(px(14.))
+                        .h(text::SM.line_height())
+                        .flex()
+                        .items_center()
+                        .when(selected, |d| {
+                            d.child(icon(IconName::Check).with_size(KitSize::Size(px(14.))))
+                        }),
+                )
                 .probe()
         });
         let out = cx.entity();
+        let surface = palette.panel_surface.over(palette.background).hsla();
         div()
             .id("mode-panel")
             .key_context(format!("{MENU_CONTEXT} {MODES_CONTEXT}").as_str())
@@ -2317,13 +2427,12 @@ impl ComposerView {
             .bottom(relative(1.))
             .left_0()
             .mb(px(8.))
-            .w(px(288.))
+            .w(px(MODES_WIDTH))
+            .max_h(self.room_above())
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .px(px(8.))
-            .py(px(6.))
-            .rounded(radius::XL)
+            .p(menu::LIST.inset)
+            .rounded(menu::LIST.radius)
             .border_1()
             // t3code's popovers are `dropdown-glass` (the panel tokens), not `--border`.
             .border_color(palette.panel_edge.hsla())
@@ -2331,6 +2440,8 @@ impl ComposerView {
             .text_color(palette.popover_foreground.hsla())
             .child(
                 div()
+                    .px(px(8.))
+                    .py(px(4.))
                     .text_size(text::XS.size())
                     .weight_medium()
                     .text_color(palette.muted_foreground.hsla())
@@ -2338,41 +2449,26 @@ impl ComposerView {
             )
             .child(
                 div()
-                    .id("mode-options")
-                    .flex()
-                    .p(px(2.))
-                    .rounded(radius::LG)
-                    .bg(palette.input.hsla().opacity(0.4))
-                    .children(segments),
-            )
-            .child(
-                div()
+                    .relative()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
+                    .min_h_0()
                     .child(
                         div()
-                            .id("mode-name")
-                            .weight_medium()
-                            .text_size(text::SM.size())
-                            .text_color(if shown == current {
-                                palette.foreground.hsla()
-                            } else {
-                                palette.muted_foreground.hsla()
-                            })
-                            .child(shown.label())
-                            .probe_text(shown.label()),
-                    )
-                    .child(
-                        div()
-                            .id("mode-description")
-                            .min_h(px(32.))
-                            .text_size(text::XS.size())
-                            .line_height(px(16.))
-                            .text_color(palette.muted_foreground.hsla())
-                            .child(shown.description())
+                            .id("mode-rows")
+                            .flex()
+                            .flex_col()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.mode_scroll)
+                            .children(rows)
                             .probe(),
-                    ),
+                    )
+                    .child(crate::design::scroll::edges(
+                        &self.mode_scroll,
+                        surface,
+                        menu::LIST.row_radius(),
+                    )),
             )
             .probe()
             .into_any_element()
@@ -2402,7 +2498,7 @@ impl ComposerView {
         let chip = chip(
             "agent-chip",
             IconName::Users,
-            label.into(),
+            ChipLabel::Text(label.into()),
             open,
             tip,
             palette,
@@ -2416,9 +2512,10 @@ impl ComposerView {
             div()
                 .id("agent-menu")
                 .flex()
-                // Gives way before the model chip does, down to its icon.
-                .min_w(px(MODE_FLOOR))
-                .flex_shrink(0.5)
+                // Gives way after the model's effort and provider and before the mode, down to
+                // its icon.
+                .min_w(px(AGENT_FLOOR))
+                .flex_shrink(64.)
                 .child(chip)
                 .into_any_element(),
         )
@@ -2573,25 +2670,47 @@ impl ComposerView {
         &self,
         controls: &super::data::Controls,
         palette: &Palette,
-        _window: &mut Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.menu == Some(Menu::Model);
         let view = cx.entity();
-        let label = controls.chip_name();
+        // The endpoint's readable name where it gives one; the id is in the tooltip then.
+        let title = match controls.model.is_empty() {
+            true => controls.model_label(),
+            false => self
+                .model
+                .read(cx)
+                .model_title(&controls.provider, &controls.model),
+        };
+        let effort = controls.effort_text();
+        let effort = effort.trim().to_string();
+        let mut said = title.clone();
+        if !controls.model.is_empty() && title != controls.model {
+            said = format!("{said} ({})", controls.model);
+        }
+        if !effort.is_empty() {
+            said = format!("{said}, {effort}");
+        }
+        if !controls.provider_name.is_empty() {
+            said = format!("{}, {said}", controls.provider_name);
+        }
+        // A new thread's agent chip needs its icon's room too.
+        let most = match self.model.read(cx).agents().is_empty() {
+            true => MODEL_FLOOR,
+            false => CHIP_REST + LABEL_MIN,
+        };
+        let floor = chip_floor(short_model(&title), most, window);
         let chip = chip(
             "model-chip",
             IconName::Brain,
-            controls.chip_label().into(),
-            open,
-            if controls.provider_name.is_empty() {
-                format!("{label}: model and reasoning effort")
-            } else {
-                format!(
-                    "{}, {label}: model and reasoning effort",
-                    controls.provider_name
-                )
+            ChipLabel::Model {
+                short: short_model(&title).to_string(),
+                full: title,
+                effort,
             },
+            open,
+            format!("{said}: model and reasoning effort"),
             palette,
             move |event, window, cx| {
                 view.update(cx, |this, cx| {
@@ -2603,23 +2722,42 @@ impl ComposerView {
             .id("model-menu")
             .relative()
             .flex()
-            // It shrinks first (the long names are models'): its name is cut, then, with less
-            // than `LABEL_MIN` for it, hidden (the icon stays; the tooltip names the model);
-            // only then does the mode chip shrink.
-            .min_w(px(MODEL_FLOOR))
-            .flex_shrink(64.)
+            // It shrinks first (the long names are models'), down to its short name; then the
+            // agent's and the mode's names give way (flaw 51).
+            .min_w(floor)
+            // Not a fraction for the others: factors that add up to less than 1 shrink too little.
+            .flex_shrink(4096.)
             .child(chip)
+            .child({
+                let corner = self.chip_corner.clone();
+                canvas(
+                    move |bounds, window, _| {
+                        corner.set(Some((bounds.top_right(), window.viewport_size().width)))
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full()
+            })
             .when(open, |d| {
                 d.child(self.model_panel(Some(controls), palette, cx))
             })
             .into_any_element()
     }
 
+    /// How tall a menu of the footer may be: what is between its chip and the title bar.
+    fn room_above(&self) -> Pixels {
+        let taken = 8. + super::models::MENU_MARGIN + crate::titlebar::HEIGHT;
+        self.chip_corner
+            .get()
+            .map_or(px(PICKER_HEIGHT), |(corner, _)| (corner.y - px(taken)).max(px(PICKER_LEAST)))
+    }
+
     /// The picker's height; a subagent's is as tall as the room above its button (its goal and its
     /// button stay in sight), but for a window too short for a list.
     fn picker_height(&self) -> Pixels {
         let Some(Menu::ChildModel(row)) = self.menu else {
-            return px(PICKER_HEIGHT);
+            return self.room_above().min(px(PICKER_HEIGHT));
         };
         let top = self.models_tops.borrow().get(&row).copied();
         top.map_or(px(PICKER_HEIGHT), |top| {
@@ -2645,74 +2783,49 @@ impl ComposerView {
             Choices::Ready(_) if matches.is_empty() => Some("No model matches.".to_string()),
             Choices::Ready(_) => None,
         };
+        let listed = matches!(self.model.read(cx).choices(), Choices::Ready(_));
         let current = self.picker_current(cx);
         let highlight = self.highlighted_model(&matches, cx);
-        let rows = matches
-            .into_iter()
-            .enumerate()
-            .map(|(ix, entry)| {
-                // The id is what a pick sends; the name is what is read.
-                let ModelEntry {
-                    provider,
-                    provider_name,
-                    model,
-                } = entry;
-                let selected = (provider.clone(), model.clone()) == current;
-                let view = cx.entity();
-                let (pick_provider, pick_model) = (provider.clone(), model.clone());
-                let hovered = (provider.clone(), model.clone());
-                div()
-                    .id(ElementId::Name(format!("model-option-{ix}").into()))
-                    .control(
-                        gpui_kit::Role::MenuItem,
-                        format!("{model}, {provider_name}"),
-                        palette.ring.hsla(),
-                    )
-                    .aria_selected(selected)
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .h(px(MODEL_ROW))
-                    .px(px(12.))
-                    .flex_shrink_0()
-                    .rounded(menu::LIST.row_radius())
-                    .cursor_pointer()
-                    .text_size(text::SM.size())
-                    .text_color(palette.foreground.hsla())
-                    // One lit row: the arrows' and the pointer's (a moved pointer's only, so a
-                    // list scrolled by the keys does not hand it to the row passing under).
-                    .when(ix == highlight, |d| d.bg(palette.accent.hsla()))
-                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                        if this.model_highlight.as_ref() != Some(&hovered) {
-                            this.model_highlight = Some(hovered.clone());
-                            cx.notify();
-                        }
-                    }))
-                    .on_click(move |_, window, cx| {
-                        view.update(cx, |this, cx| {
-                            this.pick_model(&pick_provider, &pick_model, window, cx)
-                        })
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .weight_medium()
-                            .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(SharedString::from(model)),
-                    )
-                    .child(
-                        div()
-                            .text_size(text::XXS2.size())
-                            .text_color(palette.muted_foreground.hsla())
-                            .child(SharedString::from(provider_name)),
-                    )
-                    .when(selected, |d| {
-                        d.child(icon(IconName::Check).with_size(KitSize::Size(px(14.))))
-                    })
-                    .probe()
-            });
+        let memory = self.model.read(cx).model_memory(cx);
+        // The thread's picker ends where its chip does and is as wide as the room to the left
+        // allows. A card with less than the narrowest picker there puts it further right.
+        let margin = px(super::models::MENU_MARGIN);
+        let (width, over) = match (controls, self.chip_corner.get()) {
+            (Some(_), Some((corner, window))) => {
+                let least = px(PICKER_NARROWEST).min(window - margin - margin);
+                let room = corner.x - margin;
+                let width = room.min(px(PICKER_WIDTH)).max(least);
+                (width, (width - room).max(px(0.)))
+            }
+            (Some(_), None) => (px(PICKER_WIDTH), px(0.)),
+            (None, _) => (px(CHILD_PICKER_WIDTH), px(0.)),
+        };
+        let narrow = width < px(PICKER_NARROW);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut last: Option<String> = None;
+        let titles: Vec<String> =
+            matches.iter().map(|(_, entry)| entry.row_title().to_string()).collect();
+        for (ix, (heading, entry)) in matches.into_iter().enumerate() {
+            if last.as_ref() != Some(&heading) {
+                rows.push(model_heading(rows.len(), &heading, palette));
+                last = Some(heading.clone());
+            }
+            // Under "Favourites" and "Recent" a row says whose the model is; in a narrow picker
+            // only where another endpoint has one of the same name.
+            let kept = heading == FAVOURITES || heading == RECENT;
+            let twin = titles.iter().filter(|title| *title == entry.row_title()).count() > 1;
+            let provider = (kept && (twin || !narrow)).then(|| entry.provider_name.clone());
+            rows.push(self.model_row(
+                ix,
+                entry,
+                provider,
+                &current,
+                ix == highlight,
+                &memory,
+                palette,
+                cx,
+            ));
+        }
         let picked = match controls {
             Some(controls) if !controls.effort.is_empty() => controls.effort.as_str(),
             _ => super::data::DEFAULT_EFFORT,
@@ -2728,6 +2841,7 @@ impl ComposerView {
                 .items_center()
                 .justify_between()
                 .h(px(32.))
+                .flex_shrink_0()
                 .px(px(12.))
                 .rounded(menu::LIST.row_radius())
                 .cursor_pointer()
@@ -2745,6 +2859,12 @@ impl ComposerView {
                 .probe()
         }));
         let out = cx.entity();
+        // While something is searched the panel keeps the height it had, so that the search box
+        // does not move under the hands.
+        let searching = !self.search.read(cx).value().is_empty();
+        let kept = self.picker_height_kept.clone();
+        let height = kept.get().filter(|_| searching);
+        let surface = palette.panel_surface.over(palette.background).hsla();
         div()
             .id("model-panel")
             .key_context(MENU_CONTEXT)
@@ -2754,15 +2874,13 @@ impl ComposerView {
             })
             .occlude()
             .when(controls.is_some(), |d| {
-                d.absolute().bottom(relative(1.)).right_0().mb(px(8.))
+                d.absolute().bottom(relative(1.)).right(-over).mb(px(8.))
             })
             .flex()
-            .w(px(if controls.is_some() {
-                PICKER_WIDTH
-            } else {
-                CHILD_PICKER_WIDTH
-            }))
-            .h(self.picker_height())
+            .w(width)
+            // As tall as its rows, to a limit: a list of a few models leaves no empty half.
+            .max_h(self.picker_height())
+            .when_some(height, |d, height| d.h(height))
             .overflow_hidden()
             .rounded(menu::LIST.radius)
             .border_1()
@@ -2770,12 +2888,23 @@ impl ComposerView {
             .border_color(palette.panel_edge.hsla())
             .bg(palette.panel_surface.over(palette.background).hsla())
             .text_color(palette.popover_foreground.hsla())
+            .when(!searching && listed, |d| {
+                d.child(
+                    canvas(
+                        move |bounds, _, _| kept.set(Some(bounds.size.height + px(2.))),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+            })
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_w_0()
+                    .min_h_0()
                     .child(
                         div()
                             .id("model-search")
@@ -2800,10 +2929,19 @@ impl ComposerView {
                     )
                     .child(
                         div()
+                            .relative()
+                            .flex()
+                            .flex_col()
+                            .flex_grow(1.)
+                            .flex_shrink(1.)
+                            .min_h_0()
+                            .child(
+                        div()
                             .id("model-list")
                             .flex()
                             .flex_col()
-                            .flex_1()
+                            .flex_grow(1.)
+                            .flex_shrink(1.)
                             .min_h_0()
                             .p(menu::LIST.inset)
                             .overflow_y_scroll()
@@ -2821,6 +2959,12 @@ impl ComposerView {
                                 )
                             })
                             .probe(),
+                            )
+                            .child(crate::design::scroll::edges(
+                                &self.model_scroll,
+                                surface,
+                                menu::LIST.radius,
+                            )),
                     ),
             )
             .children(efforts.map(|efforts| {
@@ -2828,8 +2972,9 @@ impl ComposerView {
                     .id("effort-list")
                     .flex()
                     .flex_col()
-                    .w(px(180.))
+                    .w(px(if narrow { EFFORTS_NARROW } else { EFFORTS_WIDTH }))
                     .flex_shrink_0()
+                    .overflow_y_scroll()
                     .p(menu::LIST.inset)
                     .border_l_1()
                     .border_color(palette.border.hsla())
@@ -2839,11 +2984,182 @@ impl ComposerView {
                             .py(px(8.))
                             .text_size(text::XS.size())
                             .text_color(palette.muted_foreground.hsla())
-                            .child(format!("Reasoning effort: {}", effort_label(picked))),
+                            // The check below says which it is.
+                            .child(match narrow {
+                                true => "Effort".to_string(),
+                                false => format!("Reasoning effort: {}", effort_label(picked)),
+                            }),
                     )
                     .children(efforts)
                     .probe()
             }))
+            .probe()
+            .into_any_element()
+    }
+}
+
+/// How many headings stand before row `end` of a list arranged by heading.
+fn headings_before(rows: &[(String, ModelEntry)], end: usize) -> usize {
+    let end = end.min(rows.len());
+    (0..end)
+        .filter(|&i| i == 0 || rows[i - 1].0 != rows[i].0)
+        .count()
+}
+
+/// A heading over a part of the model list: "Favourites", "Recent" or a provider's name.
+fn model_heading(at: usize, heading: &str, palette: &Palette) -> AnyElement {
+    let heading = SharedString::from(heading.to_string());
+    div()
+        .id(ElementId::Name(format!("model-heading-{at}").into()))
+        .named(gpui_kit::Role::Label, heading.clone())
+        .flex()
+        .items_center()
+        .h(px(MODEL_HEADING))
+        .flex_shrink_0()
+        .px(px(12.))
+        .text_size(text::XS.size())
+        .text_color(palette.muted_foreground.hsla())
+        .child(div().truncate().child(heading.clone()))
+        .probe_text(heading)
+        .into_any_element()
+}
+
+impl ComposerView {
+    /// A model's row: its readable name (the id in the tooltip), a check on the one in use and
+    /// its star.
+    #[allow(clippy::too_many_arguments)]
+    fn model_row(
+        &self,
+        ix: usize,
+        entry: ModelEntry,
+        beside: Option<String>,
+        current: &(String, String),
+        lit: bool,
+        memory: &ModelMemory,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let title: SharedString = entry.row_title().to_string().into();
+        let ModelEntry {
+            provider,
+            provider_name,
+            model,
+            name,
+        } = entry;
+        let selected = (provider.clone(), model.clone()) == *current;
+        let starred = memory.is_favourite(&provider, &model);
+        let view = cx.entity();
+        let (pick_provider, pick_model) = (provider.clone(), model.clone());
+        let (star_provider, star_model) = (provider.clone(), model.clone());
+        let hovered = (provider.clone(), model.clone());
+        // The id is what a pick sends; said in full where the row may not show it.
+        let tip: Option<SharedString> = (name.is_some() || title.as_ref() != model || model.chars().count() > TIP_FROM)
+            .then(|| SharedString::from(model.clone()));
+        let star_label = match starred {
+            true => "Remove from favourites",
+            false => "Add to favourites",
+        };
+        let star = (starred || lit).then(|| {
+            let view = cx.entity();
+            let button = Button::icon_only(
+                ElementId::Name(format!("model-star-{ix}").into()),
+                if starred {
+                    IconName::StarFill
+                } else {
+                    IconName::Star
+                },
+            )
+            .tooltip(star_label)
+            .variant(Variant::GhostMuted)
+            .size(Size::Xs)
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                view.update(cx, |this, cx| {
+                    this.model.update(cx, |m, cx| {
+                        m.toggle_favourite(&star_provider, &star_model, cx)
+                    });
+                    // The click took the keyboard: the arrows, Enter and Esc stay the list's.
+                    this.search.update(cx, |search, cx| search.focus(window, cx));
+                    cx.notify();
+                });
+            });
+            match starred {
+                true => button.tint(palette.warning_foreground),
+                false => button,
+            }
+        });
+        div()
+            .id(ElementId::Name(format!("model-option-{ix}").into()))
+            .control(
+                gpui_kit::Role::MenuItem,
+                format!("{title}, {provider_name}"),
+                palette.ring.hsla(),
+            )
+            .aria_selected(selected)
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(MODEL_ROW))
+            .pl(px(12.))
+            .pr(px(4.))
+            .flex_shrink_0()
+            .rounded(menu::LIST.row_radius())
+            .cursor_pointer()
+            .text_size(text::SM.size())
+            .text_color(palette.foreground.hsla())
+            // One lit row: the arrows' and the pointer's (a moved pointer's only, so a
+            // list scrolled by the keys does not hand it to the row passing under).
+            .when(lit, |d| d.bg(palette.accent.hsla()))
+            .when_some(tip, |d, tip| {
+                d.tip(move |window, cx| crate::design::tooltip::view(tip.clone(), None, window, cx))
+            })
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.model_highlight.as_ref() != Some(&hovered) {
+                    this.model_highlight = Some(hovered.clone());
+                    cx.notify();
+                }
+            }))
+            .on_click(move |_, window, cx| {
+                view.update(cx, |this, cx| {
+                    this.pick_model(&pick_provider, &pick_model, window, cx)
+                })
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .weight_medium()
+                    .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    // With little room the provider's part goes first, never the end (flaw 51).
+                    .child(ModelName::new(
+                        title.clone(),
+                        short_model(&title).to_string(),
+                        "",
+                        palette.muted_foreground.hsla(),
+                    )),
+            )
+            .children(beside.map(|provider| {
+                let provider = SharedString::from(provider);
+                div()
+                    .id(ElementId::Name(format!("model-provider-{ix}").into()))
+                    .flex_shrink_0()
+                    .max_w(px(96.))
+                    .truncate()
+                    .text_size(text::XS.size())
+                    .text_color(palette.muted_foreground.hsla())
+                    .child(provider.clone())
+                    .probe_text(provider)
+            }))
+            .when(selected, |d| {
+                d.child(
+                    div()
+                        .flex_shrink_0()
+                        .child(icon(IconName::Check).with_size(KitSize::Size(px(14.)))),
+                )
+            })
+            // Its room is kept on every row, so that names are cut at one place.
+            .child(div().flex_shrink_0().w(Size::Xs.height()).children(star))
             .probe()
             .into_any_element()
     }
@@ -2883,26 +3199,67 @@ pub fn hero(
         .into_any_element()
 }
 
-/// A footer chip (t3code's `ComposerControl`, 28 px, muted until hovered): an icon and a label
-/// that is cut with an ellipsis when the footer is narrow (a long model name must not push the
-/// send button out of the card). With less than [`LABEL_MIN`] for the label, the label goes and
-/// the chip is its icon (the tooltip names it), so a narrow footer never shows a lone `o...`.
+/// The narrowest a footer chip of the label `short` gets: whole, or `most` for a longer one.
+fn chip_floor(short: &str, most: f32, window: &Window) -> Pixels {
+    let mut run = window.text_style().to_run(short.len());
+    run.font.weight = FontWeight::MEDIUM;
+    let size = text::SM.size();
+    let line = window.text_system().shape_line(short.to_string().into(), size, &[run], None);
+    (line.width() + px(CHIP_REST)).ceil().min(px(most))
+}
+
+/// What a footer chip says.
+enum ChipLabel {
+    /// Cut with an ellipsis at its end.
+    Text(SharedString),
+    /// A model and its effort ([`ModelName`]: the provider's part is cut first).
+    Model {
+        full: String,
+        short: String,
+        effort: String,
+    },
+}
+
+/// A footer chip (t3code's `ComposerControl`, 28 px, `text-foreground/80` with a muted icon): an
+/// icon and a label that is cut when the footer is narrow (a long model name must not push the
+/// send button out of the card). With less than [`LABEL_MIN`] for the label, or than the whole of
+/// a shorter one, the label goes and the chip is its icon (the tooltip names it), so a narrow
+/// footer never shows a lone `o...`.
 fn chip(
     id: &'static str,
     glyph: IconName,
-    label: SharedString,
+    label: ChipLabel,
     selected: bool,
     tooltip: String,
     palette: &Palette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let (fg, hover_bg, hover_fg) = (
+    let (fg, muted, hover_bg, hover_fg) = (
+        palette.foreground.hsla().opacity(0.8),
         palette.muted_foreground.hsla(),
         palette.accent.hsla(),
         palette.foreground.hsla(),
     );
     let tip: SharedString = tooltip.into();
     let ring = palette.ring.hsla();
+    // What the label says, whole, and what is drawn of it: the element gives its least width.
+    let (said, drawn) = match label {
+        ChipLabel::Text(text) => {
+            let drawn = ModelName::plain(text.clone(), muted);
+            (text, drawn)
+        }
+        ChipLabel::Model {
+            full,
+            short,
+            effort,
+        } => {
+            let said: SharedString = match effort.is_empty() {
+                true => full.clone().into(),
+                false => format!("{full}{DETAIL_SEPARATOR}{effort}").into(),
+            };
+            (said, ModelName::new(full, short, &effort, muted))
+        }
+    };
     base::Button::new(id)
         .tab_stop(true)
         // The keyboard's ring, as every other control's (`design::a11y`).
@@ -2928,31 +3285,20 @@ fn chip(
         .child(
             div()
                 .flex_shrink_0()
-                .child(icon(glyph).with_size(KitSize::Size(px(16.)))),
+                .child(icon(glyph).with_size(KitSize::Size(px(16.))).text_color(muted)),
         )
         .child(
-            // The label's room: it wraps, with an empty first item, so a label that needs more
-            // than the room has falls to a second line, which the 28 px clip.
             div()
+                .id("label")
+                .flex()
                 .flex_grow(1.)
                 .min_w_0()
                 .h(px(28.))
                 .overflow_hidden()
-                .flex()
-                .flex_wrap()
-                .content_start()
-                .child(div().w(px(0.)).h(px(28.)))
-                .child(
-                    div()
-                        .id("label")
-                        .flex_basis(relative(1.))
-                        .min_w(px(LABEL_MIN))
-                        .h(px(28.))
-                        .line_height(px(28.))
-                        .truncate()
-                        .child(label.clone())
-                        .probe_text(label),
-                ),
+                .line_height(px(28.))
+                .whitespace_nowrap()
+                .child(drawn.at_least(px(LABEL_MIN)))
+                .probe_text(said),
         )
         .into_any_element()
 }

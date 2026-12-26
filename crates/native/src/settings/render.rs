@@ -329,6 +329,7 @@ impl SettingsView {
                     .size(button::Size::Sm)
                     .selected(open)
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.listed_memory = this.model_memory.clone();
                         this.open_select = if this.open_select.as_deref() == Some(key.as_str()) {
                             None
                         } else {
@@ -346,22 +347,91 @@ impl SettingsView {
         let ring = palette.ring.hsla();
         // A list inside the scrolling page: the wheel over it moves the list alone (`design::scroll`).
         let scroll = scroll::kept_handle(id(format!("options-scroll:{}", row.id)), window, cx);
-        div()
+        let list = div()
             .id(id(format!("options:{}", row.id)))
             .flex()
             .flex_col()
-            .mt(px(8.))
             .menu_box(menu::SMALL)
-            .max_h(px(240.))
+            .rounded(menu::SMALL.radius - px(1.))
+            .max_h(px(238.))
             .scroll_area(&scroll)
-            .border_1()
-            .border_color(palette.border.hsla())
-            .bg(palette.popover.hsla())
             .text_color(palette.popover_foreground.hsla())
-            .children(options.iter().enumerate().map(|(at, option)| {
+            .children(options.iter().enumerate().flat_map(|(at, option)| {
                 let (key, pick) = (row.id.clone(), option.value.clone());
                 let selected = option.value == value;
-                div()
+                // A list of models has headings between its parts (CP12.9).
+                let before = at
+                    .checked_sub(1)
+                    .and_then(|at| options[at].model.as_ref())
+                    .map(|m| m.heading.as_str());
+                let heading = option
+                    .model
+                    .as_ref()
+                    .filter(|m| Some(m.heading.as_str()) != before)
+                    .map(|m| {
+                        let heading = SharedString::from(m.heading.clone());
+                        div()
+                            .id(id(format!("heading:{}:{at}", row.id)))
+                            .named(gpui_kit::Role::Label, heading.clone())
+                            .flex()
+                            .items_center()
+                            .h(px(28.))
+                            .flex_shrink_0()
+                            .px(px(8.))
+                            .text_size(text::XS.size())
+                            .text_color(palette.muted_foreground.hsla())
+                            .child(div().truncate().child(heading.clone()))
+                            .probe_text(heading)
+                            .into_any_element()
+                    });
+                let shown = option
+                    .model
+                    .as_ref()
+                    .map_or_else(|| option.label.clone(), |m| m.title.clone());
+                let tip = option
+                    .model
+                    .as_ref()
+                    .and_then(|m| m.tip.clone())
+                    .map(SharedString::from);
+                let group: SharedString = format!("option:{}:{at}", row.id).into();
+                let star = option.model.as_ref().map(|m| {
+                    let (provider, model) = (m.provider.clone(), m.model.clone());
+                    let starred = self.model_memory.is_favourite(&provider, &model);
+                    let view = cx.entity();
+                    let button = Button::icon_only(
+                        id(format!("star:{}:{at}", row.id)),
+                        if starred {
+                            IconName::StarFill
+                        } else {
+                            IconName::Star
+                        },
+                    )
+                    .tooltip(if starred {
+                        "Remove from favourites"
+                    } else {
+                        "Add to favourites"
+                    })
+                    .variant(Variant::GhostMuted)
+                    .size(button::Size::Xs)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        view.update(cx, |this, cx| {
+                            this.toggle_favourite(&provider, &model, cx)
+                        });
+                    });
+                    let button = match starred {
+                        true => button.tint(palette.warning_foreground),
+                        false => button,
+                    };
+                    // A star not given yet shows under the pointer.
+                    div()
+                        .flex_shrink_0()
+                        .when(!starred, |d| {
+                            d.invisible().group_hover(group.clone(), |s| s.visible())
+                        })
+                        .child(button)
+                });
+                let row_element = div()
                     .id(id(format!("option:{}:{at}", row.id)))
                     .control(gpui_kit::Role::MenuItem, option.label.clone(), ring)
                     .aria_selected(selected)
@@ -382,11 +452,49 @@ impl SettingsView {
                     } else {
                         div().into_any_element()
                     }))
-                    .child(div().truncate().weight_medium().child(option.label.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .weight_medium()
+                            // A name that does not fit keeps its end (flaw 51).
+                            .child(MiddleTruncate::new("name", shown)),
+                    )
+                    .group(group)
+                    .when_some(tip, |d, tip| {
+                        d.tip(move |window, cx| {
+                            crate::design::tooltip::view(tip.clone(), None, window, cx)
+                        })
+                    })
+                    .children(option.model.as_ref().and_then(|m| m.beside.clone()).map(|provider| {
+                        div()
+                            .flex_shrink_0()
+                            .max_w(px(160.))
+                            .truncate()
+                            .text_size(text::XS.size())
+                            .text_color(palette.muted_foreground.hsla())
+                            .child(provider)
+                    }))
+                    .children(star)
                     .probe()
-                    .into_any_element()
+                    .into_any_element();
+                heading.into_iter().chain([row_element])
             }))
-            .probe()
+            .probe();
+        div()
+            .relative()
+            .mt(px(8.))
+            // The border is this box's: a row that scrolls would be drawn over the list's own.
+            .rounded(menu::SMALL.radius)
+            .border_1()
+            .border_color(palette.border.hsla())
+            .bg(palette.popover.hsla())
+            .child(list)
+            .child(scroll::edges(
+                &scroll,
+                palette.popover.hsla(),
+                menu::SMALL.radius - px(1.),
+            ))
             .into_any_element()
     }
 

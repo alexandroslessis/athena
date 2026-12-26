@@ -39,7 +39,7 @@ const fn at_rest(name: &'static str) -> State {
     }
 }
 
-const STATES: [State; 12] = [
+const STATES: [State; 14] = [
     at_rest("general"),
     at_rest("general-end"),
     at_rest("providers"),
@@ -52,6 +52,9 @@ const STATES: [State; 12] = [
     at_rest("maintenance"),
     at_rest("confirm"),
     at_rest("narrow"),
+    // The default model's list open, with a favourite and a recent pick (CP12.9).
+    at_rest("model-list"),
+    at_rest("model-list-narrow"),
 ];
 
 pub const WIDTH: f32 = 900.;
@@ -59,15 +62,29 @@ pub const HEIGHT: f32 = 640.;
 const NARROW: f32 = 640.;
 
 fn models() -> Vec<ModelOpt> {
-    FixtureBackend::default_choices()
-        .entries
-        .into_iter()
-        .map(|e| ModelOpt {
-            provider: e.provider,
-            provider_name: e.provider_name,
-            model: e.model,
-        })
-        .collect()
+    FixtureBackend::default_choices().entries
+}
+
+/// The fixture's models and a provider with readable names, long ids and one of its own name.
+fn named_models() -> Vec<ModelOpt> {
+    let entry = |model: &str, name: Option<&str>| ModelOpt {
+        provider: "openrouter".into(),
+        provider_name: "OpenRouter".into(),
+        model: model.into(),
+        name: name.map(Into::into),
+    };
+    let mut models = models();
+    models.extend([
+        entry("anthropic/claude-sonnet-5.6", Some("Anthropic: Claude Sonnet 5.6")),
+        entry("openrouter/auto", None),
+        entry("aion-labs/aion-rp-llama-3.1-8b-instruct-extended-context-preview", None),
+    ]);
+    models
+}
+
+/// How wide a state's screen is.
+fn width_of(name: &str) -> f32 {
+    if name.ends_with("narrow") { NARROW } else { WIDTH }
 }
 
 fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<SettingsView> {
@@ -79,7 +96,7 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<SettingsView> {
     });
     let section = match name {
         "providers" | "form" => Section::Providers,
-        "models" | "context" => Section::Models,
+        "models" | "context" | "model-list" | "model-list-narrow" => Section::Models,
         "budget" => Section::Budget,
         "sandbox" => Section::Sandbox,
         "archived" | "confirm" => Section::Archived,
@@ -90,7 +107,7 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<SettingsView> {
     cx.new(|cx| {
         let mut view = SettingsView::new(app, section, Native::default(), window, cx);
         view.set_now(NOW_MS);
-        view.set_width(if name == "narrow" { NARROW } else { WIDTH });
+        view.set_width(width_of(&name));
         view.show_data(data, models(), cx);
         match name.as_str() {
             "form" => view.open_form("fixture", window, cx),
@@ -103,6 +120,15 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<SettingsView> {
                     ),
                 );
                 view.preset_state("cfg:budget.profile", RowState::Saved(String::new()));
+            }
+            "model-list" | "model-list-narrow" => {
+                let mut memory = crate::thread::composer::data::ModelMemory::default();
+                memory.toggle_favourite("openrouter", "openrouter/auto");
+                memory.used("openrouter", "anthropic/claude-sonnet-5.6");
+                view.models = named_models();
+                view.model_memory = memory.clone();
+                view.listed_memory = memory;
+                view.open_select = Some("model.default".into());
             }
             "maintenance" => view.preset_state("maint.schedule", RowState::Saved(String::new())),
             // Models ▸ Context window: the default model on Auto (the endpoint's 32k as the
@@ -133,7 +159,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         cx,
         |window, cx| make(name, window, cx),
     );
-    let width = if name == "narrow" { NARROW } else { WIDTH };
+    let width = width_of(name);
     div()
         .id("settings-frame")
         .w(px(width))
@@ -143,7 +169,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// The settings screen in twelve states.
+/// The settings screen in its states.
 pub static SETTINGS: Story = Story {
     name: "settings",
     title: "Settings",

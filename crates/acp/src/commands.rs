@@ -75,6 +75,7 @@ mod tests {
             name: name.into(),
             description: format!("About {name}"),
             origin,
+            last_used: None,
         }
     }
 

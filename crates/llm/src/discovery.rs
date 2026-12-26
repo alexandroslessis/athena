@@ -16,6 +16,9 @@ use crate::openai_compatible::handle_response_openai_compat;
 pub struct DiscoveredModel {
     pub id: String,
     pub name: Option<String>,
+    /// The readable name the endpoint itself gave (`name` may be the catalog's).
+    #[serde(default)]
+    pub given_name: Option<String>,
     pub context_length: Option<usize>,
     pub max_output_tokens: Option<usize>,
     /// USD per million input tokens.
@@ -79,11 +82,13 @@ fn parse_entry(entry: &Value) -> Option<DiscoveredModel> {
         .pointer("/architecture/input_modalities")
         .and_then(Value::as_array)
         .map(|modalities| modalities.iter().filter_map(Value::as_str).collect());
+    let name = entry
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     Some(DiscoveredModel {
-        name: entry
-            .get("name")
-            .and_then(Value::as_str)
-            .map(str::to_string),
+        given_name: name.clone(),
+        name,
         context_length: usize_field(
             entry,
             &[

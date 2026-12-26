@@ -361,6 +361,7 @@ pub struct Button {
     tab_stop: bool,
     /// The fill under the pointer instead of the variant's (the sidebar's buttons, CP8.3).
     hover_fill: Option<Color>,
+    tint: Option<Color>,
 }
 
 impl Button {
@@ -380,6 +381,7 @@ impl Button {
             hint: None,
             tab_stop: true,
             hover_fill: None,
+            tint: None,
         }
     }
 
@@ -394,6 +396,12 @@ impl Button {
     /// buttons, whose `accent` hover could not be seen on the sidebar (CP8.3, [28]).
     pub fn hover_fill(mut self, fill: Color) -> Self {
         self.hover_fill = Some(fill);
+        self
+    }
+
+    /// The icon's colour instead of the variant's (a starred model's star).
+    pub fn tint(mut self, color: Color) -> Self {
+        self.tint = Some(color);
         self
     }
 
@@ -476,7 +484,7 @@ impl RenderOnce for Button {
             focus_handle.is_focused(window) && window.last_input_was_keyboard() && !self.disabled;
         let tooltip = self.tooltip.clone();
         let label_text = self.label.clone();
-        let icon_color = colors.icon;
+        let icon_color = self.tint.unwrap_or(colors.icon);
         let hover_bg = self.hover_fill.unwrap_or(colors.hover_background);
         let hover_fg = colors.hover_foreground;
         // A chosen button (a toggle that is on, the chosen part of a choice, an open menu's) is

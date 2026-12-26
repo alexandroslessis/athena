@@ -23,6 +23,10 @@
 //! The list is the same for every thread: which model is a thread's own is the composer's
 //! (`Controls`), not the list's.
 //!
+//! It also holds the user's favourite and recently picked models ([`ModelMemory`], CP12.9), which
+//! every picker shows on top. The workspace gives it what `native-ui.json` kept and writes back
+//! what changes.
+//!
 //! Views never hold the backend: the composer and the settings screen reach the list through
 //! [`ModelList::shared`] with the backend their model already has.
 
@@ -34,7 +38,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task};
 
 use super::Backend;
 use crate::thread::composer::Choices;
-use crate::thread::composer::data::ModelChoices;
+use crate::thread::composer::data::{ModelChoices, ModelMemory};
 
 /// How often the list is read again in the background.
 pub const REFRESH: Duration = Duration::from_secs(10 * 60);
@@ -44,6 +48,8 @@ pub struct ModelList {
     backend: Weak<dyn Backend>,
     /// The last list read (kept through a failed read).
     list: Option<ModelChoices>,
+    /// The favourites and the recent picks.
+    memory: ModelMemory,
     /// Why the last read failed, while there is no list.
     error: Option<String>,
     /// A read is on its way.
@@ -83,6 +89,7 @@ impl ModelList {
         let list = cx.new(|_| ModelList {
             backend: weak.clone(),
             list: None,
+            memory: ModelMemory::default(),
             error: None,
             reading: false,
             generation: 0,
@@ -94,6 +101,15 @@ impl ModelList {
             .0
             .insert(key(backend), (weak, list.clone()));
         list
+    }
+
+    /// What a line calls `model`, a subagent's say, of which only the id is known: the readable
+    /// name an endpoint of `backend` gave it, else the id.
+    pub fn title_of(backend: &Arc<dyn Backend>, model: &str, cx: &App) -> String {
+        cx.try_global::<Lists>()
+            .and_then(|lists| lists.0.get(&key(backend)))
+            .and_then(|(_, list)| list.read(cx).list.as_ref()?.entries.iter().find(|e| e.model == model))
+            .map_or_else(|| model.to_string(), |e| e.title().to_string())
     }
 
     /// What a picker shows: the list (also while it is read again), or that it is being read, or
@@ -110,6 +126,31 @@ impl ModelList {
     /// The list, if one was read.
     pub fn list(&self) -> Option<&ModelChoices> {
         self.list.as_ref()
+    }
+
+    /// The favourite and recently picked models.
+    pub fn memory(&self) -> &ModelMemory {
+        &self.memory
+    }
+
+    /// What `native-ui.json` kept.
+    pub fn set_memory(&mut self, memory: ModelMemory, cx: &mut Context<Self>) {
+        if self.memory != memory {
+            self.memory = memory;
+            cx.notify();
+        }
+    }
+
+    /// Stars the model, or takes its star off.
+    pub fn toggle_favourite(&mut self, provider: &str, model: &str, cx: &mut Context<Self>) {
+        self.memory.toggle_favourite(provider, model);
+        cx.notify();
+    }
+
+    /// A model was picked in one of the pickers.
+    pub fn used(&mut self, provider: &str, model: &str, cx: &mut Context<Self>) {
+        self.memory.used(provider, model);
+        cx.notify();
     }
 
     /// Whether a read is on its way.

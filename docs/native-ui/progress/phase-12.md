@@ -1392,3 +1392,163 @@ file, for new turns. That is more than this checkpoint: the user's to say.
 visual check, no other, are accepted. Looked at after the fixes, in one theme each: `thread-tools-long`, `thread-header`,
 `thread-edit`, `thread-background`, `thread-live`, `thread-tools-command`, `thread-tools-lookup`, `thread-edge`, `thread-now`,
 `panel-subagent`, `composer-asks`, `middle-truncate`. No live check with a model was run.
+
+## CP12.9 — The message box
+
+Model: Sonnet 5.6, effort high (subagent)
+
+### What changed
+
+1. **Model picker** (18): "Favourites" (a star on each row) and "Recent" (the last 5) on top, then the others under their provider's name; no model twice. The endpoint's readable name (`llm/discovery.rs`, `core/settings.rs`), the id in
+   the tooltip and found by the search. Kept in `native-ui.json` (`models`). The same list serves a subagent's model and Settings. The panel is as tall as its rows (51), keeps that height while searched, and stays inside a narrow window.
+2. **`/`** (16): "Commands", then "Skills" (used last first); no "[what to do with it]" in the list (the ghost hint after a pick stays). A search is one list, best match first.
+3. **`@`** (17): an icon and a plain note for each kind.
+4. **Edges** (19, 47): attachments, text, hint and the paperclip's sign start at `TEXT_EDGE` (18 px), also in the subagent's box. The hint (20) is drawn by the composer and ends in an ellipsis (Kit's placeholder cut mid-word).
+   Queued messages (49): the buttons are under each message, at its right edge, as in t3code's `QueuedRunsControl.tsx`.
+5. **Permissions** (50): a list of the modes, each with its name and one line; arrows and Enter as before.
+6. **Narrow model name** (51): loses the provider's part, then the effort, then is cut in the middle keeping its end (`design::middle_truncate::ModelName`).
+7. **Long change** (48): one line under it ("Showing 8 of 70 lines", or "Showing the first 8 lines" when only the beginning is kept), "Open whole change" ("Show more" for a kept beginning) opens it in place in a box that scrolls.
+   Lines wrap (the 280 px "&m…"). Backticks in "Agent says" and "Flagged" mark code.
+
+**Left by earlier checkpoints:** a click on Send keeps the keyboard in the box, and Stop does nothing for half a second after a send (the thread's box; the subagent's had both). "Auto" stays at 352 px. In the narrow pane "Deny" no
+longer goes over the card's edge (a pair of buttons that does not fit wraps) and the header's time gives way to the subagent's name. **Model in the two boxes:** both now write it as t3code's `ComposerControl` does (foreground at 80 %,
+medium, the effort muted); the thread's keeps its sign because it is a button, the subagent's line is not one.
+
+Also found: Escape did not close the picker after a click on a star (fixed).
+
+### Tests
+
+See below the snapshot list. New: the model arrangement and short names (`data.rs`, `middle_truncate.rs`, `ui_state.rs`), picker favourites, `/` headings, the permissions list, the change's count and backticks, double click on Send, the
+edges at two widths. New story states: `composer-menus` `model-picker-kept`, `model-picker-narrow`, `mode-menu-narrow`; `composer-mentions` `at-kinds`; `composer-commands` `slash-all`; `composer-asks` `edit-long`, `edit-whole`.
+`testing.rs` treats `suggest-list` and `approval-diff` as scrolling lists.
+
+`cargo test -p athena`: 1426 passed, 6 ignored. `athena_llm`, `athena_core`, `athena-acp`: passed. `cargo build --workspace --locked`: clean. `scripts/native/check.ps1`: build, tests, names and docs ok; snapshots differ
+(below). No live check with a model, and `a11y-check.ps1` was not run.
+
+### Snapshot differences (not accepted)
+
+38 images, each as `target\claude\snapshots\<name>.diff.png` and `.actual.png`, both themes (`-t3-light`, `-t3-dark`):
+
+- New or taller states: `composer`, `composer-queue` (taller: the buttons' row), `composer-menus`, `composer-mentions`, `composer-commands`, `composer-asks` (wider and taller).
+- The box's left edge, the hint, the model chip's colour: `composer-new`, `composer-drop`, `composer-skills`, `composer-agents`, `composer-attachments`, `composer-reason`, `composer-subagent-asks`, `composer-models`,
+  `app-frame-tabs`, `app-details-over`, `thread-edit`.
+- `panel-subagent`, `panel-subagents-narrow` (the model line, the edges, the approval's buttons and lines, the header).
+
+None was looked at by the implementer.
+
+### For the reviewer
+
+- "Open whole change" opens in place; the plan did not say where. The diff page was no option (out of scope, and a change that waits is not in the tree). A kept beginning says "Show more" and stays "the first N lines".
+- Folded, the approval still shows 8 lines (the plan's "40 of 71" read as an example).
+- Queued messages are taller by a row of buttons. The other way to one column (beside the bubbles) leaves little room in a narrow card.
+- The permissions menu gives up t3code's row of icons for a list (the plan: each mode with its name and one line).
+- The thread's and the subagent's model are written alike now (t3code); say if the two should differ.
+- Starring a model moves it to "Favourites" while the list keeps its scroll, so the row under the pointer changes.
+- `native-ui.json` gains `models`. No schema change, past messages untouched.
+- The bar over a subagent's view opened in the conversation (`subagent_view.rs`) still names the model by its id: it has no model list. The pane's line has the readable name.
+- Docs done here: FEATURES, GAPS 3.17, four user-guide pages. Not done: CHANGELOG, version, the window's checklist.
+
+### Checklist for the user
+
+1. Open the model button: star a model, close, open: it is under "Favourites"; a model you picked before is under "Recent". Search by the raw id.
+2. Type `/`: "Commands", then "Skills". Type `/in`: one list. Type `@`: each kind has its own icon and note.
+3. Attach a file: its chip, your text and the paperclip start on one line. Narrow the window: the empty box's hint ends in "…", and the model's name keeps its end.
+4. Open Permissions: five modes, each with a line.
+5. Queue two messages while a turn runs: their buttons stand under each, at the right.
+6. Let the agent ask to write a long file (mode Manual): "Showing 8 of N lines", "Open whole change".
+7. Double-click Send: the turn is not stopped, and you can type on.
+
+### Visual check (Sonnet 5.6)
+
+38 images: 32 expected, 6 unexpected. `{d,l}` is the dark and the light image.
+
+- `composer-t3-{d,l}`: expected — text, hint and paperclip start on one column; queued buttons under each message, at the right.
+- `composer-queue-t3-{d,l}`: expected — a row of buttons under each queued message.
+- `composer-new-t3-{d,l}`, `composer-skills-t3-{d,l}`, `composer-agents-t3-{d,l}`, `composer-models-t3-{d,l}`: expected — the new text column; "Skills" heading without badges or "[what to do with it]"; a long model name keeps its end; the narrow hint ends in "…".
+- `composer-attachments-t3-{d,l}`: expected — file rows, text and paperclip on one column.
+- `composer-drop-t3-{d,l}`: expected — the same (the progress line: flaw 5).
+- `composer-subagent-asks-t3-{d,l}`: expected — "Showing the first 8 lines", "Show more".
+- `composer-commands-t3-{d,l}`: expected — "Commands" heading, no arguments in the list.
+- `composer-reason-t3-{d,l}`: expected — "Agent says" shows code, not backticks.
+- `app-frame-tabs-t3-{d,l}`, `app-details-over-t3-{d,l}`: expected.
+- `thread-edit-t3-{d,l}`: expected — only the `/` list under the editor changed: "Commands", then "Skills".
+- `panel-subagent-t3-{d,l}`: expected — the box's new text column; "kimi-k2.5 · High".
+- `panel-subagents-narrow-t3-{d,l}`: expected — the header's time gives way to the name; change lines wrap; "Deny" is inside the card.
+- `composer-asks-t3-dark`: unexpected — `edit-whole` (panel 11): "Open whole change" shows the same 8 lines as folded, with no scrollbar; only the line under the box changes ("The lines around the change are not shown.", "Show less").
+- `composer-asks-t3-light`: unexpected — the same, panel 11.
+- `composer-mentions-t3-dark`: unexpected — `at-kinds` (panel 5) lists only files and folders; no diff, staged, address or git row, so their icons and notes (flaw 17) are in no image.
+- `composer-mentions-t3-light`: unexpected — the same, panel 5.
+- `composer-menus-t3-dark`: unexpected — `model-picker-narrow` (panel 6): the rows lose the names ("A...Sonnet 5.6", "OpenAI: G...6 mini", "openrout...3.1-8b") while the effort column takes over half the picker; `mode-menu-narrow` (panel 7): the model chip is only "…odel".
+- `composer-menus-t3-light`: unexpected — the same, panels 6 and 7.
+
+End of window: also looked at the approved baselines, light and dark, of the sidebar, title bar and header,
+conversation, tool cards, details card, branch and Python menus, subagent rows and list, settings and the
+project dialog; against t3code's sidebar, thread, details card, model picker, `/` and permission references.
+No image shows the model list of Settings open.
+
+Named flaws: fixed where the images show it: 9 to 16, 18 to 20, 32, 33, 36, 38 to 41, 43 to 46, 49, 50. 34 is
+a fade (accepted). 35: "No project" is listed only with a thread. Not or partly: 17 (not shown), 37 (flaw 4),
+47 (flaw 5), 48 (flaw 1), 51 (flaw 2).
+
+Flaws of CP12.7 to CP12.9:
+
+1. "Open whole change" shows nothing more: the box stays capped at `COMMAND_MAX` (160 px, `composer/panel.rs`), which holds the folded 8 lines (`composer-asks` 11).
+2. Narrow model picker and chip (`composer-menus` 6, 7; flaw 51): see above. Also the picker keeps empty room under four models (panel 1), and rows under "OpenRouter" still begin "openrouter/".
+3. The `at-kinds` story shows no kinds: the fixture completes paths only (`gallery/composer.rs`, `model/backend.rs` `complete_path`).
+4. The approval card breaks a path after the drive's colon: "the file C:" / "\Users\someone\…" (`composer-reason`).
+5. "Copying 2 files" and its bar start 3 px left of the text and paperclip, and the bar ends 4 px short of Send's edge (`composer-drop` 1).
+6. Narrow subagent pane: the question's answer field loses its bottom edge above "Skip"/"Send" (`panel-subagents-narrow` 4, also before); the approval's buttons take three rows, "Deny" alone (5); the hint "Send a message to decline and redirect" wraps to two lines.
+7. The `/` list cuts its last row in half, with no fade or scrollbar (`composer-commands`, "/model"); t3code fades it.
+8. A long queued message's "…" stands after a gap (`composer-queue`, also before).
+9. The same gap in a message's file chip at a narrow width: "a-very-long-name-of...    1 GB" (`thread-files` 3).
+10. File rows' ✕ ends about 13 px inside Send's edge; narrow, the cut name loses its extension (`composer-attachments`, also before).
+11. The approval's buttons end about 4 px right of the change box above them (`composer-asks` 10).
+
+For later checkpoints:
+
+- CP12.10: in `/`, /compact, /settings and /model carry a Mac ⌘, and /context, /diff and /memory one bar chart.
+- CP12.11: Settings' close button lies on the scrolling cards (`settings` 2, 6); the Python scope row "Subproject" cuts its text ("you're current...", `python-selector` 10); "also deletes the 1 later turn after this message" (`thread-timeline` 4).
+- CP12.12: the to-do list is raw JSON (flaw 42, `thread-tools-agent` 4).
+- CP12.14: a wide table is cut at the right with no fade ("Main are", `thread` 4); a narrow header's branch reads "…er" (`thread-header` 2); the `sidebar-waiting` story cuts off the thread under "No project"; no story opens Settings' model list.
+
+### Review (Opus 5.6)
+
+Read whole: the diff and the code around it; `/code-review medium` run on it (9 findings, all right, all fixed). main had not moved: nothing to merge.
+
+**The steps, with their evidence**
+
+1. Model picker: right after fixes 2, 4 and 5. Tests `the_picker_keeps_favourites_and_recent_picks_on_top`, `a_kept_model_names_its_provider`, `favourites_and_recent_picks_stand...` (`data.rs`); images `composer-menus` 5 and 6, `settings` 13 and 14 (new).
+   A damaged or older `native-ui.json` gives an empty memory (`ui_state.rs`); a kept model whose provider is gone is skipped and comes back with it.
+2. `/`: right. `a_bare_slash_lists_commands_then_skills_under_headings`; `composer-commands` 4.
+3. `@`: right. `composer-mentions` 5 now has every kind the core gives, with its icon and note.
+4. Edges: `the_attachments_the_hint_and_the_paperclip_start_on_one_line`; the copy line and the file rows' ✕ were off (fixed).
+5. Permissions: right; `composer-menus` 3 and 7. It was cut off in a low window (fixed).
+6. Narrow names: the chip and the picker's rows lost the name (fixed).
+7. Long change: "Open whole change" showed nothing more (fixed).
+
+Flaws: 16, 17, 18, 19, 20, 47, 48, 49, 50, 51 are done, each in the images above or `composer-queue` (49), `composer-attachments` (19, 47) and `composer` 7 (20).
+
+**Fixed**
+
+1. The second click of a double click on Send left the keyboard on Stop. It goes back to the message box.
+2. A star rearranged the open list, so a second click could pick or star another model (the implementer's open question). An open list, also in Settings, keeps the order it opened with; the star itself changes at once.
+3. A subagent's cut change said "Showing the first N lines" with all it has on show, though its **middle** is what is missing. It now says "Part of this change is left out".
+4. A model under "Favourites" or "Recent" did not say whose it is. The provider stands at the right; in a narrow picker only when two have the same name.
+5. The picker kept the height it had while the models were still being read.
+6. "Open whole change": the box grows to 40 % of the window (at most 384 px), scrolls, and fades where it goes on. A huge change opens 300 lines at a time.
+7. The next request took over the scroll place of the last one's change.
+8. The permissions menu and the picker stay under the title bar of a low window and scroll.
+9. The visual check's flaws: 2 (a narrower effort column headed "Effort"; rows lose the provider's part first; "openrouter/auto" under OpenRouter is "auto"; the model keeps 112 px of the footer before a long mode name is cut), 3, 4 (paths in the
+   reason and the details stay whole, flaw 37), 5, 6 (the answer field is outside what scrolls), 7 (the `/`, `@`, model and Settings lists fade: `design::scroll::edges`), 9 and 10 (file names are cut in the middle), 11.
+10. The bar in place of a subagent's message box names the model as the lists do. The approval's and Settings' list rows were drawn over the box's border.
+
+**What stays, and why**
+
+- Flaw 2, the empty room under four models: the picker is as tall as the effort list beside them.
+- Flaw 6, the approval's buttons in three rows and the hint in two lines at 280 px: four buttons and that sentence do not fit otherwise; nothing is cut. In the pane the buttons keep 8 px to the edge, or "Always allow" would need a fourth row.
+- Flaw 8, the gap before the "…" of a long queued message: hidden, wider lines of the same text set the bubble's width. No text is lost.
+- A provider's name of its own in a model's readable name ("Anthropic: …") stays where there is room: it is the endpoint's name for it.
+
+**The user's answers (2026-12-26):** a folded approval keeps 8 lines; "Open whole change" opens in place, inside the approval card; a queued message's buttons stay under it, as in t3code.
+
+**Tests:** `cargo test -p athena`: 1433 passed, 6 ignored; `athena_core`, `athena_llm`, `athena-acp`: passed. `cargo build --workspace --locked`: clean. `scripts/native/check.ps1`: all ok; `a11y-check.ps1`, `native-approval-check.ps1`, `native-thread-check.ps1`, `native-subagents-check.ps1` (mock model): ok. 42 images accepted: the visual check's 38, `thread-files` (file names cut in the middle) and `settings` (the two new states).

@@ -125,6 +125,22 @@ pub fn unbroken(text: &str) -> String {
     out
 }
 
+/// Where `range` of `text` is in [`unbroken`]`(text)`.
+pub fn unbroken_range(text: &str, range: Range<usize>) -> Range<usize> {
+    let at = |end: usize| {
+        let put_in = text
+            .char_indices()
+            .take_while(|(at, _)| *at < end)
+            .filter(|(at, c)| {
+                let next = text[at + c.len_utf8()..].chars().next();
+                AFTER.contains(*c) && next.is_some_and(|next| !next.is_whitespace())
+            })
+            .count();
+        end + put_in * JOINER.len_utf8()
+    };
+    at(range.start)..at(range.end)
+}
+
 /// The part `range` of a text [`unbroken`] made, as it was before: only the joiners put in are
 /// left out, not one the text had itself.
 fn original(text: &str, range: Range<usize>) -> String {
@@ -1276,6 +1292,17 @@ pub(crate) fn point_of(text: &str, byte: usize, cx: &App) -> Option<Point<Pixels
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_range_of_a_text_is_found_again_in_the_unbroken_one() {
+        let text = "In `C:\\Users\\\u{e9}t\u{e9}` a/b c";
+        let whole = unbroken(text);
+        for part in ["C:\\Users\\\u{e9}t\u{e9}", "a/b", "In", "c"] {
+            let at = text.find(part).unwrap();
+            let found = &whole[unbroken_range(text, at..at + part.len())];
+            assert_eq!(found, unbroken(part).as_str(), "{part}");
+        }
+    }
 
     fn lines(texts: &[&str]) -> Part {
         Part::Lines(Arc::new(ansi::parse(&texts.join("\n"))))

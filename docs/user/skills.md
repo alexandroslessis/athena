@@ -9,7 +9,8 @@ better at your work over time: the agent can write new ones and fix the ones tha
 
 You rarely have to do anything: the agent loads a skill when the task matches its description.
 To use one on purpose, type `/` in the message box and pick it (at the start of a message the
-skills are listed after the commands), optionally followed by what to do: `/systematic-debugging
+skills are listed under **Skills**, after the commands, those used last first), optionally
+followed by what to do: `/systematic-debugging
 the login test fails sometimes`.
 
 `/` works anywhere in a message, at the start of a word, and a message can use several skills:

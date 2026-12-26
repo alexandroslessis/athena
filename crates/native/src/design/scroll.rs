@@ -23,8 +23,9 @@
 //! headless window.
 
 use gpui_kit::{
-    App, ElementId, Pixels, Point, ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled,
-    UniformListScrollHandle, Window, px,
+    AnyElement, App, Bounds, Corners, ElementId, Hsla, IntoElement as _, Pixels, Point,
+    ScrollEvent, ScrollHandle, StatefulInteractiveElement, Styled, UniformListScrollHandle, Window,
+    canvas, fill, linear_color_stop, linear_gradient, point, px, size,
 };
 
 /// Whether an area whose largest scroll offset is `max_offset` takes a wheel event from the areas
@@ -79,6 +80,61 @@ pub fn reveal(handle: &ScrollHandle, at: usize, children: usize) {
     } else {
         handle.scroll_to_item(at);
     }
+}
+
+/// How tall the fade at an edge of a list is.
+const FADE_H: f32 = 24.;
+
+/// Whether a list scrolled to `offset` (zero at the top, negative below) of at most `max` goes on
+/// above and below what it shows.
+pub fn beyond(offset: Pixels, max: Pixels) -> (bool, bool) {
+    (offset < px(-0.5), max + offset > px(0.5))
+}
+
+/// Fades the top or bottom edge of the list that follows `scroll` where the list goes on past it:
+/// a row cut in half reads as "more below", not as a mistake. Put it after the list, in a
+/// `.relative()` box of the list's size. `ground` is what the list stands on, `corner` the radius of
+/// the box's corners. Decided as it is painted, when the list has been laid out: the first frame is
+/// right too.
+pub fn edges(scroll: &ScrollHandle, ground: Hsla, corner: Pixels) -> AnyElement {
+    let scroll = scroll.clone();
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (above, below) = beyond(scroll.offset().y, scroll.max_offset().y);
+            let edge = size(bounds.size.width, px(FADE_H).min(bounds.size.height));
+            let mut fade = |top, from, to, corners: Corners<Pixels>| {
+                let shade =
+                    linear_gradient(180., linear_color_stop(from, 0.), linear_color_stop(to, 1.));
+                let area = Bounds::new(point(bounds.left(), top), edge);
+                window.paint_quad(fill(area, shade).corner_radii(corners));
+            };
+            let (none, clear) = (px(0.), ground.opacity(0.));
+            if above {
+                let corners = Corners {
+                    top_left: corner,
+                    top_right: corner,
+                    bottom_left: none,
+                    bottom_right: none,
+                };
+                fade(bounds.top(), ground, clear, corners);
+            }
+            if below {
+                let corners = Corners {
+                    top_left: none,
+                    top_right: none,
+                    bottom_left: corner,
+                    bottom_right: corner,
+                };
+                fade(bounds.bottom() - edge.height, clear, ground, corners);
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+    .into_any_element()
 }
 
 /// Scroll areas that keep the wheel (see the module's header).
@@ -258,5 +314,13 @@ mod tests {
         assert_eq!(list.offset().y, px(-40.));
         wheel(&mut cx, window, OVER_PAGE);
         assert_eq!(page.offset().y, px(0.), "the page under the overlay stays");
+    }
+
+    #[test]
+    fn an_edge_fades_only_where_the_list_goes_on() {
+        assert_eq!(beyond(px(0.), px(0.)), (false, false), "it fits");
+        assert_eq!(beyond(px(0.), px(80.)), (false, true));
+        assert_eq!(beyond(px(-40.), px(80.)), (true, true));
+        assert_eq!(beyond(px(-80.), px(80.)), (true, false));
     }
 }

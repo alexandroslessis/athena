@@ -389,6 +389,10 @@ pub struct SettingsView {
     pub(crate) import: Option<import::Dialog>,
     import_questions: u64,
     pub(crate) models: Vec<ModelOpt>,
+    /// The favourite and recently picked models, as the model list has them.
+    pub(crate) model_memory: crate::thread::composer::data::ModelMemory,
+    /// The same as an open select's list is arranged by: a star moves no row under the pointer.
+    pub(crate) listed_memory: crate::thread::composer::data::ModelMemory,
     pub(crate) models_loaded: bool,
     /// The models were asked for (once per opening of the screen).
     models_asked: bool,
@@ -478,6 +482,8 @@ impl SettingsView {
             import: None,
             import_questions: 0,
             models: Vec::new(),
+            model_memory: Default::default(),
+            listed_memory: Default::default(),
             models_loaded: false,
             models_asked: false,
             models_list: None,
@@ -693,21 +699,20 @@ impl SettingsView {
         list: &Entity<crate::model::models::ModelList>,
         cx: &mut Context<Self>,
     ) {
-        let (choices, read_at) = {
+        let (choices, read_at, memory) = {
             let list = list.read(cx);
-            (list.choices(), list.read_at())
+            (list.choices(), list.read_at(), list.memory().clone())
         };
+        if self.model_memory != memory {
+            self.model_memory = memory;
+            cx.notify();
+        }
         match choices {
             crate::thread::composer::Choices::Ready(choices) => {
                 self.models_error = None;
                 self.models = choices
                     .entries
                     .into_iter()
-                    .map(|e| ModelOpt {
-                        provider: e.provider,
-                        provider_name: e.provider_name,
-                        model: e.model,
-                    })
                     .collect();
             }
             // Shown under the default model's row (masked: a provider's error may quote its URL
@@ -730,6 +735,17 @@ impl SettingsView {
         if fresh && unsaid {
             self.reload(cx);
         }
+        cx.notify();
+    }
+
+    /// Stars a model in a select's list, or takes its star off.
+    pub(crate) fn toggle_favourite(&mut self, provider: &str, model: &str, cx: &mut Context<Self>) {
+        let Some(backend) = self.app.read(cx).backend() else {
+            return;
+        };
+        let list = crate::model::models::ModelList::shared(&backend, cx);
+        list.update(cx, |list, cx| list.toggle_favourite(provider, model, cx));
+        self.model_memory = list.read(cx).memory().clone();
         cx.notify();
     }
 
@@ -795,6 +811,7 @@ impl SettingsView {
             native: &self.native,
             themes: &themes,
             models: &self.models,
+            memory: &self.listed_memory,
             models_loaded: self.models_loaded,
             models_error: self.models_error.as_deref(),
             draft: self.draft.as_ref(),

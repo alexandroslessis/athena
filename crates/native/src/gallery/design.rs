@@ -861,7 +861,8 @@ mod tests {
                     assert!(layout.get("queued-more-1").is_ok());
                     check
                         .same_row("queued-steer-0", "queued-send-0")
-                        .same_row("queued-send-2", "queued-text-2")
+                        // Under its message, not beside it (flaw 49).
+                        .apart("queued-send-2", "queued-text-2")
                         .no_overflow("queued-steer-0/label");
                 }
                 "queued-waits" => {

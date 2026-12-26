@@ -51,12 +51,16 @@ const STATES: [State; 5] = [
     at_rest("queued"),
 ];
 
-const MENU_STATES: [State; 4] = [
+const MENU_STATES: [State; 7] = [
     at_rest("model-picker"),
     // Opened on a current model far down the list (CP11.9).
     at_rest("model-picker-scrolled"),
     at_rest("mode-menu"),
     at_rest("narrow"),
+    // CP12.9: favourites and recent picks on top, readable names; the menus of a narrow card.
+    at_rest("model-picker-kept"),
+    at_rest("model-picker-narrow"),
+    at_rest("mode-menu-narrow"),
 ];
 
 const NEW_STATES: [State; 1] = [at_rest("new-thread")];
@@ -105,13 +109,15 @@ fn queued(text: &str, n: usize) -> QueuedItem {
 fn frame_size(name: &str) -> (f32, f32) {
     match name {
         "grown" => (720., 330.),
-        "queued" => (720., 300.),
-        "queued-long" => (720., 520.),
-        "queued-open" => (720., 680.),
-        "queued-steer" => (720., 300.),
-        "queued-waits" => (720., 280.),
-        "model-picker" | "model-picker-scrolled" => (720., 480.),
-        "mode-menu" => (720., 280.),
+        "queued" => (720., 390.),
+        "queued-long" => (720., 610.),
+        "queued-open" => (720., 770.),
+        "queued-steer" => (720., 410.),
+        "queued-waits" => (720., 360.),
+        "model-picker" | "model-picker-scrolled" | "model-picker-kept" => (720., 480.),
+        "model-picker-narrow" => (352., 480.),
+        "mode-menu" => (720., 440.),
+        "mode-menu-narrow" => (352., 440.),
         "narrow" => (352., 150.),
         "new-thread" => (720., 420.),
         _ => (720., 150.),
@@ -206,8 +212,50 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                         c.context = Some((18_000, 200_000));
                     }),
                 ),
-                "mode-menu" => {
+                "mode-menu" | "mode-menu-narrow" => {
                     backend.set_controls("t1", controls(&|c| c.mode = Mode::AcceptEdits))
+                }
+                "model-picker-kept" | "model-picker-narrow" => {
+                    let entry = |provider: &str, shown: &str, model: &str, name: Option<&str>| {
+                        ModelEntry {
+                            provider: provider.into(),
+                            provider_name: shown.into(),
+                            model: model.into(),
+                            name: name.map(Into::into),
+                        }
+                    };
+                    let router = "OpenRouter";
+                    backend.set_choices(ModelChoices {
+                        entries: vec![
+                            entry(
+                                "openrouter",
+                                router,
+                                "anthropic/claude-sonnet-5.6",
+                                Some("Anthropic: Claude Sonnet 5.6"),
+                            ),
+                            entry(
+                                "openrouter",
+                                router,
+                                "openai/gpt-6-mini",
+                                Some("OpenAI: GPT-6 mini"),
+                            ),
+                            entry(
+                                "openrouter",
+                                router,
+                                "openrouter/aion-labs/aion-rp-llama-3.1-8b",
+                                None,
+                            ),
+                            entry("local", "Ollama", "qwen3.6:35b", None),
+                            entry("local", "Ollama", "llama4:8b", None),
+                        ],
+                    });
+                    backend.set_controls(
+                        "t1",
+                        controls(&|c| {
+                            c.provider = "openrouter".into();
+                            c.model = "anthropic/claude-sonnet-5.6".into();
+                        }),
+                    )
                 }
                 "model-picker-scrolled" => {
                     backend.set_choices(ModelChoices {
@@ -216,6 +264,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                                 provider: "fixture".into(),
                                 provider_name: "Fixture".into(),
                                 model: format!("fixture-model-{n:02}"),
+                                name: None,
                             })
                             .collect(),
                     });
@@ -253,6 +302,14 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                     let model = view.model().clone();
                     model.update(cx, |m, cx| m.load_choices(cx));
                 }
+                "model-picker-kept" | "model-picker-narrow" => {
+                    let model = view.model().clone();
+                    model.update(cx, |m, cx| {
+                        m.load_choices(cx);
+                        m.toggle_favourite("local", "qwen3.6:35b", cx);
+                        m.used_model("openrouter", "openai/gpt-6-mini", cx);
+                    });
+                }
                 "queued-open" => {
                     let model = view.model().clone();
                     model.update(cx, |m, cx| m.toggle_queued_fold("q2", cx));
@@ -263,7 +320,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         },
     );
     match name {
-        "model-picker" | "model-picker-scrolled" => {
+        "model-picker" | "model-picker-scrolled" | "model-picker-kept" | "model-picker-narrow" => {
             let key = gpui_kit::ElementId::Name(format!("composer-story-opened-{name}").into());
             let opened = window.use_keyed_state(key, cx, |_, _| false);
             if !*opened.read(cx) {
@@ -271,8 +328,9 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                 view.update(cx, |v, cx| v.toggle_menu(Menu::Model, window, cx));
             }
         }
-        "mode-menu" => {
-            let opened = window.use_keyed_state("composer-story-opened-mode", cx, |_, _| false);
+        "mode-menu" | "mode-menu-narrow" => {
+            let key = gpui_kit::ElementId::Name(format!("composer-story-opened-{name}").into());
+            let opened = window.use_keyed_state(key, cx, |_, _| false);
             if !*opened.read(cx) {
                 opened.update(cx, |o, _| *o = true);
                 view.update(cx, |v, cx| v.toggle_menu(Menu::Mode, window, cx));
@@ -333,7 +391,7 @@ pub static COMPOSER_MENUS: Story = Story {
 pub static COMPOSER_QUEUE: Story = Story {
     name: "composer-queue",
     title: "Composer: queued prompts",
-    size: (760., 720.),
+    size: (760., 820.),
     themes: Themes::T3,
     states: &QUEUE_STATES,
     render: cell,
@@ -474,16 +532,20 @@ pub static COMPOSER_DROP: Story = Story {
 
 // --- CP5.2 -----------------------------------------------------------------------------------------
 
-const MENTION_STATES: [State; 4] = [
+const MENTION_STATES: [State; 5] = [
     at_rest("at-menu"),
     at_rest("at-menu-folders"),
     at_rest("chips"),
     at_rest("chips-narrow"),
+    // CP12.9: every kind, each with its sign and a plain note.
+    at_rest("at-kinds"),
 ];
-const COMMAND_STATES: [State; 3] = [
+const COMMAND_STATES: [State; 4] = [
     at_rest("slash-menu"),
     at_rest("arguments"),
     at_rest("local-answer"),
+    // CP12.9: nothing typed: commands, then skills.
+    at_rest("slash-all"),
 ];
 /// CP11.11: the `/` menu in the middle of a message (skills only), a picked skill with its hint,
 /// skills beside a file in one message, and a queued prompt with one.
@@ -557,6 +619,24 @@ fn cell_cp52(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                         ),
                     ]);
                 }
+                if name == "at-kinds" {
+                    // What the core answers to a bare `@`: the references, then the folder's files.
+                    use crate::thread::composer::mention::Suggestion;
+                    backend.set_paths(
+                        [
+                            ("@diff", "@diff", "git diff"),
+                            ("@staged", "@staged", "staged diff"),
+                            ("@file:", "@file:", "attach file"),
+                            ("@folder:", "@folder:", "attach folder"),
+                            ("@url:", "@url:", "fetch url"),
+                            ("@git:", "@git:", "git log"),
+                            ("@folder:docs/", "docs/", ""),
+                            ("@file:README.md", "README.md", ""),
+                        ]
+                        .map(|(text, shown, meta)| Suggestion::from_item(text, shown, meta))
+                        .to_vec(),
+                    );
+                }
                 if name.starts_with("skill-") {
                     let mut catalog = FixtureBackend::default_catalog();
                     for (skill, about) in [
@@ -599,6 +679,8 @@ fn cell_cp52(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                             .to_string(),
                     ),
                     "slash-menu" => Some("/in".to_string()),
+                    "slash-all" => Some("/".to_string()),
+                    "at-kinds" => Some("Look at @".to_string()),
                     "arguments" => Some("/diff ".to_string()),
                     "images" => Some("What is wrong in these screenshots?".to_string()),
                     "skill-menu" => Some("Fix the parser, then /".to_string()),
@@ -659,7 +741,14 @@ fn cell_cp52(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .clone();
     if matches!(
         name,
-        "at-menu" | "at-menu-folders" | "slash-menu" | "arguments" | "skill-menu" | "skill-hint"
+        "at-menu"
+            | "at-menu-folders"
+            | "at-kinds"
+            | "slash-menu"
+            | "slash-all"
+            | "arguments"
+            | "skill-menu"
+            | "skill-hint"
     ) {
         let opened = window.use_keyed_state("composer52-opened", cx, |_, _| false);
         if !*opened.read(cx) {
@@ -668,13 +757,13 @@ fn cell_cp52(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         }
     }
     let (w, h) = match name {
-        "at-menu" | "at-menu-folders" => (720., 420.),
+        "at-menu" | "at-menu-folders" | "at-kinds" => (720., 420.),
         "chips" => (720., 200.),
         "chips-narrow" => (352., 260.),
-        "slash-menu" | "skill-menu" => (720., 420.),
+        "slash-menu" | "slash-all" | "skill-menu" => (720., 420.),
         "arguments" => (720., 220.),
         "skill-hint" | "skill-chips" => (720., 200.),
-        "skill-queued" => (720., 260.),
+        "skill-queued" => (720., 290.),
         "skill-chips-narrow" => (352., 260.),
         "local-answer" => (720., 380.),
         "images" => (720., 240.),
@@ -717,7 +806,7 @@ cp52_story!(COMPOSER_ATTACHMENTS, "composer-attachments", "Composer: attachments
 
 // --- CP5.3 -----------------------------------------------------------------------------------------
 
-const ASK_STATES: [State; 9] = [
+const ASK_STATES: [State; 11] = [
     at_rest("approval-command"),
     at_rest("approval-edit"),
     at_rest("question-choices"),
@@ -729,6 +818,9 @@ const ASK_STATES: [State; 9] = [
     at_rest("always-confirm"),
     at_rest("edit-no-diff"),
     at_rest("hidden-chars"),
+    // A change longer than the panel shows, and opened (CP12.9, flaw 48).
+    at_rest("edit-long"),
+    at_rest("edit-whole"),
 ];
 
 const MODELS_STATES: [State; 6] = [
@@ -861,7 +953,7 @@ fn asks_for(name: &str) -> Vec<athena_core::CoreEvent> {
             "recursive delete",
             all,
         )],
-        "approval-edit" | "edit-no-diff" => vec![approval(
+        "approval-edit" | "edit-no-diff" | "edit-long" | "edit-whole" => vec![approval(
             "p1",
             &format!("patch {EDIT_PATH}"),
             "file edit",
@@ -1026,6 +1118,33 @@ fn cell_cp53(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                     crate::thread::ThreadModel::new("t1", backend.clone(), cx)
                         .with_clock(|| fixture::NOW_MS)
                 });
+                if matches!(name, "edit-long" | "edit-whole") {
+                    let lines: Vec<String> = (1..=70)
+                        .map(|n| format!("pub const NAME_{n}: u32 = {n};"))
+                        .collect();
+                    thread.update(cx, |t, cx| {
+                        t.on_event(
+                            &athena_core::CoreEvent::TurnStarted {
+                                session_id: "t1".into(),
+                                admission_id: "a".into(),
+                            },
+                            cx,
+                        );
+                        t.on_event(
+                            &athena_core::CoreEvent::ToolStarted {
+                                session_id: "t1".into(),
+                                tool_id: "c1".into(),
+                                name: "patch".into(),
+                                args: serde_json::json!({
+                                    "path": EDIT_PATH,
+                                    "old_string": "pub const NAMES: u32 = 0;",
+                                    "new_string": lines.join("\n"),
+                                }),
+                            },
+                            cx,
+                        );
+                    });
+                }
                 if name == "approval-edit" {
                     // The edit call the approval is about, running in the timeline.
                     thread.update(cx, |t, cx| {
@@ -1078,6 +1197,9 @@ fn cell_cp53(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                 if name == "reason-long-open" {
                     view.update(cx, |v, cx| v.open_details(window, cx));
                 }
+                if name == "edit-whole" {
+                    view.update(cx, |v, cx| v.open_change(window, cx));
+                }
                 if name == "always-confirm" {
                     view.update(cx, |v, cx| {
                         v.choose(crate::thread::composer::ask::Choice::Always, window, cx)
@@ -1109,6 +1231,8 @@ fn cell_cp53(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         "models-narrow" => (352., 520.),
         "approval-command" => (720., 320.),
         "approval-edit" => (720., 440.),
+        "edit-long" => (720., 500.),
+        "edit-whole" => (720., 640.),
         "question-choices" => (720., 430.),
         "question-text" => (720., 330.),
         "queued-second" => (720., 320.),
@@ -1173,7 +1297,7 @@ pub static COMPOSER_SUBAGENT_ASKS: Story = Story {
 pub static COMPOSER_ASKS: Story = Story {
     name: "composer-asks",
     title: "Composer: approvals and questions",
-    size: (760., 480.),
+    size: (760., 680.),
     themes: Themes::T3,
     states: &ASK_STATES,
     render: cell_cp53,

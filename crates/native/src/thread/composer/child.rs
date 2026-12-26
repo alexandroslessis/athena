@@ -18,7 +18,8 @@
 //!
 //! t3code: `apps/web/src/components/chat/SideThreadPane.tsx` (the pane's bottom: the whole composer),
 //! `ChatComposer.tsx` ("Send a message to decline and redirect the agent"), `ComposerModelEffort.tsx`
-//! (the model in medium weight, the effort muted). Reference: `subagents-*.png`. Gallery stories:
+//! and `ComposerControl.tsx` (the model in medium weight, the effort muted; the thread's chip is
+//! written the same way, with its sign). Reference: `subagents-*.png`. Gallery stories:
 //! `panel-subagent`, `panel-subagents-narrow`.
 
 use crate::design::tokens::TextWeight as _;
@@ -28,10 +29,11 @@ use gpui_kit::{
     assets::IconName, component::Size as KitSize, div, prelude::FluentBuilder as _, px,
 };
 
-use super::data::{effort_label, sendable};
-use super::view::{ComposerView, Primary, surface};
+use super::data::{effort_label, sendable, short_model};
+use super::view::{ComposerView, Primary, TEXT_EDGE, surface};
 use crate::design::{
     Palette,
+    middle_truncate::{DETAIL_SEPARATOR, ModelName},
     tokens::text,
     tooltip::{self, TipExt as _},
 };
@@ -49,42 +51,36 @@ pub const PAD: f32 = 12.;
 const COMMAND_SHARE: f32 = 0.18;
 const QUESTION_SHARE: f32 = 0.4;
 
-/// "kimi-k2.5" and, muted, "High": what a subagent runs on.
-pub(crate) fn runs_on(model: &str, effort: &str, palette: &Palette) -> AnyElement {
-    let model = SharedString::from(model.to_string());
+/// "kimi-k2.5 · High", the effort muted: what a subagent runs on, written as the thread's model
+/// chip writes it (t3code's `text-foreground/80`), without the sign of a button. `title` is the
+/// endpoint's readable name for the model where it is known, else `model`, its id.
+pub(crate) fn runs_on(title: &str, model: &str, effort: &str, palette: &Palette) -> AnyElement {
     let effort = effort_label(effort);
+    let effort = effort.trim();
     let whole: SharedString = match effort.is_empty() {
-        true => model.clone(),
-        false => format!("{model} \u{b7} {effort}").into(),
+        true => title.to_string().into(),
+        false => format!("{title}{DETAIL_SEPARATOR}{effort}").into(),
+    };
+    let said: SharedString = match title == model {
+        true => whole.clone(),
+        false => format!("{whole} ({model})").into(),
     };
     div()
         .id("subagent-runs-on")
         .flex()
         .items_center()
-        .gap(px(6.))
         .min_w_0()
         .text_size(text::SM.size())
         .line_height(text::SM.line_height())
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .weight_medium()
-                .text_color(palette.foreground.hsla())
-                .child(model),
-        )
-        .when(!effort.is_empty(), |d| {
-            d.child(
-                div()
-                    .flex_shrink_0()
-                    .text_color(palette.muted_foreground.hsla())
-                    .child(effort.to_string()),
-            )
-        })
-        .tip({
-            let whole = whole.clone();
-            move |window, cx| tooltip::view(whole.clone(), None, window, cx)
-        })
+        .weight_medium()
+        .text_color(palette.foreground.hsla().opacity(0.8))
+        .child(ModelName::new(
+            title.to_string(),
+            short_model(title).to_string(),
+            effort,
+            palette.muted_foreground.hsla(),
+        ))
+        .tip(move |window, cx| tooltip::view(said.clone(), None, window, cx))
         .probe_text(whole)
         .into_any_element()
 }
@@ -127,7 +123,8 @@ impl ComposerView {
             .zip(model.asked_in())
             .and_then(|(subagent, thread)| {
                 let child = thread.read(cx).subagents().get(subagent.id)?;
-                let line = runs_on(&child.task.model, &child.task.effort, &palette);
+                let title = model.title_of(&child.task.model, cx);
+                let line = runs_on(&title, &child.task.model, &child.task.effort, &palette);
                 Some((line, child.run.stopping, child.task.status == Status::Running))
             })
             .unwrap_or_else(|| (div().into_any_element(), false, false));
@@ -199,7 +196,7 @@ impl ComposerView {
                     .child(
                         div()
                             .relative()
-                            .mx(px(16.))
+                            .mx(px(TEXT_EDGE) - KitSize::Medium.input_px())
                             .mt(px(16.))
                             .mb(px(8.))
                             .text_color(palette.foreground.hsla())
@@ -229,7 +226,8 @@ impl ComposerView {
                             .items_center()
                             .justify_end()
                             .gap(px(8.))
-                            .pl(px(16.))
+                            // The model's name under the text's start.
+                            .pl(px(TEXT_EDGE))
                             .pr(px(12.))
                             .pb(px(12.))
                             .min_w_0()

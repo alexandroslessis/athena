@@ -56,6 +56,9 @@ icon_assets!(
         GitBranch,
         Lightbulb,
         ListFilter,
+        // The `@` menu's kinds (CP12.9).
+        ListChecks,
+        GitCommitHorizontal,
         ListTree,
         ListPlus,
         Lock,

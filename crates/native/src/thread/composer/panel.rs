@@ -48,6 +48,7 @@
 use crate::design::tokens::TextWeight as _;
 use crate::menu::FieldMenu as _;
 use gpui_kit::{
+    HighlightStyle,
     AnyElement, Context, ElementId, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     assets::IconName,
@@ -70,10 +71,11 @@ use crate::design::{
     Button, MiddleTruncate,
     button::{Size, Variant},
     icons::icon,
-    tokens::{Palette, radius, text},
+    tokens::{Color, Palette, radius, text},
 };
 use crate::dev::ProbeExt as _;
-use crate::thread::cards::diff_lines_selectable;
+use crate::thread::cards::diff_lines_asked;
+use crate::thread::diff::{Diff, Kind, Line};
 use crate::thread::model::PendingEdit;
 
 /// How far the drawer is inset from the card's sides (`--chat-composer-drawer-inset`).
@@ -102,8 +104,63 @@ pub const KEY_GUARD: std::time::Duration = std::time::Duration::from_millis(500)
 /// What an edit approval says when the call's diff is not in the timeline (the thread was opened
 /// after the call started): the request carries only the path.
 pub const NO_DIFF: &str = "The diff of this change is not available here; only the path is known.";
-/// What it says under a diff that is not the whole change: the lines counted there are too few.
-pub const CUT_DIFF: &str = "Too long to show whole: more of this change is left out than is counted here.";
+/// Opens the lines of a change that is shown in part.
+pub const OPEN_WHOLE: &str = "Open whole change";
+
+/// Where Athena does not hold all of a change and shows all it has.
+pub const LEFT_OUT: &str = "Part of this change is left out: it is too long to keep whole";
+/// The most lines "Open whole change" adds at once: each is drawn with every frame.
+pub const CHANGE_STEP: usize = 300;
+/// The tallest an opened change gets before it scrolls, and its share of the window's height.
+const CHANGE_MAX: f32 = 384.;
+const CHANGE_SHARE: f32 = 0.4;
+
+/// What stands under a change of `total` lines of which `shown` are drawn (flaw 48: one line).
+/// `cut`: Athena does not hold all of it (a subagent's log leaves the middle of a long text out),
+/// so how long it is is not known. None when all of it is drawn.
+pub fn shown_of(shown: usize, total: usize, cut: bool) -> Option<String> {
+    let lines = |n: usize| if n == 1 { "line" } else { "lines" };
+    match (cut, shown < total) {
+        (true, true) => Some(format!("Showing the first {shown} {}", lines(shown))),
+        (true, false) => Some(LEFT_OUT.into()),
+        (false, true) => Some(format!("Showing {shown} of {total} {}", lines(total))),
+        (false, false) => None,
+    }
+}
+
+/// `words` without the backticks around code, and where that code is in what is left.
+pub fn inline_code(words: &str) -> (String, Vec<std::ops::Range<usize>>) {
+    let mut shown = String::new();
+    let mut code = Vec::new();
+    let mut rest = words;
+    while let Some(open) = rest.find('`') {
+        let ticks = rest[open..].len() - rest[open..].trim_start_matches('`').len();
+        let after = &rest[open + ticks..];
+        let fence = &rest[open..open + ticks];
+        match after.find(fence) {
+            Some(close) if close > 0 => {
+                shown.push_str(&rest[..open]);
+                let start = shown.len();
+                shown.push_str(&after[..close]);
+                code.push(start..shown.len());
+                rest = &after[close + ticks..];
+            }
+            // A backtick with no partner is only a character.
+            _ => {
+                shown.push_str(&rest[..open + ticks]);
+                rest = after;
+            }
+        }
+    }
+    shown.push_str(rest);
+    (shown, code)
+}
+
+/// The drawer's fill for an approval: the card's surface, tinted (t3code: warning at 8% over it).
+fn approval_fill(palette: &Palette) -> Color {
+    let surface = palette.surface_raised.over(palette.background);
+    palette.warning.with_alpha(20).over(surface)
+}
 
 impl ComposerView {
     /// The drawer for the request the thread waits on, if there is one.
@@ -147,11 +204,11 @@ impl ComposerView {
             Ask::Models(_) => "models-panel",
         };
         let view = cx.entity();
-        // The card's surface, tinted for an approval (t3code: warning at 8% over it).
+        // The card's surface, tinted for an approval.
         let surface = palette.surface_raised.over(palette.background);
         let (fill, edge) = if warn {
             (
-                palette.warning.with_alpha(20).over(surface).hsla(),
+                approval_fill(palette).hsla(),
                 palette.warning.hsla().opacity(0.28),
             )
         } else {
@@ -320,6 +377,7 @@ impl ComposerView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let mono = cx.theme().mono_font_family.clone();
+        let fill = approval_fill(palette).hsla();
         let subject = approval.subject();
         let title = match &subject {
             Subject::Command(_) => "Command approval",
@@ -429,36 +487,118 @@ impl ComposerView {
                     })
                     .when_some(diff, |col, (diff, from_args)| {
                         let whole = diff.clone();
+                        let opened = self.nav.change_lines > 0;
+                        // A hunk's header is not a line of the change.
+                        let of_the_file = |line: &&Line| line.kind != Kind::Hunk;
+                        let total = diff.lines.iter().filter(of_the_file).count();
+                        let drawn = diff.lines.len().min(self.nav.change_lines.max(DIFF_LINES));
+                        let more = drawn < diff.lines.len();
+                        let part = Diff {
+                            lines: diff.lines[..drawn].to_vec(),
+                            ..Diff::default()
+                        };
+                        let shown = part.lines.iter().filter(of_the_file).count();
+                        let count = shown_of(shown, total, cut).or_else(|| {
+                            from_args.then(|| "The lines around the change are not shown.".into())
+                        });
+                        let toggle = (diff.lines.len() > DIFF_LINES).then(|| {
+                            let label = match (opened, more, cut) {
+                                (true, false, _) => "Show less",
+                                (false, _, false) => OPEN_WHOLE,
+                                _ => "Show more",
+                            };
+                            let view = cx.entity();
+                            Button::new("approval-diff-whole", label)
+                                .variant(Variant::GhostMuted)
+                                .size(Size::Xs)
+                                .on_click(move |_, _, cx| {
+                                    view.update(cx, |this, cx| {
+                                        match opened && !more {
+                                            true => {
+                                                this.nav.change_lines = 0;
+                                                // Folded, it shows its beginning again.
+                                                crate::design::scroll::reveal(
+                                                    &this.change_scroll,
+                                                    0,
+                                                    0,
+                                                );
+                                            }
+                                            false => this.nav.change_lines += CHANGE_STEP,
+                                        }
+                                        cx.notify();
+                                    })
+                                })
+                        });
+                        let tallest = match opened {
+                            true => CHANGE_MAX
+                                .min(self.window_height * CHANGE_SHARE)
+                                .max(self.tallest_command()),
+                            false => self.tallest_command(),
+                        };
                         col.child(
+                            // The border is the outer box's: a line that scrolls would be drawn
+                            // over one of its own.
+                            div()
+                                .relative()
+                                .rounded(radius::MD)
+                                .border_1()
+                                .border_color(palette.border.hsla())
+                                .child(
                             crate::menu::copyable(
                                 div()
                                     .id("approval-diff")
-                                    .rounded(radius::MD)
-                                    .border_1()
-                                    .border_color(palette.border.hsla())
-                                    .overflow_hidden()
+                                    .rounded(radius::MD - px(1.))
+                                    .max_h(px(tallest - 2.))
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.change_scroll)
                                     .text_size(text::XS.size())
-                                    .child(diff_lines_selectable(
+                                    .child(diff_lines_asked(
                                         "approval-diff-lines".into(),
                                         &block,
-                                        &diff,
-                                        DIFF_LINES,
-                                        from_args,
+                                        &part,
                                         palette,
                                         &mono,
                                     )),
                                 move |_| Some(whole.plain()),
                             )
                             .probe(),
+                                )
+                                // Where it goes on past the box, it fades.
+                                .child(crate::design::scroll::edges(
+                                    &self.change_scroll,
+                                    fill,
+                                    radius::MD - px(1.),
+                                )),
                         )
-                        .when(cut, |col| {
+                        .when(count.is_some() || toggle.is_some(), |col| {
                             col.child(
                                 div()
-                                    .id("approval-diff-cut")
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_x(px(8.))
                                     .text_size(text::XS.size())
-                                    .text_color(palette.warning_foreground.hsla())
-                                    .child(CUT_DIFF)
-                                    .probe(),
+                                    .line_height(text::XS.line_height())
+                                    .text_color(palette.muted_foreground.hsla())
+                                    .when_some(count, |row, words| {
+                                        row.child(
+                                            div()
+                                                .id("approval-diff-count")
+                                                .min_w_0()
+                                                // Allowing what is not all known is warned of.
+                                                .when(cut, |d| {
+                                                    d.text_color(
+                                                        palette.warning_foreground.hsla(),
+                                                    )
+                                                })
+                                                .child(words.clone())
+                                                .probe_text(words),
+                                        )
+                                    })
+                                    .when_some(toggle, |row, toggle| {
+                                        row.child(div().ml_auto().child(toggle))
+                                    }),
                             )
                         })
                     })
@@ -470,7 +610,16 @@ impl ComposerView {
         // both short, and the rest behind "Details" (`athena_tools::approval_text`).
         let explanation = approval.explanation();
         let line = |id: &'static str, label: &'static str, key: &'static str, top: f32, words: &str| {
-            let shown = visible(words).0;
+            let (shown, code) = inline_code(&visible(words).0);
+            let marked = code.into_iter().map(|range| {
+                let style = HighlightStyle {
+                    background_color: Some(palette.code_background.hsla()),
+                    color: Some(palette.code_foreground.hsla()),
+                    ..HighlightStyle::default()
+                };
+                (crate::select::unbroken_range(&shown, range), style)
+            });
+            let marked: Vec<_> = marked.collect();
             let whole = shown.clone();
             let row = div()
                 .id(id)
@@ -483,7 +632,7 @@ impl ComposerView {
                 .line_height(text::XS.line_height())
                 .text_color(palette.muted_foreground.hsla())
                 .child(div().flex_shrink_0().child(label))
-                .child(div().min_w_0().child(block.text(key, shown)));
+                .child(div().min_w_0().child(block.code(key, &shown).highlights(marked)));
             crate::menu::copyable(row, move |_| Some(whole.clone())).probe()
         };
         let note = explanation
@@ -516,7 +665,7 @@ impl ComposerView {
                     .text_size(text::XS.size())
                     .line_height(text::XS.line_height())
                     .text_color(palette.muted_foreground.hsla())
-                    .child(block.text("details", shown));
+                    .child(block.code("details", &shown));
                 crate::menu::copyable(details, move |_| Some(whole.clone())).probe()
             });
             div()
@@ -591,6 +740,11 @@ impl ComposerView {
                     .id(id)
                     .flex()
                     .flex_shrink_0()
+                    // A card narrower than a pair (the panel at its narrowest) puts its buttons
+                    // one under the other; unwrapped, "Deny" went out over the card's edge.
+                    .max_w_full()
+                    .flex_wrap()
+                    .justify_end()
                     .items_center()
                     .gap(px(6.))
                     .children(buttons)
@@ -609,7 +763,9 @@ impl ComposerView {
                 .items_center()
                 .justify_end()
                 .gap(px(6.))
-                .px(px(12.))
+                // They end where what is above them does; the pane has less to give (at its
+                // narrowest, "Always allow" fits beside "Allow once" with 8 px).
+                .px(px(if self.of_child { 8. } else { 16. }))
                 .pt(px(10.))
                 .pb(px(8.))
                 .children(first)
@@ -730,6 +886,13 @@ impl ComposerView {
         cx.notify();
     }
 
+    /// Opens a long change as a click on "Open whole change" would (the stories).
+    pub fn open_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_ask(window, cx);
+        self.nav.change_lines = CHANGE_STEP;
+        cx.notify();
+    }
+
     /// A click on one of an approval's buttons: "Always allow" asks first.
     fn pick_approval(
         &mut self,
@@ -845,8 +1008,7 @@ impl ComposerView {
             .flex_shrink_0()
             .mx(px(16.))
             .mt(px(4.))
-            .px(px(10.))
-            .py(px(6.))
+            // The input has a padding of its own.
             .rounded(radius::MD)
             .border_1()
             .border_color(if self.nav.highlight == Some(choices) {
@@ -874,7 +1036,7 @@ impl ComposerView {
             .items_center()
             .justify_end()
             .gap(px(6.))
-            .px(px(12.))
+            .px(px(16.))
             .pt(px(10.))
             .pb(px(8.))
             .child(
@@ -931,7 +1093,7 @@ impl ComposerView {
                     .flex_col()
                     .max_h(px(self.tallest_question()))
                     .overflow_y_scroll()
-                    // Its children: the question, a row for each choice, the field
+                    // Its children: the question and a row for each choice
                     // (`Self::ask_key` keeps the highlighted one in sight).
                     .track_scroll(&self.question_scroll)
                     .child(
@@ -948,9 +1110,10 @@ impl ComposerView {
                             .probe(),
                     )
                     .children(rows)
-                    .child(answer)
                     .probe(),
             )
+            // Not in what scrolls: the field is whole at every height.
+            .child(answer)
             .child(actions)
             .into_any_element()
     }
@@ -1004,8 +1167,8 @@ impl ComposerView {
                     self.keep_picks(cx);
                     self.models_scroll.scroll_to_item(self.nav.row);
                 }
-                if let (Ask::Clarify(_), Some(row)) = (&request.ask, self.nav.highlight) {
-                    self.question_scroll.scroll_to_item(1 + row);
+                if let (Ask::Clarify(q), Some(row)) = (&request.ask, self.nav.highlight) {
+                    self.question_scroll.scroll_to_item((1 + row).min(q.choices.len()));
                 }
                 cx.notify();
                 true
@@ -1129,6 +1292,7 @@ impl ComposerView {
         self.ask_for = id;
         self.nav = current.as_ref().map(|r| Nav::start(&r.ask)).unwrap_or_default();
         crate::design::scroll::reveal(&self.question_scroll, 0, 0);
+        crate::design::scroll::reveal(&self.change_scroll, 0, 0);
         // A menu of the panel before goes with it; its search box may have the keyboard.
         if self.menu.is_some_and(super::view::Menu::of_child) {
             self.close_menu(window, cx);
@@ -1149,10 +1313,6 @@ impl ComposerView {
         };
         self.answer_input
             .update(cx, |input, cx| input.set_placeholder(field, window, cx));
-        if !self.of_child {
-            self.input
-                .update(cx, |input, cx| input.set_placeholder(input_hint, window, cx));
-        }
         self.input_hint = input_hint;
         match current {
             Some(request) => {

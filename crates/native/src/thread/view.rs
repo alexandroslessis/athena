@@ -1475,8 +1475,8 @@ fn sent_files(key: usize, files: &[FileChip], alone: bool, palette: &Palette) ->
                     div()
                         .id(("sent-file-name", i))
                         .min_w_0()
-                        .truncate()
-                        .child(name.clone())
+                        // Cut in the middle, so that the kind of file stays and no gap follows.
+                        .child(crate::design::MiddleTruncate::new("name", name.clone()))
                         .probe_text(name),
                 )
                 .child(

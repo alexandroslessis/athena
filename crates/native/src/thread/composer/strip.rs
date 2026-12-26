@@ -28,7 +28,7 @@ use super::mention::{Chip, ChipKind};
 use super::suggest::chip_icon;
 use super::view::ComposerView;
 use crate::design::{
-    Button,
+    Button, MiddleTruncate,
     button::{Size, Variant},
     icons::icon,
     tokens::{Palette, radius, text},
@@ -178,8 +178,8 @@ impl ComposerView {
                     .id(("attach-name", id as usize))
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .child(name.clone())
+                    // Cut in the middle: the end says what kind of file it is.
+                    .child(MiddleTruncate::new("name", name.clone()))
                     .probe_text(name),
             )
             .child(

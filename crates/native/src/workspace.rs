@@ -290,6 +290,9 @@ pub struct Workspace {
     frame_size: Option<Size<Pixels>>,
     focus: FocusHandle,
     save_task: Option<Task<()>>,
+    /// Follows the model list for the favourites and recent picks to keep (made once there is a
+    /// backend).
+    model_memory: Option<Subscription>,
     model: Entity<AppModel>,
     sidebar: Entity<Sidebar>,
     /// What a toast's action opens.
@@ -405,6 +408,7 @@ impl Workspace {
             // The palette's list, the title and the open thread follow the model.
             cx.observe_in(&model, window, |this, _, window, cx| {
                 this.sync_thread_view(window, cx);
+                this.sync_model_memory(cx);
                 this.check_first_run(window, cx);
                 this.sync_badge(cx);
                 cx.notify();
@@ -441,6 +445,7 @@ impl Workspace {
             frame_size: None,
             focus,
             save_task: None,
+            model_memory: None,
             model,
             sidebar,
             toast_links: HashMap::new(),
@@ -476,10 +481,32 @@ impl Workspace {
             _subscriptions: subscriptions,
         };
         // A backend that is there from the start (not the real app, whose core comes later).
+        this.sync_model_memory(cx);
         this.check_first_run(window, cx);
         // The tabs of the last run, when the list is already there (a fixture).
         this.sync_tabs(cx);
         this
+    }
+
+    /// Gives the model list the favourites and recent picks `native-ui.json` kept, and keeps what
+    /// the pickers change in them (CP12.9).
+    fn sync_model_memory(&mut self, cx: &mut Context<Self>) {
+        if self.model_memory.is_some() {
+            return;
+        }
+        let Some(backend) = self.model.read(cx).backend() else {
+            return;
+        };
+        let list = crate::model::models::ModelList::shared(&backend, cx);
+        let kept = self.state.models.clone();
+        list.update(cx, |list, cx| list.set_memory(kept, cx));
+        self.model_memory = Some(cx.observe(&list, |this, list, cx| {
+            let memory = list.read(cx).memory();
+            if this.state.models != *memory {
+                this.state.models = memory.clone();
+                this.changed(cx);
+            }
+        }));
     }
 
     /// The composer of the open thread or of the new-thread screen.

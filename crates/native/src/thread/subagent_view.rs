@@ -573,7 +573,8 @@ pub fn bar(model: &Entity<ThreadModel>, id: ChildId, cx: &App) -> Option<AnyElem
                                 .flex_1()
                                 .min_w_0()
                                 .when(known, |d| {
-                                    d.child(runs_on(&task.model, &task.effort, palette))
+                                    let title = read.model_title(&task.model, cx);
+                                    d.child(runs_on(&title, &task.model, &task.effort, palette))
                                 })
                                 .child(state)
                                 .children(why),

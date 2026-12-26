@@ -1192,8 +1192,7 @@ fn diff_view(
     draw_diff(id, diff, MAX_DIFF, from_args, true, Some(block), palette, mono)
 }
 
-/// The lines of a diff (`max` at most, then "N more lines"), as a card shows them; the approval
-/// panel's mini diff is the same drawing with fewer lines.
+/// The lines of a diff (`max` at most, then "N more lines"), as a card shows them.
 pub fn diff_lines(
     id: ElementId,
     diff: &Diff,
@@ -1205,17 +1204,17 @@ pub fn diff_lines(
     draw_diff(id, diff, max, from_args, false, None, palette, mono)
 }
 
-/// [`diff_lines`] whose lines can be selected, as part of `block` (the approval panel's).
-pub fn diff_lines_selectable(
+/// The lines of a change that waits for approval, all of `diff`: they can be selected, as part
+/// of `block`, long ones wrap so that nothing is cut at the side, and no notes stand under them
+/// (the panel says how much is shown).
+pub fn diff_lines_asked(
     id: ElementId,
     block: &Block,
     diff: &Diff,
-    max: usize,
-    from_args: bool,
     palette: &Palette,
     mono: &SharedString,
 ) -> AnyElement {
-    draw_diff(id, diff, max, from_args, false, Some(block), palette, mono)
+    draw_diff(id, diff, usize::MAX, false, true, Some(block), palette, mono)
 }
 
 /// A whole diff with its long lines wrapped (a staged write the user approves: nothing is cut,

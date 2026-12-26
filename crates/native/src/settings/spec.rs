@@ -18,6 +18,22 @@
 pub struct Opt {
     pub value: String,
     pub label: String,
+    /// A model's option in a list of models: under its heading, with its star (CP12.9).
+    pub model: Option<ModelRow>,
+}
+
+/// What a model's row in a select's list shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelRow {
+    /// "Favourites", "Recent" or the provider's name.
+    pub heading: String,
+    /// The readable name, else the id (which `tip` then says).
+    pub title: String,
+    pub tip: Option<String>,
+    pub provider: String,
+    pub model: String,
+    /// The provider, said beside a favourite or a recent pick.
+    pub beside: Option<String>,
 }
 
 impl Opt {
@@ -25,6 +41,7 @@ impl Opt {
         Self {
             value: value.into(),
             label: label.into(),
+            model: None,
         }
     }
 }

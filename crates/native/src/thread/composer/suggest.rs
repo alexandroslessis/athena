@@ -6,7 +6,9 @@
 //! [`mention::trigger`].
 //!
 //! The drawer is t3code's: a panel above the card with the entries as rows (an icon, the name,
-//! what it is in muted text, a badge for a skill), the highlighted one filled, at most 288 px
+//! what it is in muted text), the highlighted one filled. A bare `/` lists "Commands", then
+//! "Skills" (the ones used recently first); typed, it is one list, best match first, a skill
+//! with a badge (CP12.9). At most 288 px
 //! tall and scrolling, "No matching files or folders." / "No matching command." when nothing
 //! fits. t3code anchors it to the composer (not to the caret), over the card's width; so do we.
 //! Picking a file or folder with Enter or a click makes a chip (the text under it is the
@@ -56,8 +58,9 @@ use crate::dev::ProbeExt as _;
 
 /// The drawer's tallest (`max-h-72`).
 pub const MAX_HEIGHT: f32 = 288.;
-/// An entry's height.
+/// An entry's height, and a heading's.
 pub const ROW_HEIGHT: f32 = 32.;
+pub const HEADING_HEIGHT: f32 = 24.;
 /// The sides of the card the drawer leaves free (`--chat-composer-drawer-inset`).
 pub const INSET: f32 = 12.;
 
@@ -226,6 +229,12 @@ impl ComposerView {
         }
     }
 
+    /// Whether the `/` menu shows its two parts: while nothing is typed after the `/` (typed, it
+    /// is one list, the best match first).
+    fn parted(&self) -> bool {
+        matches!(self.suggest_trigger(), Some(Trigger::Command { query, .. }) if query.is_empty())
+    }
+
     /// What may follow the command the input holds, while nothing does (`[what to plan]`).
     pub fn ghost_hint(&self, cx: &App) -> Option<String> {
         let input = self.input.read(cx);
@@ -261,7 +270,17 @@ impl ComposerView {
                     _ => at + 1,
                 };
                 self.highlight_row(to, &entries);
-                crate::design::scroll::reveal(&self.list_scroll, to, entries.len());
+                // The list's children are the rows and the headings between them.
+                let headings = |upto: usize| match self.parted() {
+                    true => (0..upto).filter(|&at| heading_at(&entries, at).is_some()).count(),
+                    false => 0,
+                };
+                let child = if to == 0 { 0 } else { to + headings(to + 1) };
+                crate::design::scroll::reveal(
+                    &self.list_scroll,
+                    child,
+                    entries.len() + headings(entries.len()),
+                );
                 cx.notify();
                 true
             }
@@ -460,11 +479,32 @@ impl ComposerView {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let rows = entries.iter().enumerate().map(|(ix, entry)| {
+        // With nothing typed the list is in two parts, each under its name.
+        let parted = self.parted();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (ix, entry) in entries.iter().enumerate() {
             let (pick, hover) = (cx.entity(), cx.entity());
             let active = ix == highlighted;
             let (glyph, label, description, badge) = entry_parts(entry);
-            div()
+            if let Some(heading) = parted.then(|| heading_at(entries, ix)).flatten() {
+                rows.push(
+                    div()
+                        .id(("suggest-heading", ix))
+                        .named(gpui_kit::Role::Label, heading)
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .h(px(HEADING_HEIGHT))
+                        .px(px(10.))
+                        .text_size(text::XS.size())
+                        .text_color(palette.muted_foreground.hsla())
+                        .child(heading)
+                        .probe_text(heading)
+                        .into_any_element(),
+                );
+            }
+            let badge = badge.filter(|_| !parted);
+            let row = div()
                 .id(("suggest-item", ix))
                 .named(gpui_kit::Role::ListBoxOption, label.clone())
                 .aria_selected(active)
@@ -528,9 +568,10 @@ impl ComposerView {
                             .size(badge::Size::Sm),
                     )
                 })
-                .probe()
-        });
-        div()
+                .probe();
+            rows.push(row.into_any_element());
+        }
+        let list = div()
             .id("suggest-list")
             .flex()
             .flex_col()
@@ -540,7 +581,13 @@ impl ComposerView {
             .overflow_y_scroll()
             .track_scroll(&self.list_scroll)
             .children(rows)
-            .probe()
+            .probe();
+        // A row the edge cuts fades there, as t3code's menu does.
+        let ground = palette.panel_surface.over(palette.background).hsla();
+        div()
+            .relative()
+            .child(list)
+            .child(crate::design::scroll::edges(&self.list_scroll, ground, menu::LIST.radius))
             .into_any_element()
     }
 
@@ -601,15 +648,30 @@ impl ComposerView {
     }
 }
 
+/// The heading that stands before row `ix` of the `/` menu in its parts.
+fn heading_at(entries: &[Entry], ix: usize) -> Option<&'static str> {
+    let part = |entry: &Entry| match entry {
+        Entry::Command(c) if c.origin == CommandOrigin::Skill => Some("Skills"),
+        Entry::Command(_) => Some("Commands"),
+        Entry::Mention(_) => None,
+    };
+    let here = part(entries.get(ix)?)?;
+    (ix == 0 || part(&entries[ix - 1]) != Some(here)).then_some(here)
+}
+
 /// What a row shows: its icon, name, what it is, and a badge.
 fn entry_parts(entry: &Entry) -> (IconName, String, String, Option<&'static str>) {
     match entry {
         Entry::Mention(item) => {
-            let glyph = match item.kind {
-                MentionKind::File => IconName::File,
-                MentionKind::Folder => IconName::Folder,
-                MentionKind::Directive => IconName::GitBranch,
-                MentionKind::Prefix => IconName::Command,
+            // Each kind of reference has its own sign (flaw 17).
+            let glyph = match (item.kind, item.text.as_str()) {
+                (MentionKind::File, _) | (_, "@file:") => IconName::File,
+                (MentionKind::Folder, _) | (_, "@folder:") => IconName::Folder,
+                (_, "@diff") => IconName::FileDiff,
+                (_, "@staged") => IconName::ListChecks,
+                (_, "@url:") => IconName::Globe,
+                (_, "@git:") => IconName::GitCommitHorizontal,
+                _ => IconName::Command,
             };
             (glyph, item.label.clone(), item.description.clone(), None)
         }
@@ -622,7 +684,8 @@ fn entry_parts(entry: &Entry) -> (IconName, String, String, Option<&'static str>
             };
             (
                 glyph,
-                spec.usage(),
+                // What to write after it is said once it is picked (the ghost hint).
+                format!("/{}", spec.name),
                 spec.description.clone(),
                 spec.origin.badge(),
             )

@@ -32,7 +32,7 @@ use gpui_kit::{
 };
 
 use super::ask::{Answer, Cell, Request, one_line, visible};
-use super::data::{EFFORTS, effort_label};
+use super::data::{EFFORTS, effort_label, short_model};
 use super::panel::BODY_MAX;
 use super::view::{ComposerView, Menu};
 use crate::design::a11y::{AccessibleExt as _, ring};
@@ -43,6 +43,7 @@ use crate::design::{
     menu,
     tokens::{Palette, radius, text},
 };
+use crate::design::middle_truncate::ModelName;
 use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 
@@ -333,11 +334,16 @@ impl ComposerView {
             .read(cx)
             .provider_name(&pick.provider)
             .unwrap_or_else(|| pick.provider.clone());
-        let model_tip = format!("Model of subagent {}: {}, {provider}", row + 1, pick.model);
+        let title = self.model.read(cx).model_title(&pick.provider, &pick.model);
+        let said = match title == pick.model {
+            true => title.clone(),
+            false => format!("{title} ({})", pick.model),
+        };
+        let model_tip = format!("Model of subagent {}: {said}, {provider}", row + 1);
         let effort_tip = format!("Effort of subagent {}: {effort_text}", row + 1);
         let model = self.cell_button(
             (row, Cell::Model),
-            pick.model.clone(),
+            title,
             model_tip,
             request,
             responding,
@@ -522,7 +528,26 @@ impl ComposerView {
                             }
                         })
                     })
-                    .child(div().min_w_0().truncate().weight_medium().child(SharedString::from(label)))
+                    // A model's name loses its provider's part first (flaw 51).
+                    .child(match cell {
+                        Cell::Model => div()
+                            .flex()
+                            .min_w_0()
+                            .weight_medium()
+                            .child(ModelName::new(
+                                label.clone(),
+                                short_model(&label).to_string(),
+                                "",
+                                palette.muted_foreground.hsla(),
+                            ))
+                            .into_any_element(),
+                        Cell::Effort => div()
+                            .min_w_0()
+                            .truncate()
+                            .weight_medium()
+                            .child(SharedString::from(label))
+                            .into_any_element(),
+                    })
                     .child(
                         div()
                             .flex_shrink_0()

@@ -590,7 +590,8 @@ impl SubagentsPanel {
                     div()
                         .id("subagent-title")
                         .flex_1()
-                        .min_w_0()
+                        // Enough of the name to tell which subagent this is: the time gives way.
+                        .min_w(px(80.))
                         .truncate()
                         .text_size(text::XS.size())
                         .line_height(text::XS.line_height())
@@ -606,14 +607,21 @@ impl SubagentsPanel {
                 .child(
                     div()
                         .id("subagent-state")
+                        // In a narrow panel the time wraps out of sight and the word stays.
                         .flex()
-                        .flex_shrink_0()
-                        .gap(px(4.))
+                        .flex_wrap()
+                        .justify_end()
+                        .h(text::XXS2.line_height())
+                        .overflow_hidden()
+                        .gap_x(px(4.))
                         .text_size(text::XXS2.size())
                         .line_height(text::XXS2.line_height())
+                        .whitespace_nowrap()
                         .text_color(palette.muted_foreground.hsla())
                         .child(div().text_color(word).child(look.word()))
-                        .when_some(time, |d, time| d.child("\u{b7}").child(time))
+                        .when_some(time, |d, time| {
+                            d.child(div().flex().gap(px(4.)).child("\u{b7}").child(time))
+                        })
                         .probe_text(told),
                 )
                 // The state keeps its place when Stop goes.

@@ -294,14 +294,15 @@ impl Suggestion {
             };
             return suggestion;
         }
+        let note = || reference_note(text).map_or_else(|| meta.to_string(), str::to_string);
         let (kind, description) = if text.ends_with(':') {
-            (MentionKind::Prefix, meta.to_string())
+            (MentionKind::Prefix, note())
         } else if let Some(path) = text.strip_prefix("@folder:") {
             (MentionKind::Folder, parent_of(path.trim_end_matches('/')))
         } else if let Some(path) = text.strip_prefix("@file:") {
             (MentionKind::File, parent_of(path))
         } else {
-            (MentionKind::Directive, meta.to_string())
+            (MentionKind::Directive, note())
         };
         let label = match kind {
             MentionKind::Prefix | MentionKind::Directive => text.to_string(),
@@ -552,6 +553,8 @@ pub struct CommandSpec {
     /// What follows the name (`[focus]`), shown in muted text after it until something does.
     pub hint: Option<String>,
     pub origin: CommandOrigin,
+    /// When a skill was last used (the core's text, RFC 3339: later sorts after).
+    pub last_used: Option<String>,
 }
 
 impl CommandSpec {
@@ -562,6 +565,7 @@ impl CommandSpec {
             description: description.to_string(),
             hint: argument_hint(name, origin).map(str::to_string),
             origin,
+            last_used: None,
         }
     }
 
@@ -665,6 +669,7 @@ pub fn app_commands() -> Vec<CommandSpec> {
         description: description.to_string(),
         hint: None,
         origin: CommandOrigin::App,
+        last_used: None,
     };
     vec![
         app("new", "Start a new thread here"),
@@ -693,18 +698,33 @@ pub fn merged(core: Vec<CommandSpec>) -> Vec<CommandSpec> {
     all
 }
 
-/// The entries whose name starts with (else contains) `query`, prefix matches first, then by name
-/// (the order of the core's `commands::complete`).
+/// What the `/` menu lists for `query`. With nothing typed: the commands by name, then the skills,
+/// the ones used recently first. Typed: everything whose name contains it, the best match first
+/// (the name itself, then a name that starts with it, then one that contains it), by name.
 pub fn filter_commands<'a>(all: &'a [CommandSpec], query: &str) -> Vec<&'a CommandSpec> {
     let query = query.to_lowercase();
+    if query.is_empty() {
+        let mut listed: Vec<&CommandSpec> = all.iter().collect();
+        listed.sort_by(|a, b| {
+            let skill = |c: &CommandSpec| c.origin == CommandOrigin::Skill;
+            skill(a)
+                .cmp(&skill(b))
+                // The latest use first; never used comes after every use.
+                .then_with(|| b.last_used.cmp(&a.last_used))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        return listed;
+    }
     let mut matches: Vec<(u8, &CommandSpec)> = all
         .iter()
         .filter_map(|c| {
             let name = c.name.to_lowercase();
-            let rank = if name.starts_with(&query) {
+            let rank = if name == query {
                 0
-            } else if name.contains(&query) {
+            } else if name.starts_with(&query) {
                 1
+            } else if name.contains(&query) {
+                2
             } else {
                 return None;
             };
@@ -713,6 +733,20 @@ pub fn filter_commands<'a>(all: &'a [CommandSpec], query: &str) -> Vec<&'a Comma
         .collect();
     matches.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
     matches.into_iter().map(|(_, c)| c).collect()
+}
+
+/// What a directive or a prefix of the `@` menu attaches, in words; the core says the command
+/// behind it ("git log"), which is not what the user looks for.
+pub fn reference_note(text: &str) -> Option<&'static str> {
+    Some(match text {
+        "@diff" => "Changes not staged yet",
+        "@staged" => "Changes staged for a commit",
+        "@file:" => "A file",
+        "@folder:" => "A folder",
+        "@url:" => "A web page",
+        "@git:" => "The last commits",
+        _ => return None,
+    })
 }
 
 #[cfg(test)]

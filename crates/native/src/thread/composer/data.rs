@@ -393,7 +393,8 @@ impl Default for Controls {
 }
 
 impl Controls {
-    /// The model chip's label: the model, or a hint when no model is chosen.
+    /// The model's label: its id, or a hint when no model is chosen. (A button that knows the
+    /// endpoint's readable name shows that.)
     pub fn model_label(&self) -> String {
         if self.model.is_empty() {
             "Choose a model".to_string()
@@ -473,7 +474,43 @@ pub fn context_label(used: usize, max: usize) -> String {
 pub struct ModelEntry {
     pub provider: String,
     pub provider_name: String,
+    /// The model's id: what a request is made with.
     pub model: String,
+    /// The readable name the endpoint gives it, where it gives one.
+    pub name: Option<String>,
+}
+
+impl ModelEntry {
+    /// What a list calls it: the readable name, else the id.
+    pub fn title(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.model)
+    }
+
+    /// The title in a list that names the provider beside it: an id that begins with the
+    /// provider's own name ("openrouter/auto") does not say it again (flaw 18).
+    pub fn row_title(&self) -> &str {
+        match self.title().split_once('/') {
+            Some((first, rest))
+                if !rest.is_empty()
+                    && (first.eq_ignore_ascii_case(&self.provider)
+                        || first.eq_ignore_ascii_case(&self.provider_name)) =>
+            {
+                rest
+            }
+            _ => self.title(),
+        }
+    }
+}
+
+/// [`ModelEntry::title`] without the provider's part, which a narrow button cuts first (flaw 51):
+/// the "Vendor: " before a readable name, or the path before an id's last `/`.
+pub fn short_model(title: &str) -> &str {
+    let rest = match title.split_once(": ") {
+        Some((_, rest)) => rest,
+        None if title.contains(' ') => title,
+        None => title.rsplit_once('/').map_or(title, |(_, rest)| rest),
+    };
+    if rest.trim().is_empty() { title } else { rest }
 }
 
 /// The models the configured endpoints list (read-only: adding endpoints is Settings, Phase 7).
@@ -483,7 +520,14 @@ pub struct ModelChoices {
 }
 
 impl ModelChoices {
-    /// The entries whose model or provider contains every word of `query` (any case), in the
+    /// The entry of `model` at `provider`.
+    pub fn find(&self, provider: &str, model: &str) -> Option<&ModelEntry> {
+        self.entries
+            .iter()
+            .find(|e| e.provider == provider && e.model == model)
+    }
+
+    /// The entries whose model, readable name or provider contains every word of `query` (any case), in the
     /// endpoints' order (the current model stays where it is, CP11.9: the picker scrolls to it).
     /// All of them for an empty query.
     pub fn filter(&self, query: &str) -> Vec<&ModelEntry> {
@@ -491,7 +535,9 @@ impl ModelChoices {
         self.entries
             .iter()
             .filter(|entry| {
-                let haystack = format!("{} {}", entry.provider_name, entry.model).to_lowercase();
+                let name = entry.name.as_deref().unwrap_or_default();
+                let haystack =
+                    format!("{} {} {name}", entry.provider_name, entry.model).to_lowercase();
                 words.iter().all(|word| haystack.contains(word))
             })
             .collect()
@@ -500,6 +546,137 @@ impl ModelChoices {
 
 /// How many models the picker draws at once (a search narrows the rest).
 pub const MODELS_SHOWN: usize = 200;
+
+/// A model at a provider, as `native-ui.json` keeps it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelKey {
+    pub provider: String,
+    pub model: String,
+}
+
+impl ModelKey {
+    pub fn new(provider: impl Into<String>, model: impl Into<String>) -> Self {
+        Self {
+            provider: provider.into(),
+            model: model.into(),
+        }
+    }
+
+    fn is(&self, entry: &ModelEntry) -> bool {
+        self.provider == entry.provider && self.model == entry.model
+    }
+}
+
+/// The favourite models (starred, in the order they were starred) and the recently picked ones
+/// (the newest first), which every model list shows on top.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelMemory {
+    pub favourites: Vec<ModelKey>,
+    pub recent: Vec<ModelKey>,
+}
+
+/// The most favourites kept.
+const FAVOURITES_KEPT: usize = 100;
+/// The most recent picks kept, and shown (favourites among them are under Favourites).
+const RECENT_KEPT: usize = 20;
+pub const RECENT_SHOWN: usize = 5;
+
+/// The headings of the two lists on top.
+pub const FAVOURITES: &str = "Favourites";
+pub const RECENT: &str = "Recent";
+
+impl ModelMemory {
+    pub fn is_favourite(&self, provider: &str, model: &str) -> bool {
+        self.favourites
+            .iter()
+            .any(|k| k.provider == provider && k.model == model)
+    }
+
+    /// Stars the model, or takes its star off.
+    pub fn toggle_favourite(&mut self, provider: &str, model: &str) {
+        let key = ModelKey::new(provider, model);
+        match self.favourites.iter().position(|k| *k == key) {
+            Some(at) => {
+                self.favourites.remove(at);
+            }
+            None => {
+                self.favourites.push(key);
+                let over = self.favourites.len().saturating_sub(FAVOURITES_KEPT);
+                self.favourites.drain(..over);
+            }
+        }
+    }
+
+    /// The model was picked.
+    pub fn used(&mut self, provider: &str, model: &str) {
+        if provider.is_empty() || model.is_empty() {
+            return;
+        }
+        let key = ModelKey::new(provider, model);
+        self.recent.retain(|k| *k != key);
+        self.recent.insert(0, key);
+        self.recent.truncate(RECENT_KEPT);
+    }
+
+    /// Drops what a hand-edited file can hold: empty and repeated entries, too many.
+    pub fn sanitized(mut self) -> Self {
+        for (list, most) in [
+            (&mut self.favourites, FAVOURITES_KEPT),
+            (&mut self.recent, RECENT_KEPT),
+        ] {
+            let mut seen: Vec<ModelKey> = Vec::new();
+            list.retain(|k| {
+                let fresh = !k.provider.is_empty() && !k.model.is_empty() && !seen.contains(k);
+                if fresh {
+                    seen.push(k.clone());
+                }
+                fresh
+            });
+            list.truncate(most);
+        }
+        self
+    }
+
+    /// `entries` as a list shows them: the favourites, then up to [`RECENT_SHOWN`] of the recent
+    /// picks that are not among them, then the others under their provider's name, in the
+    /// endpoints' order. Each model once, with the heading it stands under. An open list is
+    /// arranged by the memory it opened with: a star or a pick moves no row under the pointer.
+    pub fn arrange<'a>(&self, entries: &[&'a ModelEntry]) -> Vec<(String, &'a ModelEntry)> {
+        let listed = |key: &ModelKey| entries.iter().copied().find(|e| key.is(e));
+        let mut shown: Vec<(String, &ModelEntry)> = self
+            .favourites
+            .iter()
+            .filter_map(|key| Some((FAVOURITES.to_string(), listed(key)?)))
+            .collect();
+        let favourite = |e: &ModelEntry| self.is_favourite(&e.provider, &e.model);
+        let recent: Vec<&ModelEntry> = self
+            .recent
+            .iter()
+            .filter_map(listed)
+            .filter(|e| !favourite(e))
+            .take(RECENT_SHOWN)
+            .collect();
+        shown.extend(recent.iter().map(|e| (RECENT.to_string(), *e)));
+        let mut providers: Vec<&str> = Vec::new();
+        for entry in entries {
+            if !providers.contains(&entry.provider.as_str()) {
+                providers.push(&entry.provider);
+            }
+        }
+        for provider in providers {
+            shown.extend(
+                entries
+                    .iter()
+                    .filter(|e| e.provider == provider)
+                    .filter(|e| !favourite(e))
+                    .filter(|e| !recent.iter().any(|r| std::ptr::eq(*r, **e)))
+                    .map(|e| (e.provider_name.clone(), *e)),
+            );
+        }
+        shown
+    }
+}
 
 // --- drafts ---------------------------------------------------------------------------------------
 
@@ -761,7 +938,77 @@ mod tests {
             provider: provider.into(),
             provider_name: provider.to_uppercase(),
             model: model.into(),
+            name: None,
         }
+    }
+
+    #[test]
+    fn a_short_model_name_drops_the_providers_part() {
+        for (title, short) in [
+            ("openrouter/aion-labs/aion-rp-llama-3.1-8b", "aion-rp-llama-3.1-8b"),
+            ("Anthropic: Claude Sonnet", "Claude Sonnet"),
+            ("Llama 3 (Q4/K_M)", "Llama 3 (Q4/K_M)"),
+            ("qwen3-coder", "qwen3-coder"),
+            ("models/", "models/"),
+        ] {
+            assert_eq!(short_model(title), short, "{title}");
+        }
+    }
+
+    #[test]
+    fn a_row_does_not_repeat_its_providers_name() {
+        let title = |model: &str| entry("openrouter", model).row_title().to_string();
+        assert_eq!(title("openrouter/auto"), "auto");
+        assert_eq!(title("anthropic/claude"), "anthropic/claude");
+        assert_eq!(title("openrouter/"), "openrouter/");
+    }
+
+    #[test]
+    fn favourites_and_recent_picks_stand_on_top_and_no_model_is_listed_twice() {
+        let entries = vec![
+            entry("or", "a"),
+            entry("or", "b"),
+            entry("or", "c"),
+            entry("local", "d"),
+        ];
+        let all: Vec<&ModelEntry> = entries.iter().collect();
+        let mut memory = ModelMemory::default();
+        memory.used("or", "c");
+        memory.used("local", "d");
+        memory.used("gone", "x");
+        memory.toggle_favourite("or", "b");
+        memory.toggle_favourite("or", "c");
+        let rows = |memory: &ModelMemory| -> Vec<String> {
+            memory
+                .arrange(&all)
+                .iter()
+                .map(|(heading, e)| format!("{heading}:{}", e.model))
+                .collect()
+        };
+        assert_eq!(
+            rows(&memory),
+            ["Favourites:b", "Favourites:c", "Recent:d", "OR:a"]
+        );
+        memory.toggle_favourite("or", "b");
+        assert_eq!(
+            rows(&memory),
+            ["Favourites:c", "Recent:d", "OR:a", "OR:b"]
+        );
+        // A picked model moves to the front, once.
+        memory.used("or", "c");
+        assert_eq!(memory.recent[0], ModelKey::new("or", "c"));
+        assert_eq!(memory.recent.len(), 3);
+        let tidy = ModelMemory {
+            favourites: vec![
+                ModelKey::new("", "x"),
+                ModelKey::new("or", "a"),
+                ModelKey::new("or", "a"),
+            ],
+            recent: (0..40).map(|n| ModelKey::new("or", format!("m{n}"))).collect(),
+        }
+        .sanitized();
+        assert_eq!(tidy.favourites, [ModelKey::new("or", "a")]);
+        assert_eq!(tidy.recent.len(), RECENT_KEPT);
     }
 
     #[test]

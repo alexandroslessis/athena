@@ -22,10 +22,10 @@ use athena_runtime::budget::BudgetProfile;
 
 use super::editor::{self, Editor, EditorChoice};
 use super::spec::{
-    ButtonSpec, Control, FieldKind, FieldSpec, GroupSpec, Look, Opt, RowSpec, Tone,
+    ButtonSpec, Control, FieldKind, FieldSpec, GroupSpec, Look, ModelRow, Opt, RowSpec, Tone,
 };
 use crate::model::CuratorRun;
-use crate::thread::composer::data::Mode;
+use crate::thread::composer::data::{FAVOURITES, Mode, ModelEntry, ModelMemory, RECENT};
 
 /// What the app remembers beside the core's settings (`native-ui.json`).
 #[derive(Clone, Debug, PartialEq)]
@@ -71,12 +71,7 @@ pub struct ThemeInfo {
 }
 
 /// A model the endpoints list.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ModelOpt {
-    pub provider: String,
-    pub provider_name: String,
-    pub model: String,
-}
+pub type ModelOpt = ModelEntry;
 
 /// An endpoint being added or edited.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,6 +100,8 @@ pub struct Ctx<'a> {
     pub native: &'a Native,
     pub themes: &'a [ThemeInfo],
     pub models: &'a [ModelOpt],
+    /// The favourite and recently picked models, on top of every model list.
+    pub memory: &'a ModelMemory,
     pub models_loaded: bool,
     /// Why the endpoints' models could not be listed (already masked).
     pub models_error: Option<&'a str>,
@@ -365,6 +362,7 @@ fn subagent_model(ctx: &Ctx) -> RowSpec {
     let mut options = vec![Opt::new(SAME_MODEL, "Same as the thread")];
     options.extend(model_options(
         ctx.models,
+        ctx.memory,
         own.then_some(value.as_str()),
         |id| data.endpoint_name(id),
     ));
@@ -648,20 +646,34 @@ fn endpoint_form(draft: &Draft) -> Vec<RowSpec> {
 
 // --- Models -------------------------------------------------------------------------------------
 
-/// The select's options for the models, `provider/model` as the value; `name` is what to call an
-/// endpoint the list doesn't have the value's model on.
+/// The select's options for the models, `provider/model` as the value, in the order every model
+/// list has (favourites, recent, then by provider); `name` is what to call an endpoint the list
+/// doesn't have the value's model on.
 pub fn model_options(
     models: &[ModelOpt],
+    memory: &ModelMemory,
     keep: Option<&str>,
     name: impl Fn(&str) -> String,
 ) -> Vec<Opt> {
-    let mut options: Vec<Opt> = models
-        .iter()
-        .map(|m| {
-            Opt::new(
+    let all: Vec<&ModelOpt> = models.iter().collect();
+    let mut options: Vec<Opt> = memory
+        .arrange(&all)
+        .into_iter()
+        .map(|(heading, m)| {
+            let mut option = Opt::new(
                 format!("{}/{}", m.provider, m.model),
-                format!("{}  ·  {}", m.model, m.provider_name),
-            )
+                format!("{}  ·  {}", m.title(), m.provider_name),
+            );
+            let kept = heading == FAVOURITES || heading == RECENT;
+            option.model = Some(ModelRow {
+                heading,
+                title: m.row_title().to_string(),
+                tip: (m.row_title() != m.model).then(|| m.model.clone()),
+                beside: kept.then(|| m.provider_name.clone()),
+                provider: m.provider.clone(),
+                model: m.model.clone(),
+            });
+            option
         })
         .collect();
     // The value in use is always offered, even if its endpoint is not listing it now.
@@ -695,7 +707,7 @@ fn models(ctx: &Ctx) -> Vec<GroupSpec> {
     };
     let mut main_row = RowSpec::new("model.default", "Default model")
         .describe("The model new threads start with. A thread keeps the model it has until you pick another in its composer.")
-        .select(model_options(ctx.models, Some(&main), name), &main, "Choose a model")
+        .select(model_options(ctx.models, ctx.memory, Some(&main), name), &main, "Choose a model")
         .keywords("main provider endpoint");
     if let Some(note) = loading {
         main_row = main_row.note(note);
@@ -708,7 +720,7 @@ fn models(ctx: &Ctx) -> Vec<GroupSpec> {
             format!("{}/{}", task.provider, task.model)
         };
         let mut options = vec![Opt::new("auto", "Same as the default model")];
-        options.extend(model_options(ctx.models, Some(&value), name));
+        options.extend(model_options(ctx.models, ctx.memory, Some(&value), name));
         let (title, description) = match task.label {
             Some((title, description)) => (title.to_string(), description.to_string()),
             None => aux_label(task.slot),
@@ -749,7 +761,7 @@ fn models(ctx: &Ctx) -> Vec<GroupSpec> {
         let value = format!("{}/{}", entry.provider, entry.model);
         let mut row = RowSpec::new(format!("fb.{at}"), format!("Fallback {}", at + 1))
             .select(
-                model_options(ctx.models, Some(&value), name),
+                model_options(ctx.models, ctx.memory, Some(&value), name),
                 &value,
                 "Choose a model",
             )
@@ -812,7 +824,7 @@ fn vision_rows(ctx: &Ctx) -> Vec<RowSpec> {
             }
         })
         .collect();
-    let mut options = model_options(ctx.models, None, endpoint);
+    let mut options = model_options(ctx.models, ctx.memory, None, endpoint);
     options.retain(|o| {
         !data
             .vision
@@ -897,7 +909,7 @@ fn context_rows(ctx: &Ctx) -> Vec<RowSpec> {
             }
         })
         .collect();
-    let mut options = model_options(ctx.models, None, endpoint);
+    let mut options = model_options(ctx.models, ctx.memory, None, endpoint);
     options.retain(|o| !shown.iter().any(|(p, m, ..)| o.value == format!("{p}/{m}")));
     rows.push(
         RowSpec::new("ctx.add", "Another model")
@@ -1301,6 +1313,8 @@ mod tests {
     use crate::settings::fixture::FixtureSettings;
     use crate::settings::api::SettingsApi as _;
 
+    static MEMORY: std::sync::OnceLock<ModelMemory> = std::sync::OnceLock::new();
+
     fn ctx_for<'a>(
         data: &'a Data,
         native: &'a Native,
@@ -1313,6 +1327,7 @@ mod tests {
             native,
             themes,
             models,
+            memory: MEMORY.get_or_init(Default::default),
             models_loaded: true,
             models_error: None,
             draft: None,
@@ -1333,6 +1348,7 @@ mod tests {
             provider: "local".into(),
             provider_name: "Local".into(),
             model: "qwen3-coder".into(),
+            name: None,
         }];
         let ctx = ctx_for(&data, &native, &[], &models, &curator);
         let mut ids = std::collections::HashSet::new();
@@ -1415,6 +1431,7 @@ mod tests {
             provider: "a".into(),
             provider_name: "A".into(),
             model: "m1".into(),
+            name: None,
         }];
         // The id is the value; a person reads the name.
         let name = |id: &str| {
@@ -1424,12 +1441,12 @@ mod tests {
                 id.to_string()
             }
         };
-        assert_eq!(model_options(&models, Some("a/m1"), name).len(), 1);
-        let with = model_options(&models, Some("b/gone"), name);
+        assert_eq!(model_options(&models, &Default::default(), Some("a/m1"), name).len(), 1);
+        let with = model_options(&models, &Default::default(), Some("b/gone"), name);
         assert_eq!(with.len(), 2);
         assert_eq!(with[0].value, "b/gone");
         assert_eq!(with[0].label, "gone  ·  Bee");
-        assert_eq!(model_options(&models, Some("/"), name).len(), 1);
+        assert_eq!(model_options(&models, &Default::default(), Some("/"), name).len(), 1);
         assert_eq!(split_model("openrouter/anthropic/claude"), Some(("openrouter".into(), "anthropic/claude".into())));
         assert_eq!(split_model("nomodel"), None);
     }

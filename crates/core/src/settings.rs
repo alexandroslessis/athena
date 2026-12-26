@@ -165,12 +165,28 @@ pub fn setup_status(settings: &Settings) -> SetupStatus {
     }
 }
 
+/// The most characters of a model's readable name.
+const NAME_CHARS: usize = 120;
+
+/// The endpoint's name for the model `id` as a list shows it: one line without control characters,
+/// and none when it says nothing the id does not.
+fn readable_name(id: &str, given: Option<&str>) -> Option<String> {
+    let name: String = given?
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let name: String = name.trim().chars().take(NAME_CHARS).collect();
+    (!name.is_empty() && name != id).then_some(name)
+}
+
 /// One provider in the model picker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerProvider {
     pub id: String,
     pub name: String,
     pub models: Vec<String>,
+    /// The readable names the endpoint gave for some of `models`, by id.
+    pub names: std::collections::HashMap<String, String>,
     pub is_current: bool,
     pub base_url: String,
     pub authenticated: bool,
@@ -507,9 +523,11 @@ impl Core {
         };
         let mut providers = Vec::new();
         for provider in &settings.providers {
+            let (models, names) = self.picker_ids(provider).await;
             providers.push(PickerProvider {
                 is_current: current_provider.as_deref() == Some(provider.id.as_str()),
-                models: self.picker_ids(provider).await,
+                models,
+                names,
                 id: provider.id.clone(),
                 name: provider.name.clone(),
                 base_url: provider.base_url.clone(),
@@ -523,16 +541,24 @@ impl Core {
         }
     }
 
-    /// [`ProviderSettings::model_ids`], keeping what the listing says of each model: the picker
-    /// asks anyway.
-    async fn picker_ids(&self, provider: &ProviderSettings) -> Vec<String> {
+    /// [`ProviderSettings::model_ids`] and the readable names the endpoint gave, keeping what the
+    /// listing says of each model: the picker asks anyway.
+    async fn picker_ids(
+        &self,
+        provider: &ProviderSettings,
+    ) -> (Vec<String>, std::collections::HashMap<String, String>) {
         let listed = if provider.discover_models && provider.ready() {
             provider.runtime().list_models().await.unwrap_or_default()
         } else {
             Vec::new()
         };
         self.remember_models(&provider.id, &provider.base_url, &listed);
-        provider.with_configured(listed.into_iter().map(|m| m.id).collect())
+        let names = listed
+            .iter()
+            .filter_map(|m| Some((m.id.clone(), readable_name(&m.id, m.given_name.as_deref())?)))
+            .collect();
+        let ids = provider.with_configured(listed.into_iter().map(|m| m.id).collect());
+        (ids, names)
     }
 
     /// The models the provider's endpoint at `endpoint` listed so far (empty: not asked yet, or it

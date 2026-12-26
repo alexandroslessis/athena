@@ -230,6 +230,10 @@ impl Checks<'_> {
                                 | "tab-scroll"
                                 // The model picker's list (scrolled to the current model, CP11.9).
                                 | "model-list"
+                                // The `/` and `@` menus scroll: with nothing typed, `/` holds more than fits (CP12.9).
+                                | "suggest-list"
+                                // A change opened whole scrolls in its box (CP12.9).
+                                | "approval-diff"
                         )
                     })
             })

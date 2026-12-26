@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::design::tokens::scale::Kind;
-use crate::thread::composer::data::Drafts;
+use crate::thread::composer::data::{Drafts, ModelMemory};
 
 /// How long after the last change the file is written.
 pub const SAVE_AFTER: Duration = Duration::from_millis(500);
@@ -126,6 +126,8 @@ pub struct UiState {
     pub sidebar_list: crate::sidebar::data::Prefs,
     /// The composer's unsent text per thread (Phase 5): bounded, see [`Drafts`].
     pub drafts: Drafts,
+    /// The favourite and recently picked models, on top of every model list (CP12.9).
+    pub models: ModelMemory,
     /// Flash the taskbar and show a Windows notification when a thread waits for an answer while
     /// the window is not where the user looks (CP5.3), and a notification when a turn finishes or
     /// fails while the window is not in front (0.5.2). Settings ▸ General ▸ Notifications.
@@ -310,6 +312,7 @@ impl Default for UiState {
             theme: None,
             sidebar_list: Default::default(),
             drafts: Drafts::default(),
+            models: ModelMemory::default(),
             notifications: true,
             taskbar_count: true,
             editor: Default::default(),
@@ -436,6 +439,10 @@ impl UiState {
             drafts: part("drafts")
                 .map(|v| Drafts::from_json(&v))
                 .unwrap_or_default(),
+            models: part("models")
+                .and_then(|v| serde_json::from_value::<ModelMemory>(v).ok())
+                .unwrap_or_default()
+                .sanitized(),
             notifications: part("notifications")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(defaults.notifications),
@@ -496,6 +503,24 @@ mod tests {
         assert_eq!(state, UiState::default().sanitized());
         assert!(state.sidebar.open && !state.right_panel.open);
         assert!(!state.window.has_position());
+    }
+
+    #[test]
+    fn favourite_and_recent_models_are_kept() {
+        let dir = tempdir().unwrap();
+        let mut state = UiState::default();
+        state.models.toggle_favourite("or", "a/b");
+        state.models.used("local", "c");
+        state.save(dir.path()).unwrap();
+        assert_eq!(UiState::load(dir.path()).models, state.models);
+        // Not an object: none, and the rest of the file is read.
+        std::fs::write(
+            UiState::path(dir.path()),
+            r#"{"models":[1],"show_hidden":true}"#,
+        )
+        .unwrap();
+        let loaded = UiState::load(dir.path());
+        assert!(loaded.show_hidden && loaded.models == Default::default());
     }
 
     #[test]

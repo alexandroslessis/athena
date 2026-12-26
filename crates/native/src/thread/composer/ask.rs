@@ -503,6 +503,8 @@ pub struct Nav {
     pub confirm_always: bool,
     /// An approval's "Details" are open (what the reason line leaves out).
     pub details_open: bool,
+    /// The lines "Open whole change" opened of an edit's approval (0: it is folded).
+    pub change_lines: usize,
     /// What each subagent will run on, as the user left it (CP11.23).
     pub picks: Vec<ModelPick>,
     /// The subagent the user is at: "Use for all" gives its model and effort to the others.

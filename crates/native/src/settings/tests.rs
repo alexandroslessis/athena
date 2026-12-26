@@ -805,7 +805,7 @@ fn the_editor_list_is_the_editors_found_and_keeps_a_default_that_is_not_found() 
     let l = rig.layout();
     let (list, row) = (l.bounds("options:native.editor"), l.bounds("option:native.editor:0"));
     assert_eq!(row.size.height, crate::design::menu::row_height());
-    assert_eq!(row.left() - list.left(), crate::design::menu::SMALL.inset + px(1.), "the inset and the border");
+    assert_eq!(row.left() - list.left(), crate::design::menu::SMALL.inset, "the inset (the border is the box around it)");
     // A machine where Cursor was found too: the list follows when the editors are looked for again.
     rig.backend.set_editors(vec![EditorChoice::zed(), EditorChoice::vs_code(), EditorChoice::known("cursor")]);
     let app = rig.app.clone();
@@ -1465,6 +1465,7 @@ fn the_wheel_over_an_open_select_moves_its_list_or_the_page_never_both() {
                 provider: "local".into(),
                 provider_name: "Local".into(),
                 model: format!("model-{i}"),
+                name: None,
             })
             .collect();
         cx.notify();

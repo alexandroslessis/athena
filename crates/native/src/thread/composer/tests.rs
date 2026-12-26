@@ -549,6 +549,39 @@ fn while_a_turn_runs_an_empty_composer_offers_stop_and_stop_stops_it() {
     );
 }
 
+/// Stop comes where Send was: the second click of a double click must not stop the turn, and the
+/// keyboard stays in the message box for the next message.
+#[core::prelude::v1::test]
+fn a_double_click_on_send_does_not_stop_and_the_keyboard_stays_with_the_message() {
+    let mut rig = rig();
+    rig.type_text("go");
+    rig.click("composer-send");
+    rig.settle();
+    assert_eq!(rig.text(), "", "sent");
+    rig.with_window(|window, cx| window.input("next", cx));
+    assert_eq!(rig.text(), "next", "the keyboard is in the message box");
+    rig.set_text("");
+    rig.backend.set_controls("t1", controls(|c| c.running = true));
+    rig.emit(CoreEvent::TurnStarted {
+        session_id: "t1".into(),
+        admission_id: "a".into(),
+    });
+    rig.settle();
+    assert!(rig.present("composer-stop"), "Stop stands where Send did");
+    let stops = |rig: &Rig| {
+        let stopped = |op: &ComposerOp| matches!(op, ComposerOp::Stop(_));
+        rig.ops().iter().filter(|op| stopped(op)).count()
+    };
+    rig.click("composer-stop");
+    assert_eq!(stops(&rig), 0, "right after the send");
+    rig.with_window(|window, cx| window.input("more", cx));
+    assert_eq!(rig.text(), "more", "the second click left the keyboard with the message");
+    rig.set_text("");
+    rig.cx.advance_clock(crate::thread::composer::panel::KEY_GUARD);
+    rig.click("composer-stop");
+    assert_eq!(stops(&rig), 1);
+}
+
 #[core::prelude::v1::test]
 fn sending_while_a_turn_runs_queues_it_and_the_strip_shows_what_the_core_queued() {
     let mut rig = running_rig(Vec::new());
@@ -1024,6 +1057,7 @@ fn many_models() -> Rig {
                         provider: "fixture".into(),
                         provider_name: "Fixture".into(),
                         model: format!("model-{n:02}"),
+                        name: None,
                     })
                     .collect(),
             });
@@ -1085,18 +1119,22 @@ fn the_picker_keeps_its_order_and_opens_on_the_current_model() {
     assert!(in_view(&mut rig, 39));
     rig.with_window(|window, cx| window.press("enter", cx));
     assert_eq!(rig.controls().model, "model-39");
-    // Opened again: it is on the new current one.
+    // Opened again: it is on the new current one, which now stands first, under "Recent".
     rig.with_window(|window, cx| window.press("escape", cx));
     rig.click("model-chip");
-    assert!(in_view(&mut rig, 39));
-    assert_eq!(lit(&mut rig), [39]);
+    assert!(in_view(&mut rig, 0));
+    assert_eq!(lit(&mut rig), [0]);
+    assert_eq!(
+        rig.layout().get("model-option-0").unwrap().label.as_deref(),
+        Some("model-39, Fixture")
+    );
     // A search (typed) highlights its first match; emptied, the current model again.
     rig.with_window(|window, cx| window.input("model-1", cx));
     assert_eq!(lit(&mut rig), [0]);
     rig.with_window(|window, cx| window.press("ctrl-a", cx));
     rig.with_window(|window, cx| window.press("backspace", cx));
-    assert_eq!(lit(&mut rig), [39]);
-    assert!(in_view(&mut rig, 39));
+    assert_eq!(lit(&mut rig), [0]);
+    assert!(in_view(&mut rig, 0));
 }
 
 #[core::prelude::v1::test]
@@ -1112,6 +1150,7 @@ fn a_current_model_past_the_pickers_cut_is_still_listed() {
                         provider: "fixture".into(),
                         provider_name: "Fixture".into(),
                         model: format!("model-{n:03}"),
+                        name: None,
                     })
                     .collect(),
             });
@@ -1167,6 +1206,7 @@ fn the_pickers_highlight_stays_on_its_model_when_the_list_is_read_again() {
         provider: "fixture".into(),
         provider_name: "Fixture".into(),
         model,
+        name: None,
     };
     rig.backend.set_choices(data::ModelChoices {
         entries: std::iter::once(entry("a-new-one".into()))
@@ -1236,22 +1276,14 @@ fn the_mode_menu_picks_a_mode_and_closes() {
 }
 
 impl Rig {
-    /// One move of the pointer straight onto `name`, however far it is.
-    fn point_at(&mut self, name: &str) {
-        let at = self.layout().bounds(name).center();
-        self.with_window(move |window, cx| {
-            window.pointer_move(at, None, cx);
-        });
-    }
-
-    /// The mode the open permissions menu describes.
-    fn described(&mut self) -> Mode {
-        let view = self.view.clone();
-        self.cx
-            .update_window(self.window, |_, window, cx| {
-                view.read(cx).described(window, cx)
-            })
-            .unwrap()
+    /// The permissions menu's row that has the keyboard.
+    fn focused_mode(&mut self) -> Option<Mode> {
+        Mode::ALL.into_iter().find(|mode| {
+            let layout = self.layout();
+            layout
+                .get(&format!("mode-option-{}", mode.id()))
+                .is_ok_and(|row| row.focused == Some(true))
+        })
     }
 
     /// A key where the focus is (`press` puts it in the message box first).
@@ -1260,58 +1292,47 @@ impl Rig {
     }
 }
 
-/// A fast pointer jumps from one segment to another in one move: the new segment's "entered" and
-/// the old one's "left" arrive in one go, the new one first when the pointer moved right.
+/// Flaw 50: each mode is listed with its name and what it asks, one row under the other, and the
+/// arrows go along them.
 #[core::prelude::v1::test]
-fn the_permissions_description_follows_the_segment_under_a_fast_pointer() {
-    let mut rig = rig();
-    rig.click("mode-chip");
-    assert_eq!(rig.described(), Mode::Auto);
-    let at = |mode: Mode| format!("mode-option-{}", mode.id());
-    // Rightwards, leftwards, and from one end to the other.
-    for mode in [
-        Mode::AcceptEdits,
-        Mode::Yolo,
-        Mode::Manual,
-        Mode::Auto,
-        Mode::Plan,
-        Mode::Yolo,
-    ] {
-        rig.point_at(&at(mode));
-        assert_eq!(rig.described(), mode);
-    }
-    // Off the segments: the thread's own mode again.
-    rig.point_at("mode-description");
-    assert_eq!(rig.described(), Mode::Auto);
-}
-
-#[core::prelude::v1::test]
-fn the_permissions_description_follows_the_keyboard() {
-    // A thread in Accept edits (the arrows start from its segment).
+fn the_permissions_menu_says_what_every_mode_asks() {
+    // A thread in Accept edits (the arrows start from its row).
     let mut rig = rig_with(Target::Thread("t1".into()), (800., 600.), |b: &FixtureBackend| {
         b.set_controls("t1", controls(|c| c.mode = Mode::AcceptEdits))
     });
     rig.click("mode-chip");
-    // A pointer left on a segment does not hold the description against the keys.
-    rig.point_at("mode-option-manual");
-    rig.key("right");
-    assert_eq!(rig.described(), Mode::Auto);
-    rig.key("right");
-    assert_eq!(rig.described(), Mode::Yolo);
-    rig.key("right");
-    assert_eq!(rig.described(), Mode::Manual, "round the end");
-    rig.key("left");
-    assert_eq!(rig.described(), Mode::Yolo);
-    // Where Tab goes (the app's root binds it), after keys.
-    rig.with_window(|window, cx| window.focus_prev(cx));
-    assert_eq!(rig.described(), Mode::Auto);
-    // The pointer takes over again.
-    rig.point_at("mode-option-plan");
-    assert_eq!(rig.described(), Mode::Plan);
-    // The arrows start where the focus is (Auto), and Enter picks what is described.
-    rig.key("left");
-    rig.key("left");
-    assert_eq!(rig.described(), Mode::Plan);
+    let layout = rig.layout();
+    let mut check = layout.check();
+    let rows: Vec<String> = Mode::ALL
+        .iter()
+        .map(|mode| format!("mode-option-{}", mode.id()))
+        .collect();
+    for row in &rows {
+        check
+            .inside(row, "mode-panel")
+            .inside(&format!("{row}/mode-name"), row)
+            .inside(&format!("{row}/mode-description"), row);
+    }
+    for pair in rows.windows(2) {
+        check.apart(&pair[0], &pair[1]);
+        assert!(
+            layout.bounds(&pair[0]).bottom() <= layout.bounds(&pair[1]).top() + px(0.5),
+            "one under the other"
+        );
+    }
+    check.assert();
+    rig.key("down");
+    assert_eq!(rig.focused_mode(), Some(Mode::Auto));
+    rig.key("down");
+    assert_eq!(rig.focused_mode(), Some(Mode::Yolo));
+    rig.key("down");
+    assert_eq!(rig.focused_mode(), Some(Mode::Manual), "round the end");
+    rig.key("up");
+    assert_eq!(rig.focused_mode(), Some(Mode::Yolo));
+    rig.key("up");
+    rig.key("up");
+    rig.key("up");
+    assert_eq!(rig.focused_mode(), Some(Mode::Plan));
     rig.key("enter");
     assert!(!rig.present("mode-panel"));
     assert_eq!(rig.controls().mode, Mode::Plan);
@@ -1802,8 +1823,10 @@ fn the_queue_sits_above_the_card_and_each_item_has_its_buttons_on_its_row() {
     let mut check = layout.check();
     check
         .inside("composer-queue", "composer-area")
-        .same_row("queued-send-0", "queued-text-0")
-        .same_row("queued-remove-0", "queued-text-0")
+        // Under the message, at its right edge (flaw 49).
+        .apart("queued-send-0", "queued-text-0")
+        .apart("queued-remove-0", "queued-text-0")
+        .same_row("queued-remove-0", "queued-send-0")
         .same_row("queued-steer-0", "queued-send-0")
         .same_row("queued-send-1", "queued-remove-1")
         .inside("queued-text-1", "composer-queue")
@@ -1815,6 +1838,10 @@ fn the_queue_sits_above_the_card_and_each_item_has_its_buttons_on_its_row() {
     let short = layout.bounds("queued-text-0").size.height.as_f32();
     assert!(long > short * 1.2 && long < short * 2., "{long} vs {short}");
     assert!(rig.present("queued-more-1") && !rig.present("queued-more-0"));
+    // One column: the last button of every row ends where the messages do (flaw 49).
+    let (first, second) = (layout.bounds("queued-remove-0"), layout.bounds("queued-remove-1"));
+    assert!((first.right() - second.right()).abs() < px(0.6), "{first:?} {second:?}");
+    assert!((first.right() - layout.bounds("queued-text-0").right()).abs() < px(8.));
     // The bubbles are right-aligned like the user's own messages.
     assert!((layout.bounds("queued-0").right() - card.right()).abs() < px(1.));
 }
@@ -1843,8 +1870,108 @@ fn the_menus_open_above_the_card_inside_the_window() {
     let mut check = layout.check();
     check
         .inside("mode-option-plan", "mode-panel")
-        .same_row("mode-option-manual", "mode-option-yolo");
+        .inside("mode-option-yolo", "mode-panel");
     check.assert();
+}
+
+/// The label of an element, as its menu row names it.
+fn label_of(rig: &mut Rig, name: &str) -> String {
+    rig.layout().get(name).unwrap().label.clone().unwrap()
+}
+
+/// CP12.9 (flaw 18): a star keeps a model on top under "Favourites", a pick under "Recent", and
+/// the rest follow under their provider's name, each model listed once.
+#[core::prelude::v1::test]
+fn the_picker_keeps_favourites_and_recent_picks_on_top() {
+    let mut rig = many_models();
+    rig.click("model-chip");
+    assert!(rig.present("model-heading-0"));
+    assert!(!rig.present("model-heading-1"), "one provider, nothing kept yet");
+    // The lit row (the current model) shows its star.
+    rig.click("model-star-30");
+    assert!(rig.present("model-panel"), "a star does not close the list");
+    assert_eq!(rig.controls().model, "model-30", "nor pick");
+    // No row moves while the list is open: a second click takes the star off the same model.
+    assert_eq!(label_of(&mut rig, "model-option-30"), "model-30, Fixture");
+    rig.click("model-star-30");
+    let favourite = |rig: &mut Rig| {
+        let view = rig.view.clone();
+        rig.read(|cx| view.read(cx).model().read(cx).model_memory(cx))
+            .is_favourite("fixture", "model-30")
+    };
+    assert!(!favourite(&mut rig));
+    rig.click("model-star-30");
+    assert!(favourite(&mut rig));
+    // Opened again, the list is at its current model, which stands first.
+    rig.with_window(|window, cx| window.press("escape", cx));
+    assert!(!rig.present("model-panel"), "Escape still closes it after a star");
+    rig.click("model-chip");
+    rig.settle();
+    assert_eq!(label_of(&mut rig, "model-option-0"), "model-30, Fixture");
+    let said = |rig: &mut Rig, name: &str| rig.layout().get(name).unwrap().text.clone().unwrap();
+    assert_eq!(said(&mut rig, "model-heading-0"), "Favourites");
+    let layout = rig.layout();
+    let mut check = layout.check();
+    check
+        .inside("model-heading-0", "model-panel")
+        .inside("model-option-0", "model-panel")
+        .inside("model-star-0", "model-option-0")
+        .apart("model-heading-0", "model-option-0");
+    check.assert();
+    let view = rig.view.clone();
+    let kept = rig.read(|cx| view.read(cx).model().read(cx).model_memory(cx));
+    assert!(kept.is_favourite("fixture", "model-30"));
+}
+
+/// A favourite or a recent pick says whose it is, as the rows under a provider's name need not.
+#[core::prelude::v1::test]
+fn a_kept_model_names_its_provider() {
+    let mut rig = many_models();
+    rig.click("model-chip");
+    rig.click("model-star-30");
+    assert!(!rig.present("model-provider-30"), "it stands under the provider's name");
+    rig.with_window(|window, cx| window.press("escape", cx));
+    rig.click("model-chip");
+    rig.settle();
+    let layout = rig.layout();
+    assert_eq!(layout.get("model-provider-0").unwrap().text.as_deref(), Some("Fixture"));
+    layout
+        .check()
+        .inside("model-provider-0", "model-option-0")
+        .apart("model-provider-0", "model-star-0")
+        .assert();
+}
+
+/// The permissions menu and the picker stay below the title bar of a low window; what has no room
+/// scrolls.
+#[core::prelude::v1::test]
+fn the_footers_menus_fit_a_low_window() {
+    let low = crate::ui_state::MIN_WINDOW.1;
+    let mut rig = rig_with(Target::Thread("t1".into()), (352., low), |_: &FixtureBackend| {});
+    for (chip, panel) in [("mode-chip", "mode-panel"), ("model-chip", "model-panel")] {
+        rig.click(chip);
+        rig.settle();
+        let top = rig.layout().bounds(panel).top().as_f32();
+        assert!(top >= crate::titlebar::HEIGHT, "{panel}: {top}");
+    }
+}
+
+/// CP12.9 (flaw 16): `/` alone lists the commands and then the skills under their headings; a
+/// search has no headings.
+#[core::prelude::v1::test]
+fn a_bare_slash_lists_commands_then_skills_under_headings() {
+    let mut rig = rig();
+    rig.type_text("/");
+    rig.settle();
+    let layout = rig.layout();
+    assert_eq!(
+        layout.get("suggest-heading:0").unwrap().text.as_deref(),
+        Some("Commands")
+    );
+    rig.type_text("in");
+    rig.settle();
+    assert!(!rig.present("suggest-heading:0"), "a search is one list");
+    assert!(rig.present("suggest-item:0"));
 }
 
 /// CP8.2: the context meter left the footer for the thread details card.

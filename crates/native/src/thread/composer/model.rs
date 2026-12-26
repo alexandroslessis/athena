@@ -42,7 +42,7 @@ use athena_core::{CoreEvent, ModelPick};
 use super::ask::{Answer, Asks, Request};
 use super::attach::{self, Attachment, MAX_ATTACHMENTS};
 use super::data::{
-    AgentChoice, Controls, ModelChoices, Pick, Picks, QueueOp, QueuedItem, SendRequest, Sent, SentMessage,
+    AgentChoice, Controls, ModelChoices, ModelMemory, Pick, Picks, QueueOp, QueuedItem, SendRequest, Sent, SentMessage,
     sendable,
 };
 use super::mention::{self, AppCommand, CommandOrigin, CommandSpec, Suggestion, Typed};
@@ -271,6 +271,7 @@ impl ComposerModel {
             child: Default::default(),
         };
         model.adopt_copy(cx);
+        model.follow_models(cx);
         model.refresh_agents(cx);
         model.refresh(cx);
         model.begin_sent(cx);
@@ -1679,14 +1680,7 @@ impl ComposerModel {
     /// start-up and every ten minutes), shown at once and followed as it is read again. Asks the
     /// endpoints only when there is no list yet (the first read failed or is not made).
     pub fn load_choices(&mut self, cx: &mut Context<Self>) {
-        if self.models.is_none() {
-            let list = ModelList::shared(&self.backend, cx);
-            let followed = cx.observe(&list, |this, list, cx| {
-                this.choices = list.read(cx).choices();
-                cx.notify();
-            });
-            self.models = Some((list, followed));
-        }
+        self.follow_models(cx);
         let Some((list, _)) = &self.models else {
             return;
         };
@@ -1695,10 +1689,65 @@ impl ComposerModel {
         cx.notify();
     }
 
+    /// Follows the app's model list without asking for it: the chip names the model by the
+    /// endpoint's readable name, and the picker has the favourites and recent picks.
+    fn follow_models(&mut self, cx: &mut Context<Self>) {
+        if self.models.is_some() {
+            return;
+        }
+        let list = ModelList::shared(&self.backend, cx);
+        let followed = cx.observe(&list, |this, list, cx| {
+            this.choices = list.read(cx).choices();
+            cx.notify();
+        });
+        self.choices = list.read(cx).choices();
+        self.models = Some((list, followed));
+    }
+
+    /// The favourite and recently picked models.
+    pub fn model_memory(&self, cx: &gpui_kit::App) -> ModelMemory {
+        self.models
+            .as_ref()
+            .map(|(list, _)| list.read(cx).memory().clone())
+            .unwrap_or_default()
+    }
+
+    /// Stars a model in the picker, or takes its star off.
+    pub fn toggle_favourite(&mut self, provider: &str, model: &str, cx: &mut Context<Self>) {
+        self.follow_models(cx);
+        if let Some((list, _)) = &self.models {
+            list.update(cx, |list, cx| list.toggle_favourite(provider, model, cx));
+        }
+    }
+
+    /// A model was picked in one of this composer's pickers.
+    pub fn used_model(&mut self, provider: &str, model: &str, cx: &mut Context<Self>) {
+        self.follow_models(cx);
+        if let Some((list, _)) = &self.models {
+            list.update(cx, |list, cx| list.used(provider, model, cx));
+        }
+    }
+
+    /// [`Self::model_title`] where only the id is known (a subagent's model).
+    pub fn title_of(&self, model: &str, cx: &gpui_kit::App) -> String {
+        ModelList::title_of(&self.backend, model, cx)
+    }
+
+    /// What a button calls `model` at `provider`: the endpoint's readable name, else the id.
+    pub fn model_title(&self, provider: &str, model: &str) -> String {
+        match &self.choices {
+            Choices::Ready(choices) => choices
+                .find(provider, model)
+                .map_or_else(|| model.to_string(), |e| e.title().to_string()),
+            _ => model.to_string(),
+        }
+    }
+
     /// Picks the model of the next turn (applied from the next turn, as the core defers a pick
     /// made while a turn runs). On the new-thread screen it also becomes the default for new
     /// threads.
     pub fn pick_model(&mut self, provider: &str, model: &str, cx: &mut Context<Self>) {
+        self.used_model(provider, model, cx);
         // A read in flight started before the pick: it is read again, not shown.
         self.generation += 1;
         self.controls.provider = provider.to_string();

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.16 (2026-12-26)
+
+- **Background commands stay folded.** A command the agent starts in the background is one line in the conversation,
+  with **Running in background** and its time. It opens when you click it, not by itself; **Stop** is also in the
+  line under the last message. A command the agent waits for still opens on its output while it runs.
+- **Skills and Subagents in the thread details** are rows with an arrow that open a list, like the branch and the
+  Python environment. A click in the list does what it did before: it opens the skill or the subagent in the right panel.
+  The arrow keys and `Enter` work too. The **Subagents** row says when one waits for you.
+
 ## 0.5.15 (2026-12-26)
 
 - **Favourite and recent models.** The star on a model's row keeps it at the top of the model list, and the last

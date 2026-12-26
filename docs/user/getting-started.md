@@ -82,6 +82,7 @@ A thread is one conversation with the agent, in one folder.
    (or script) that is still running opens by itself on its output as it prints, the last twelve
    lines with a scroll inside; the list follows the end until you scroll up in it, and the card
    closes again when the command ends, unless you opened it. Click it while it runs to close it.
+   A command that goes on in the background stays on one line until you click it.
 4. When the agent wants to run something risky, or has a question, a panel opens above the message
    box. See [Modes and approvals](modes-and-approvals.md).
 5. While it works you can type the next message: `Enter` queues it for after the turn, and

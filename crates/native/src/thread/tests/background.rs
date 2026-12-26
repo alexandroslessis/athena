@@ -158,13 +158,58 @@ fn kills(rig: &Rig) -> usize {
         .count()
 }
 
-/// A rig with one background command running, its call over.
+/// A rig with one background command running, its call over and its card as it comes: folded.
 fn dev_server() -> Rig {
     let mut rig = empty();
     rig.emit(started("c1", "terminal", background_args("npm run dev")));
     rig.emit(changed(running("", 1)));
     rig.emit(completed("c1", "terminal", background_result("proc_1")));
     rig
+}
+
+/// The same with the card opened by a click.
+fn opened_dev_server() -> Rig {
+    let mut rig = dev_server();
+    press(&mut rig, "entry-head", "c1");
+    rig
+}
+
+/// From the call's start to the command's end the card is one line; only a click unfolds it, and
+/// what the user opened stays open.
+#[core::prelude::v1::test]
+fn a_background_commands_card_stays_folded_until_it_is_clicked() {
+    let mut rig = empty();
+    let folded = |rig: &mut Rig| {
+        assert!(!entry(rig, "c1", |_, e| e.shown_open()));
+        assert!(there(rig, "entry-head", "c1") && !there(rig, "entry-body", "c1"));
+    };
+    rig.emit(started("c1", "terminal", background_args("npm run dev")));
+    folded(&mut rig);
+    rig.emit(changed(running("starting", 1)));
+    folded(&mut rig);
+    rig.emit(completed("c1", "terminal", background_result("proc_1")));
+    rig.emit(changed(running("listening on 5173", 2)));
+    folded(&mut rig);
+    assert!(there(&mut rig, "process-state", "c1"), "its line says that it runs");
+    press(&mut rig, "entry-head", "c1");
+    assert!(there(&mut rig, "entry-body", "c1") && there(&mut rig, "process-stop", "c1"));
+    rig.emit(changed(snapshot(
+        "proc_1",
+        "c1",
+        "npm run dev",
+        ProcessState::Exited { code: Some(0) },
+        "bye",
+        3,
+    )));
+    assert!(there(&mut rig, "entry-body", "c1"), "opened by the user: open after its end");
+}
+
+/// A command that is not in the background still opens by itself on its output.
+#[core::prelude::v1::test]
+fn a_command_the_agent_waits_for_still_opens_by_itself() {
+    let mut rig = empty();
+    rig.emit(started("c1", "terminal", json!({"command": "cargo build"})));
+    assert!(there(&mut rig, "entry-body", "c1"));
 }
 
 #[core::prelude::v1::test]
@@ -180,8 +225,9 @@ fn the_card_goes_on_after_its_call_with_the_output_as_it_comes() {
     });
     assert_eq!(
         (status, live, open, label),
-        (Status::Done, true, true, Some("Running in background"))
+        (Status::Done, true, false, Some("Running in background"))
     );
+    press(&mut rig, "entry-head", "c1");
     assert!(there(&mut rig, "process-state", "c1") && there(&mut rig, "process-stop", "c1"));
     assert!(rig.read(|m, _| m.counting()), "its time counts");
 
@@ -203,7 +249,7 @@ fn the_card_goes_on_after_its_call_with_the_output_as_it_comes() {
 
 #[core::prelude::v1::test]
 fn stop_on_the_card_asks_the_core_once_and_says_so_until_it_ends() {
-    let mut rig = dev_server();
+    let mut rig = opened_dev_server();
     press(&mut rig, "process-stop", "c1");
     assert_eq!(kills(&rig), 1);
     assert!(rig.read(|m, _| m.is_stopping("proc_1")));
@@ -228,13 +274,12 @@ fn stop_on_the_card_asks_the_core_once_and_says_so_until_it_ends() {
     });
     assert_eq!(
         (live, open, label, exit),
-        (false, false, Some("Stopped"), None)
+        (false, true, Some("Stopped"), None)
     );
     assert!(!rig.read(|m, _| m.counting() || m.is_stopping("proc_1")));
     assert!(there(&mut rig, "process-state", "c1") && !there(&mut rig, "process-stop", "c1"));
-    // Opened again: its last output, and no Stop.
-    press(&mut rig, "entry-head", "c1");
-    assert!(there(&mut rig, "command-text", "c1") && !there(&mut rig, "process-stop", "c1"));
+    // Still open: its last output, and no Stop.
+    assert!(there(&mut rig, "command-text", "c1"));
     assert!(text(&mut rig, "c1").contains("bye"));
 }
 
@@ -260,13 +305,13 @@ fn at_the_end_the_card_shows_the_exit_code_and_how_long_it_ran() {
     assert!(there(&mut rig, "exit-code", "c1") && !there(&mut rig, "process-state", "c1"));
     assert!(
         !there(&mut rig, "command-text", "c1"),
-        "it closes as it ends"
+        "nobody opened it"
     );
 }
 
 #[core::prelude::v1::test]
 fn a_card_the_user_closed_stays_closed_while_it_runs() {
-    let mut rig = dev_server();
+    let mut rig = opened_dev_server();
     press(&mut rig, "entry-head", "c1");
     assert!(!there(&mut rig, "command-text", "c1"));
     rig.emit(changed(running("more", 2)));
@@ -383,7 +428,7 @@ fn a_folded_run_keeps_the_running_command_on_screen() {
     let row = entry(&mut rig, "c1", |row, _| row);
     let header = format!("work:{row}");
     assert!(rig.layout().get(&header).is_ok());
-    assert!(there(&mut rig, "process-stop", "c1"));
+    assert!(there(&mut rig, "process-state", "c1"));
     assert!(!there(&mut rig, "entry-head", "r"));
     rig.emit(changed(snapshot(
         "proc_1",
@@ -467,7 +512,7 @@ fn a_card_follows_the_new_id_its_call_was_given() {
         (e.card.status, e.card.process_running())
     });
     assert_eq!((status, running), (Status::Done, true));
-    assert!(there(&mut rig, "process-stop", "c1_2"));
+    assert!(there(&mut rig, "process-state", "c1_2"));
 }
 
 #[core::prelude::v1::test]
@@ -517,7 +562,7 @@ fn a_command_that_ends_while_a_retry_is_refused_ends_on_its_card() {
 
 #[core::prelude::v1::test]
 fn a_stop_that_did_not_end_it_can_be_pressed_again() {
-    let mut rig = dev_server();
+    let mut rig = opened_dev_server();
     rig.backend.fail_with(Some("still running"));
     press(&mut rig, "process-stop", "c1");
     assert!(!rig.read(|m, _| m.is_stopping("proc_1")));

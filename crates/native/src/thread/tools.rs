@@ -799,7 +799,7 @@ impl ToolCard {
     }
 
     /// Whether this is a running command, or a background command that still runs: its card
-    /// opens on the live output.
+    /// shows the live output (which of them open by themselves: `ToolEntry::shown_open`).
     pub fn is_live(&self) -> bool {
         self.process_running()
             || (self.status == Status::Running && matches!(self.detail, Detail::Command { .. }))

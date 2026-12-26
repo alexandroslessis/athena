@@ -31,7 +31,8 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   skill apply or go together, CP11.18), taint tracking for untrusted content. A skill another program
   adds, changes or deletes is picked up without a restart (before each turn and when the `/` menu
   opens), and the conversation says "Skill loaded: *name*" whenever a skill's text comes into it;
-  the thread details list the loaded ones and how each came in (CP11.12). Agents from other folders
+  the thread details list the loaded ones and how each came in (CP11.12; a pop-up list like the branch's
+  since v0.5.16). Agents from other folders
   (CP11.26, off by default): Markdown agent definitions of Claude Code and OpenCode from their home
   folders, folders you add, and a project's folders (each off until switched on), listed in Settings
   ▸ Agents. A new thread can take one (its text in the instructions, its model if set up here, only
@@ -40,14 +41,15 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   extract, vision, checkpoints, `run_script`, and delegation. The terminal and `run_script` show their
   output while they run: the running card opens on its last twelve lines (colours kept) and follows the
   end until you scroll up; Python children run unbuffered (Phase 10, CP10.3). A command started in the
-  background keeps its card live after the call (CP11.24): the newest output, "Running in background",
-  its time and **Stop** (which ends everything it started), then its exit code or "Stopped"; a line
+  background keeps its card live after the call (CP11.24): "Running in background" and its time on one
+  line, which a click unfolds (never by itself, v0.5.16) to the newest output and **Stop** (which ends
+  everything it started), then its exit code or "Stopped"; a line
   under the last message (CP12.4) names what runs ("Waiting on 1 subagent and 1 command", "Running"
   while the agent works) and opens in place with **Details**: a subagent's row opens it, a command
   shows its live output and a jump to its card, each has its **Stop**, and the line's **Stop** ends
   them all but not the turn; a request of a subagent has its own line above it
-  ("2 subagents need approval"), the thread details card lists the subagents with their state and
-  time, and a sidebar row says how many run;
+  ("2 subagents need approval"), the thread details card says how many run or wait and
+  lists the subagents with their state and time in a pop-up list, and a sidebar row says how many run;
   after Athena closes (without asking, as before) the card shows the last output and "Ended when
   Athena closed" (the newest 8 KB kept, `processes\` in the data folder); a `process_manage` wait or
   check reads as a command's card and relays what comes meanwhile. A delegation is a line

@@ -2,7 +2,9 @@
 //! the right, one rounded rectangle with two hover levels and a hairline between the parts, and,
 //! for a row whose choice comes from a searchable list, the popover it opens and that list's box.
 //! "Open in" draws its row with [`split_row`] (its chevron has a menu of its own); the branch row
-//! opens a [`popover`] from either part. A second selector of this kind reuses both.
+//! opens a [`popover`] from either part, and so do the Python, "Subagents" and "Skills" rows. Every
+//! row of the card with things under it is made of these two (user, 2026-12-26); a plain list needs
+//! no menu of its own, see [`super::item_menu`].
 //!
 //! t3code: `apps/web/src/components/chat/threadDetailsPanelStyles.ts` (the split row, its hover
 //! fills and its 1 x 16 px separator), `ui/combobox.tsx` (a popover with a filter over a list).

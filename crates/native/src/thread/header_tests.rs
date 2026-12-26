@@ -75,6 +75,7 @@ fn rig_full(
         super::header::bind(cx);
         super::branch_menu::bind(cx);
         super::python_menu::bind(cx);
+        super::item_menu::bind(cx);
         crate::workspace::bind(cx);
     });
     let mut snapshot = fixture::snapshot();
@@ -1758,11 +1759,14 @@ mod details {
         let mut check = l.check();
         check
             .inside("details-skills", "thread-details")
-            .inside("details-skills-list", "thread-details");
+            .inside("details-skills-list", "details-skills-menu");
         check.assert();
-        // A click opens the skill's text in the right panel.
+        // A list under its row, as the branch's is, not a part of the card.
+        assert!(l.bounds("details-skills-menu").top() >= l.bounds("details-skills").bottom());
+        // A click opens the skill's text in the right panel and closes the list.
         rig.click("details-skill:1");
         assert_eq!(panel_skill(&mut rig).as_deref(), Some("deploy-checklist"));
+        assert!(rig.layout().get("details-skills-menu").is_err());
         // The panel took the card's room: closed, the card is back.
         ws_call(&mut rig, |ws, cx| ws.toggle_right_panel(cx));
         // In a turn, what arrives is added.
@@ -1798,12 +1802,10 @@ mod details {
         assert_eq!(row(&mut rig), "Skills: 1 loaded");
     }
 
-    /// In a low window the opened list gives way and scrolls: the card stays inside the window,
-    /// and the last skill can be reached.
-    #[core::prelude::v1::test]
-    fn the_opened_skills_stay_inside_a_low_window() {
+    /// Twelve skills in a window of `size`.
+    fn skills_rig(size: (f32, f32)) -> Rig {
         use athena_core::loaded::{LoadedBy, ThreadSkill};
-        let mut rig = rig_full((1920., 480.), true, None, |_, backend| {
+        rig_full(size, true, None, |_, backend| {
             backend.set_header("t1", branch_info());
             backend.update_controls("t1", |c| c.context = Some((27_000, 200_000)));
             let skills = (0..12).map(|i| ThreadSkill {
@@ -1811,17 +1813,82 @@ mod details {
                 by: vec![LoadedBy::User],
             });
             backend.set_loaded_skills("t1", skills.collect());
-        });
+        })
+    }
+
+    /// In a low window the card keeps its height and the list, which scrolls, stays inside the
+    /// window.
+    #[core::prelude::v1::test]
+    fn the_opened_skills_stay_inside_a_low_window() {
+        let mut rig = skills_rig((1920., 480.));
         rig.click("details-skills");
         let l = rig.layout();
-        let mut check = l.check();
-        check
+        l.check()
             .inside("thread-details", "main")
             .inside("details-skills", "thread-details")
-            .inside("details-skills-list", "thread-details");
-        check.assert();
-        let list = l.bounds("details-skills-list");
-        assert!(list.size.height.as_f32() > 40., "{list:?}");
+            .inside("details-skills-list", "details-skills-menu")
+            .assert();
+        let menu = l.bounds("details-skills-menu");
+        assert!(menu.top().as_f32() >= 0. && menu.bottom().as_f32() <= 480., "{menu:?}");
+        assert!(menu.size.height.as_f32() > 100., "{menu:?}");
+    }
+
+    /// The skills' row works as the branch's does: either part opens the list, `Escape` or the row
+    /// closes it; the arrow keys go round the rows and `Enter` opens the lit one.
+    #[core::prelude::v1::test]
+    fn the_skills_list_opens_from_both_parts_and_takes_the_keys() {
+        let mut rig = skills_rig(LARGE);
+        for part in ["details-skills", "details-skills-chevron"] {
+            assert!(rig.layout().get("details-skills-menu").is_err());
+            rig.click(part);
+            assert!(rig.layout().get("details-skills-menu").is_ok(), "{part}");
+            rig.press("escape");
+            assert!(rig.layout().get("details-skills-menu").is_err(), "{part}: Escape");
+        }
+        rig.click("details-skills");
+        rig.click("details-skills");
+        assert!(rig.layout().get("details-skills-menu").is_err(), "a second click");
+        rig.click("details-skills");
+        rig.press("down");
+        rig.press("down");
+        rig.press("up");
+        rig.press("enter");
+        assert_eq!(panel_skill(&mut rig).as_deref(), Some("skill-1"));
+        assert!(rig.layout().get("details-skills-menu").is_err());
+        // Up from the first row is the last one, scrolled into view.
+        ws_call(&mut rig, |ws, cx| ws.toggle_right_panel(cx));
+        rig.click("details-skills");
+        rig.press("up");
+        let l = rig.layout();
+        l.check().inside("details-skill:11", "details-skills-list").assert();
+        rig.press("enter");
+        assert_eq!(panel_skill(&mut rig).as_deref(), Some("skill-11"));
+    }
+
+    /// A list whose last skill a compaction took away closes with its row.
+    #[core::prelude::v1::test]
+    fn an_open_list_goes_with_its_last_item() {
+        let mut rig = skills_rig(LARGE);
+        rig.click("details-skills");
+        rig.backend.set_loaded_skills("t1", Vec::new());
+        rig.backend.emit(
+            Recorded::TurnEnded {
+                outcome: "complete".into(),
+                error: None,
+                text: String::new(),
+                user_row: None,
+                last_row: None,
+            }
+            .to_core("t1"),
+        );
+        rig.settle();
+        assert!(rig.layout().get("details-skills").is_err());
+        let ws = rig.workspace.clone();
+        let menu = rig.cx.update(|cx| {
+            let card = ws.read(cx).thread_details().cloned().expect("the card");
+            card.read(cx).has_menu()
+        });
+        assert!(!menu, "no list is left open behind the row");
     }
 
     #[core::prelude::v1::test]

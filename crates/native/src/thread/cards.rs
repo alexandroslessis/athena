@@ -16,9 +16,9 @@
 //! it runs.
 //!
 //! **Background commands** (CP11.24): the card of a command started in the background goes on
-//! after its call, the same way, with a spinner, "Running in background", its time and Stop, and
-//! ends on its exit code, "Stopped" or "Ended when Athena closed". A folded group keeps it on
-//! screen as it does a running call.
+//! after its call, with a spinner, "Running in background" and its time, and ends on its exit code,
+//! "Stopped" or "Ended when Athena closed". It stays one line until it is clicked (v0.5.16); open,
+//! it has the live output and Stop. A folded group keeps it on screen as it does a running call.
 //!
 //! **Selecting** (CP8.6): what an opened card shows can be selected and copied (`crate::select`:
 //! one block per card body; the heads are the open/close buttons and are not selectable). While a
@@ -403,7 +403,7 @@ pub fn entry_view(
     let failed = card.status == Status::Failed;
     let now = model.read(cx).now_ms();
     let expandable = card.expandable();
-    // Open by the user, or a running command on its live output.
+    // Open by the user, or a running command (not a background one) on its live output.
     let open = e.shown_open() && expandable;
     let toggle = model.clone();
     let entry_key = e.key;

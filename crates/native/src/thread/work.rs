@@ -54,9 +54,11 @@ pub struct ToolEntry {
 
 impl ToolEntry {
     /// Whether the card is drawn open: the user opened it, or it is a running command showing its
-    /// live output (until the user closes it). When the call ends the second reason goes.
+    /// live output (until the user closes it). When the call ends the second reason goes. A
+    /// background command's card opens on a click only (user, 2026-12-26): it may run for hours,
+    /// and the line under the conversation names it and has its Stop.
     pub fn shown_open(&self) -> bool {
-        self.open || (self.card.is_live() && !self.closed_live)
+        self.open || (self.card.is_live() && !self.card.is_background() && !self.closed_live)
     }
 
     /// Opens or closes the card. A running command's, open on its live output, stays closed while

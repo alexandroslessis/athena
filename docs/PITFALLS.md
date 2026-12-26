@@ -610,6 +610,7 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   a click on it while it runs closes it (it does not "open" it), and it stays closed until the call ends. A test that
   clicks `entry-head` of a running command to open it now closes it. The output list's `pinned` flag is set by the wheel
   listener (after the list moved: at the bottom or not), not by comparing offsets while a `scroll_to_item` is pending.
+  A background command's card is the exception (v0.5.16): `is_live` holds for it, but it stays folded until a click.
 - **The live output relay needs a trailing event** (`tools/src/shell.rs`): a throttle that only fires on new output
   holds the last lines of a command that then goes quiet. A program that buffers its output into a pipe (Python without
   `-u` / `PYTHONUNBUFFERED`) still shows nothing until it flushes, and a progress bar redrawn with `\r` alone shows when a

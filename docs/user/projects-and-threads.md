@@ -171,16 +171,19 @@ double-click the title to rename it. The menu (also a right click there) has **R
     counted: the thread's own requests, its subagents' and the background review's included.
     There is no maximum; the provider's daily limit is on the **Usage** page.
 
-  Once the thread has had a subagent, a **Subagents** part shows how many run, with a row for each
-  (its name, **Waiting for you** when it does, and its time) and the ones that have ended behind
-  **Previous subagents**. Click a row to open the subagent in the right panel; the button beside the
-  heading shows the **Subagents** tab. In the sidebar, a thread's row shows a small robot with the
+  Once the thread has had a subagent, a **Subagents** row says how many wait for you, else how many
+  run, else how many there were. Click it (its name or its arrow) for the list: each one's name, how
+  it stands and its time, first those that run, then the ones that have ended under **Previous
+  subagents**. Click one to open it in the right panel; **Show in right panel** shows the
+  **Subagents** tab. In the sidebar, a thread's row shows a small robot with the
   number of its subagents that run.
 
-  Once the thread has skills, a **Skills** row follows with their number. Click it for each one's
-  name and how it came in: **automatically** (attached because it fit a message), **by you** (named
+  Once the thread has skills, a **Skills** row follows with their number. Click it for a list of each
+  one's name and how it came in: **automatically** (attached because it fit a message), **by you** (named
   with `/`) or **by the agent**. Click a name to read the skill in the right panel. A skill whose
   text a compaction summarized away is no longer listed.
+
+  In both lists the arrow keys move, `Enter` opens the marked row and `Esc` closes the list.
 - **Switching branches:** click the branch row of the details card (its name or its arrow). A list
   opens with a filter field on top, your local branches and then the remote ones, most recently
   committed first, each with the age and subject of its last commit; the current one has a tick. A
@@ -287,9 +290,9 @@ down is tried only once more before the fallback answers. A subagent's wait show
 
 The agent can start a command that goes on after its step: a server, a watcher, a long build.
 
-- **Its card stays live.** It shows the newest output as it comes, **Running in background**, how
-  long it has run, and **Stop** under it. A click on the card's top line closes it, and opens it
-  again. When the command ends, the card says its exit code (when it failed) and how long it ran,
+- **Its card stays live, on one line:** the command, **Running in background** and how long it has
+  run. Click it to see the newest output as it comes, with **Stop** under it; click again to close
+  it. It never opens by itself. When the command ends, the card says its exit code (when it failed) and how long it ran,
   or **Stopped**.
 - **A line under the last message** says what you are waiting on ("Waiting on 1 subagent and 1
   command"; "Running" while the agent works) and names them, background subagents too. It scrolls

@@ -2140,9 +2140,10 @@ fn background_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyEleme
             let model =
                 cx.new(|cx| ThreadModel::new("rec", backend as _, cx).with_clock(|| NOW_MS));
             if name == "cards" {
-                // The stopped and the closed one, opened on their last output.
+                // The first running one, opened on its live output, and the stopped and the closed
+                // one on their last; the others as they come, folded.
                 cx.observe(&model, |_, model, cx| {
-                    model.update(cx, open_ended_cards);
+                    model.update(cx, open_some_cards);
                 })
                 .detach();
             }
@@ -2582,15 +2583,16 @@ pub static THREAD_NOW: Story = Story {
     render: now_cell,
 };
 
-fn open_ended_cards(model: &mut ThreadModel, cx: &mut gpui_kit::Context<ThreadModel>) {
+fn open_some_cards(model: &mut ThreadModel, cx: &mut gpui_kit::Context<ThreadModel>) {
     let closed: Vec<(u64, u64)> = model
         .rows()
         .iter()
         .filter_map(|row| match &row.kind {
             RowKind::Work(group) => {
                 let entry = group.entries.first()?;
-                let state = entry.card.process.as_ref()?.state;
-                let wanted = matches!(state, ProcessState::Stopped | ProcessState::Closed);
+                let process = entry.card.process.as_ref()?;
+                let wanted = process.id == "proc_0"
+                    || matches!(process.state, ProcessState::Stopped | ProcessState::Closed);
                 (wanted && !entry.open).then_some((row.key, entry.key))
             }
             _ => None,
@@ -2601,7 +2603,8 @@ fn open_ended_cards(model: &mut ThreadModel, cx: &mut gpui_kit::Context<ThreadMo
     }
 }
 
-/// CP11.24: the cards of background commands (running, ended, stopped, ended with Athena), and
+/// CP11.24: the cards of background commands (running, opened and folded; ended, stopped, ended
+/// with Athena), and
 /// the line at the end of the conversation (CP12.4), closed and with its details.
 pub static THREAD_BACKGROUND: Story = Story {
     name: "thread-background",

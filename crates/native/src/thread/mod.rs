@@ -38,6 +38,7 @@ pub mod find;
 pub mod head;
 pub mod header;
 pub mod header_data;
+pub mod item_menu;
 pub mod selector;
 #[cfg(test)]
 mod header_tests;

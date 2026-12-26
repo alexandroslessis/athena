@@ -116,8 +116,8 @@ try {
   if (-not $checked) { throw 'the app never said it had stopped the commands' }
   $seen = @($lines | Where-Object { $_ -like 'dev-send: background *' })
   foreach ($name in 'dev', 'flood', 'watch') {
-    if (-not ($seen | Where-Object { $_ -match "^dev-send: background $name state=running lines=[1-9]\d* label=`"Running in background`" live=true open=true " })) {
-      Fail "$name's card did not show it running, open on its output"
+    if (-not ($seen | Where-Object { $_ -match "^dev-send: background $name state=running lines=[1-9]\d* label=`"Running in background`" live=true open=false " })) {
+      Fail "$name's card did not show it running, folded to its line"
     }
   }
   if (-not ($seen | Where-Object { $_ -match '^dev-send: background build state=exited\(3\) lines=3 label="" live=false ' })) {

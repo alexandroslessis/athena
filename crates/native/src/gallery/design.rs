@@ -746,26 +746,41 @@ mod tests {
             |state, layout, check, _, _| {
                 let open = state.name == "skills-open";
                 assert_eq!(count(layout, "details-skill:"), if open { 4 } else { 0 });
-                check.inside("details-skills", "thread-details");
+                check
+                    .inside("details-skills", "thread-details")
+                    .inside("details-skills-chevron", "thread-details")
+                    .apart("details-skills-label", "details-skills-count")
+                    .same_row("details-skills-count", "details-skills-chevron");
                 if open {
-                    check.inside("details-skills-list", "thread-details");
+                    check
+                        .inside("details-skills-menu", "details-frame")
+                        .inside("details-skills-list", "details-skills-menu")
+                        .inside("details-skill-name:3", "details-skill:3");
                 }
             },
         );
-        // CP12.4: two run (one waits), three ended behind their row.
+        // CP12.4: two run (one waits), three have ended; the row says what matters most.
         each_state(
             &crate::gallery::details::THREAD_DETAILS_SUBAGENTS,
             |state, layout, check, _, _| {
-                let open = state.name == "subagents-previous";
-                assert_eq!(count(layout, "details-subagent:"), if open { 5 } else { 2 });
+                let open = state.name == "subagents-open";
+                assert_eq!(count(layout, "details-subagent:"), if open { 5 } else { 0 });
                 check
                     .inside("details-subagents", "thread-details")
-                    .inside("details-subagents-list", "thread-details")
-                    .same_row("details-subagents-title", "details-subagents-panel")
-                    .apart("details-subagent-name:0", "details-subagent-facts:0")
-                    .same_row("details-subagent-name:0", "details-subagent-facts:0");
-                let title = layout.get("details-subagents-title").unwrap();
-                assert_eq!(title.text.as_deref(), Some("Subagents \u{b7} 2 running"));
+                    .inside("details-subagents-chevron", "thread-details")
+                    .apart("details-subagents-label", "details-subagents-count")
+                    .same_row("details-subagents-count", "details-subagents-chevron");
+                let said = layout.get("details-subagents-count").unwrap();
+                let ended = state.name == "subagents-ended";
+                let wanted = if ended { "3" } else { "1 waiting for you" };
+                assert_eq!(said.text.as_deref(), Some(wanted));
+                if open {
+                    check
+                        .inside("details-subagents-menu", "details-frame")
+                        .inside("details-subagents-list", "details-subagents-menu")
+                        .inside("details-subagents-panel", "details-subagents-menu")
+                        .apart("details-subagents-list", "details-subagents-panel");
+                }
             },
         );
         each_state(&crate::gallery::panel_files::PANEL_SKILL, |state, layout, check, _, _| {

@@ -320,6 +320,7 @@ pub fn bind_all(cx: &mut App) {
     crate::thread::composer::view::bind(cx);
     crate::thread::branch_menu::bind(cx);
     crate::thread::python_menu::bind(cx);
+    crate::thread::item_menu::bind(cx);
     crate::tabs::bind(cx);
     crate::workspace::bind(cx);
 }

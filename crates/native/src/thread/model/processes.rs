@@ -11,8 +11,8 @@
 //! call's own id and command: some providers use an id again. News for a card older than what it
 //! has is ignored.
 //!
-//! A card whose process runs is open on its output, as a running command's is, until the user
-//! closes it. The group's "Working for" counts its calls alone, not what they left running.
+//! A card whose process runs stays folded to its line until the user opens it (v0.5.16); a jump to
+//! it opens it. The group's "Working for" counts its calls alone, not what they left running.
 
 use std::collections::HashSet;
 use std::sync::Arc;

@@ -11,8 +11,8 @@
 //! machine with many editors, the default one, Cursor, chosen in Settings), and `changes-tip` (the
 //! Changes tooltip, drawn beside the card). `usage` (CP10.1): the Requests row under the context
 //! row, a prompt above the window ("over the window") and requests with no context yet.
-//! `thread-details-skills` (CP11.12): the "Skills" row closed, and opened with a skill loaded each
-//! way. `stages`,
+//! `thread-details-skills` (CP11.12, v0.5.16): the "Skills" row closed, pointed at, and its list
+//! open with a skill loaded each way. `stages`,
 //! and `menu-logos`: a card whose git is still being read (the folder, editor and context rows
 //! only) and one whose last git state is shown dimmed while the new one is read; and (CP11.2) the
 //! menu with every editor Athena finds, each with its logo. t3code's two themes.
@@ -281,41 +281,43 @@ pub static THREAD_DETAILS_AGENT: Story = Story {
     render: cell,
 };
 
-const SKILL_ROW_STATES: [State; 2] = [
+const SKILL_ROW_STATES: [State; 3] = [
     at_rest("skills-closed"),
+    on("skills-hover", Interaction::Hover("details-skills-chevron")),
     on("skills-open", Interaction::Click("details-skills")),
 ];
 
-/// The "Skills" row of the card (CP11.12): the count, and opened the list with how each skill came
-/// in (a long name is cut).
+/// The "Skills" row of the card (CP11.12): the count, the row's two hovered parts, and the list
+/// with how each skill came in (a long name is cut).
 pub static THREAD_DETAILS_SKILLS: Story = Story {
     name: "thread-details-skills",
     title: "Thread details: skills",
-    size: (320., 520.),
+    size: (384., 620.),
     themes: Themes::T3,
     states: &SKILL_ROW_STATES,
     render: cell,
 };
 
-const SUBAGENT_ROW_STATES: [State; 2] = [
+const SUBAGENT_ROW_STATES: [State; 3] = [
     at_rest("subagents"),
-    on("subagents-previous", Interaction::Click("details-previous")),
+    at_rest("subagents-ended"),
+    on("subagents-open", Interaction::Click("details-subagents")),
 ];
 
-/// The "Subagents" section of the card (CP12.4): how many run, one of them waiting for the user,
-/// and the ended ones behind "Previous subagents", closed and opened.
+/// The "Subagents" row of the card (CP12.4, v0.5.16): one waits for the user, all have ended, and
+/// the list: those that run or wait, then the previous ones.
 pub static THREAD_DETAILS_SUBAGENTS: Story = Story {
     name: "thread-details-subagents",
     title: "Thread details: subagents",
-    size: (320., 620.),
+    size: (384., 720.),
     themes: Themes::T3,
     states: &SUBAGENT_ROW_STATES,
     render: cell,
 };
 
 /// A call whose subagents ended (done, failed, stopped), and one in the background with two that
-/// still run.
-fn subagents_of(backend: &FixtureBackend) {
+/// still run (not with `all_ended`).
+fn subagents_of(backend: &FixtureBackend, all_ended: bool) {
     let call = |id: &str, goals: &[&str], result: serde_json::Value| HistoryItem::Tool {
         id: id.into(),
         name: "delegate_task".into(),
@@ -345,17 +347,17 @@ fn subagents_of(backend: &FixtureBackend) {
                 "status": "running"})
         })
         .collect();
-    backend.set_history(
-        "t1",
-        vec![
-            call(
-                "c0",
-                &["List the release's changes", "Read the protocol", "Count the tests"],
-                ended,
-            ),
-            call("c1", &running, serde_json::json!({"background": true, "subagents": sent})),
-        ],
+    let first = call(
+        "c0",
+        &["List the release's changes", "Read the protocol", "Count the tests"],
+        ended,
     );
+    if all_ended {
+        backend.set_history("t1", vec![first]);
+        return;
+    }
+    let second = call("c1", &running, serde_json::json!({"background": true, "subagents": sent}));
+    backend.set_history("t1", vec![first, second]);
     let children = running
         .iter()
         .enumerate()
@@ -400,9 +402,9 @@ fn make_with(
     let backend = FixtureBackend::new(snapshot.clone());
     tweak(&backend);
     if state.starts_with("subagents") {
-        subagents_of(&backend);
+        subagents_of(&backend, state == "subagents-ended");
     }
-    if state.starts_with("skills") {
+    if state.contains("skills") {
         backend.set_loaded_skills("t1", loaded_skills());
     }
     if state == "menu-editors" {
@@ -445,7 +447,7 @@ fn make_with(
             admission_id: "a".into(),
         });
     }
-    if state.starts_with("subagents") {
+    if state.starts_with("subagents") && state != "subagents-ended" {
         let asks = athena_core::CoreEvent::ApprovalRequested {
             session_id: "t1".into(),
             prompt_id: "p".into(),
@@ -533,6 +535,12 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(12.))
+        // The lists are wider than the card and stand under its right edge, as in the app.
+        .when(name.starts_with("skills") || name.starts_with("subagents"), |d| {
+            d.items_end().w(px(360.)).pr(px(12.)).pb(px(12.))
+        })
+        .when(name == "skills-open", |d| d.min_h(px(480.)))
+        .when(name == "subagents-open", |d| d.min_h(px(560.)))
         // Room under the card for the long menu (the story is as tall as what it draws).
         .when(name == "menu-editors", |d| d.min_h(px(380.)))
         .when(name == "menu-logos", |d| d.min_h(px(640.)))
@@ -837,8 +845,9 @@ mod tests {
         }
     }
 
-    /// CP12.4: a subagent's row opens it, the button leads to the tab, and the ended ones are
-    /// behind their row, newest call first.
+    /// CP12.4: a subagent's row in the list opens it, the button leads to the tab, the ended ones
+    /// stand under their heading, newest call first; each closes the list. A press on the other
+    /// row goes from one list to the other.
     #[core::prelude::v1::test]
     fn the_cards_subagents_open_from_their_rows() {
         let mut cx = headless_app();
@@ -849,7 +858,7 @@ mod tests {
             &mut cx,
             gpui_kit::size(px(304.), px(700.)),
             move |window, cx| {
-                let card = make(&cards("subagents")[0], "subagents", 0, cx);
+                let card = make(&cards("subagents")[0], "subagents-skills", 0, cx);
                 cx.new(|cx| {
                     cx.subscribe(&card, |this: &mut Heard, _, event, _| {
                         if *event == crate::thread::DetailsEvent::ListSubagents {
@@ -876,15 +885,42 @@ mod tests {
             cx.run_until_parked();
         };
         cx.run_until_parked();
+        let open = |cx: &mut gpui_kit::HeadlessAppContext, name: &str| {
+            count(&layout(cx, window), name) == 1
+        };
+        let said_by_row = layout(&mut cx, window)
+            .get("details-subagents-count")
+            .unwrap()
+            .text
+            .clone();
+        assert_eq!(said_by_row.as_deref(), Some("1 waiting for you"));
+        assert!(!open(&mut cx, "details-subagents-menu"));
+        click(&mut cx, "details-subagents");
+        let l = layout(&mut cx, window);
+        assert!((0..5).all(|ix| count(&l, &format!("details-subagent:{ix}")) == 1));
+        let meta = |ix: usize| l.get(&format!("details-subagent-meta:{ix}")).unwrap().text.clone();
+        assert_eq!(meta(0).as_deref(), Some("Running \u{b7} 0.0s"));
+        assert_eq!(meta(1).as_deref(), Some("Waiting for you \u{b7} 0.0s"));
+        assert_eq!(meta(3).as_deref(), Some("Failed \u{b7} 12s"));
+        l.check()
+            .apart("details-subagent:1", "details-previous")
+            .apart("details-previous", "details-subagent:2")
+            .assert();
         click(&mut cx, "details-subagent:0");
+        assert!(!open(&mut cx, "details-subagents-menu"));
+        click(&mut cx, "details-subagents-chevron");
         click(&mut cx, "details-subagents-panel");
+        assert!(!open(&mut cx, "details-subagents-menu"));
         assert_eq!(*said.borrow(), ["open c1 0", "list"]);
-        click(&mut cx, "details-previous");
-        assert_eq!(count(&layout(&mut cx, window), "details-subagent:2"), 1);
+        click(&mut cx, "details-subagents");
         click(&mut cx, "details-subagent:2");
         assert_eq!(said.borrow().last().map(String::as_str), Some("open c0 0"));
-        click(&mut cx, "details-previous");
-        assert_eq!(count(&layout(&mut cx, window), "details-subagent:2"), 0);
+        // From one list to the other: the chevron of the row above is not under the open list.
+        click(&mut cx, "details-skills");
+        assert!(open(&mut cx, "details-skills-menu"));
+        click(&mut cx, "details-subagents");
+        assert!(open(&mut cx, "details-subagents-menu"));
+        assert!(!open(&mut cx, "details-skills-menu"));
     }
 
     /// The fills of the hover shapes in both themes: white at 8% on a dark card, black at 3.5% on a

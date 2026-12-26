@@ -22,7 +22,7 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
 | 10 | The backlog from real use (after v0.5.3) | done 2026-12-16 (CP10.1 to CP10.12 built and reviewed; CP10.1 to CP10.7 released as v0.5.4, CP10.8 to CP10.12 as v0.5.5) |
 | 11 | The second backlog (after v0.5.5) | done 2026-12-24 (CP11.1 to CP11.26 built and reviewed; v0.5.12 released 2026-12-24): window 1 done 2026-12-16 (CP11.1 to CP11.5, released as v0.5.6 on 2026-12-17); window 2 done 2026-12-22 (CP11.6 to CP11.10, released as v0.5.8 on 2026-12-22); window 3 done 2026-12-23 (CP11.11 to CP11.16, released as v0.5.9 on 2026-12-23); window 4 done 2026-12-23 (CP11.17 to CP11.20, released as v0.5.10 on 2026-12-23); window 5 done 2026-12-24 (CP11.21 to CP11.23, released as v0.5.11 on 2026-12-24); window 6 done 2026-12-24 (CP11.24 to CP11.26, released as v0.5.12 on 2026-12-24); replanned 2026-12-22 with the user's new list; every question decided |
-| 12 | Subagents in the right panel, and a polished interface (after v0.5.12) | planned 2026-12-24; five release windows, v0.5.13 to v0.5.17: window 1 done 2026-12-25 (CP12.6, CP12.1 and CP12.2 built and reviewed; released as v0.5.13 on 2026-12-25); window 2 done 2026-12-25 (CP12.3, CP12.4 and CP12.5 built and reviewed; released as v0.5.14 on 2026-12-25); window 3 done 2026-12-26 (CP12.7, CP12.8 and CP12.9 built and reviewed; released as v0.5.15 on 2026-12-26) |
+| 12 | Subagents in the right panel, and a polished interface (after v0.5.12) | planned 2026-12-24; five release windows, v0.5.13 to v0.5.15, then v0.5.17 and v0.5.18 (v0.5.16 is two fixes the user asked for on 2026-12-26): window 1 done 2026-12-25 (CP12.6, CP12.1 and CP12.2 built and reviewed; released as v0.5.13 on 2026-12-25); window 2 done 2026-12-25 (CP12.3, CP12.4 and CP12.5 built and reviewed; released as v0.5.14 on 2026-12-25); window 3 done 2026-12-26 (CP12.7, CP12.8 and CP12.9 built and reviewed; released as v0.5.15 on 2026-12-26) |
 
 The finished app ships as **v0.5**.
 
@@ -1552,8 +1552,9 @@ child's name (CP11.22), background children and results given back once (CP11.25
 | 12.13 | 5 | Beyond t3code: find your way, undo a slip | L | Sonnet 5.6 (high) | Opus 5.6 (high) |
 | 12.14 | 5 | Every screen in every state | L | Sonnet 5.6 (high) | Opus 5.6 (medium) |
 
-Window 1 is v0.5.13, window 2 v0.5.14, window 3 v0.5.15, window 4 v0.5.16, window 5 v0.5.17. In number order, but for
-12.6, which needs none of the others: it is built first and ships with window 1. 12.2 and 12.3 build on 12.1's pane;
+Window 1 is v0.5.13, window 2 v0.5.14, window 3 v0.5.15, window 4 v0.5.17, window 5 v0.5.18.
+v0.5.16 goes out between windows 3 and 4 with two fixes outside the checkpoints (user, 2026-12-26; "Fixes in
+v0.5.16" below). In number order, but for 12.6, which needs none of the others: it is built first and ships with window 1. 12.2 and 12.3 build on 12.1's pane;
 12.5 comes after 12.4, whose line is what shows that work goes on once the turn is over.
 
 Models and efforts were lowered from 12.4 on (user, 2026-12-25, to spare the weekly limit). Opus stays on `high` for
@@ -1839,6 +1840,16 @@ a user's own words.
 
 **Then release v0.5.15.**
 
+### Fixes in v0.5.16 (outside the checkpoints; user, 2026-12-26)
+
+1. **A background command's card stays folded** when it starts and while it runs; only a click unfolds it. A
+   command the agent waits for still opens by itself on its output (CP10.3).
+2. **Skills and Subagents in the thread details** are split rows with a pop-up list, as the branch and the
+   Python environment are, with the same actions as before (`thread/item_menu.rs`).
+
+**The rule from it:** any row of the thread details with things under it is such a row (`thread/selector.rs`)
+with such a list; nothing unfolds inside the card. It holds for window 5 too: the to-do list (CP12.12, step 1).
+
 ### CP12.10: The new-thread screen, the palette, menus (M) — window 4
 
 1. **New thread:** a row under the message box with the folder and the branch. The folder opens the
@@ -1870,14 +1881,15 @@ Flaws 23 and 53 to 68.
 8. **Wording:** one helper for plurals, "Colour" everywhere, straight quotes. A test finds "(s)" in the
    interface's text. Messages the model reads are not changed (rule 6).
 
-**Then release v0.5.16.**
+**Then release v0.5.17.**
 
 ### CP12.12: Beyond t3code: the agent's work, easier to read and use (L) — window 5
 
 Proposals of the planner, open to the user. "t3code" says what it has of each.
 
 1. **The to-do list as a checklist** (flaw 42): the tool's card shows the steps with their state, and the
-   latest list stands in the details card with "3 of 7". Then further than t3code, which has the second
+   latest list stands in the details card as a row, "3 of 7", that opens the steps as a pop-up list (the rule
+   of "Fixes in v0.5.16"). Then further than t3code, which has the second
    part: while a turn runs, the step at work is named in the "Working for" line.
 2. **Addresses in a command's output** can be clicked, and a background command that prints a local address
    gets "Open" in the background line. t3code lists found servers in a panel; Athena needs only the
@@ -1935,7 +1947,7 @@ Rendered at 100% and 150% display scale too, which the look of 2026-12-24 left o
 Done when a second fresh reviewer finds nothing new. The user guide and its shortcuts page, the
 `athena` skill and the user checklist follow the changed screens in the checkpoint that changes them.
 
-**Then release v0.5.17.**
+**Then release v0.5.18.**
 
 ### Decisions for Phase 12 (user, 2026-12-24)
 
@@ -1962,6 +1974,10 @@ Done when a second fresh reviewer finds nothing new. The user guide and its shor
 - Medium weight for titles and controls, normal for messages and answers.
 - `/` lists commands first, then skills; no `$` for skills.
 - The new-thread screen gets a row with folder and branch.
+- Every row of the thread details with things under it is a split row with a chevron and a pop-up list, like the
+  branch's and the Python environment's (2026-12-26).
+- A background command's card opens on a click only (2026-12-26).
+- v0.5.16 is those two fixes; window 4 ships as v0.5.17 and window 5 as v0.5.18 (2026-12-26).
 
 ### Planner's choices, open to the user's change
 

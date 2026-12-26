@@ -84,6 +84,9 @@ pub struct TurnContext {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DiffRequest {
     pub session: String,
+    /// Another of the project's folders than the one the agent works in (v0.5.16); `None`: the
+    /// agent's.
+    pub folder: Option<String>,
     pub scope: Scope,
     pub turn: TurnContext,
 }

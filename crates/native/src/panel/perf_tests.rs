@@ -157,6 +157,7 @@ fn measure(name: &str, cwd: &Path) {
     let w = world(cwd);
     let request = DiffRequest {
         session: w.session.clone(),
+        folder: None,
         scope: Scope::WorkingTree,
         turn: TurnContext::default(),
     };
@@ -226,17 +227,17 @@ fn measure(name: &str, cwd: &Path) {
             draw(&mut cx, window);
         }
         settles.push(ms(started.elapsed()));
-        // Opening the first file (if it is collapsed) until its frame is drawn and settled.
+        // Opening the first file until its frame is drawn and settled.
         let first = cx.update(|cx| panel.read(cx).entries().first().map(|e| e.path.clone()));
         if let Some(first) = first {
             let started = Instant::now();
-            cx.update(|cx| panel.update(cx, |p, cx| p.set_expanded(&first, true, cx)));
+            cx.update(|cx| panel.update(cx, |p, cx| p.open_file(&first, cx)));
             for _ in 0..3 {
                 cx.run_until_parked();
                 draw(&mut cx, window);
             }
             expands.push(ms(started.elapsed()));
-            cx.update(|cx| panel.update(cx, |p, cx| p.set_expanded(&first, false, cx)));
+            cx.update(|cx| panel.update(cx, |p, cx| p.back(cx)));
             cx.run_until_parked();
         }
     }
@@ -256,26 +257,10 @@ fn measure(name: &str, cwd: &Path) {
     draw(&mut cx, window);
     let install = ms(started.elapsed());
     let prepare = settle(&mut cx);
-    // What Kit was given before CP8.8: every file's hunks (here: all opened at once from the
-    // whole patch, so Kit prepares them all).
-    let data = w.backend.diff(&request).unwrap();
-    let started = Instant::now();
-    cx.update(|cx| {
-        panel.update(cx, |p, cx| {
-            p.show_data(Scope::WorkingTree, data, cx);
-            let all: Vec<String> = p.entries().iter().map(|e| e.path.clone()).collect();
-            let all: Vec<&str> = all.iter().map(String::as_str).collect();
-            p.show_open(&all, cx);
-        })
-    });
-    draw(&mut cx, window);
-    let all_install = ms(started.elapsed());
-    let all_prepare = settle(&mut cx);
     let files = cx.update(|cx| panel.read(cx).entries().len());
     println!(
         "diff-open: {name}: {files} files; whole patch read {:.0} ms, list read {:.0} ms; list shown {:.0} ms; settled {:.0} ms; \
-         first file opened {:.0} ms (medians of 5); UI thread: list installed and first frame {install:.0} ms, then {prepare:.0} ms; \
-         every file given to Kit (as before): {all_install:.0} ms, then {all_prepare:.0} ms",
+         first file opened {:.0} ms (medians of 5); UI thread: list installed and first frame {install:.0} ms, then {prepare:.0} ms",
         median(reads),
         median(list_reads),
         median(lists),

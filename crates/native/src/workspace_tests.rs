@@ -326,12 +326,12 @@ fn the_sidebar_collapses_and_its_toggle_moves_to_the_title_bar() {
             .same_row("toggle-sidebar", "drag/title");
         check.assert();
         assert!(l.bounds("toggle-sidebar").right() <= l.bounds("drag/title").left());
-        // The left block (toggle, "Athena"; no icon since v0.5.1) fits the width the header's room
+        // The left block (the toggle alone, no name since v0.5.16) fits the width the header's room
         // reserves.
-        let brand = width(&l, "topbar-left");
+        let block = width(&l, "topbar-left");
         assert!(
-            brand <= BRAND_BLOCK && brand > BRAND_BLOCK - 4.,
-            "{window:?}: the brand block is {brand} px, BRAND_BLOCK is {BRAND_BLOCK}"
+            block <= TOGGLE_BLOCK && block > TOGGLE_BLOCK - 4.,
+            "{window:?}: the left block is {block} px, TOGGLE_BLOCK is {TOGGLE_BLOCK}"
         );
         with(&mut cx, handle, |ws, _, _| {
             assert!(!ws.state().sidebar.open)

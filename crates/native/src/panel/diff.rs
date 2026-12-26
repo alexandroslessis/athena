@@ -1,82 +1,69 @@
-//! The diff tab: the changed files of a scope as a list (flat or as a folder tree, status letter
-//! and `+N -M` for each) over an accordion of the files (each a header row that opens its unified
-//! or split diff, with syntax highlighting), a scope switch (this turn, the working
-//! tree against `HEAD`, the branch since it left its trunk), revert of a file after a
-//! confirmation, and "open in editor".
+//! The diff tab, two pages in one place as the Files tab is: the changed files of a scope as a
+//! list (flat or as a folder tree, status letter and `+N -M` for each), and, for the file that is
+//! clicked, its diff with a way back. A scope switch over the list (this turn, the working tree
+//! against `HEAD`, the branch since it left its trunk); over a file its counts, line wrap, inline
+//! or side by side, "open in editor", and revert after a confirmation.
 //!
-//! **The divider.** The list and the diff share the height under the toolbar. The list is as tall as
-//! its rows (seven at most) until the border under it is dragged ([`crate::design::resize`], the
-//! frame's handles); then it keeps the height it was dragged to, at least [`LIST_MIN`] and never
-//! so much that the diff gets less than [`DIFF_MIN`] (a lower window shrinks it the same way, and
-//! the height chosen comes back with the room). A double click puts it back to its rows. The
-//! owner keeps the height in `native-ui.json` ([`DiffPanelEvent::ListResized`]).
+//! **Which folder (v0.5.16).** A project of more than one folder has the Files tab's folder menu on
+//! this tab too ([`super`]), with a choice of its own per thread ([`DiffPanel::choose_folder`],
+//! [`DiffPanelEvent::FolderChosen`]). It starts on the folder the agent works in, whose list is that
+//! of the whole repository; another folder's list is what changed inside it.
 //!
 //! **What keeps it fast (CP8.8).** The tab reads the scope's *list* first: paths, statuses and
 //! counts, no hunks ([`crate::model::Backend::diff_list`]: `git diff --raw --numstat` and the
-//! untracked files counted in-process, three `git` calls whatever the number of files). Every
-//! file opens **collapsed**; the hunks of a file are read when it is opened
-//! ([`crate::model::Backend::diff_files`], one call for every file opened at once), parsed on a
-//! background thread, and only then given to GPUI Kit. A file that was never opened is a
-//! header-only stub in Kit (`DiffFile::unchanged(path, "")`), so Kit's background preparation
-//! (syntax colours and word-level changes, which it does for every file it holds, collapsed or
-//! not: 9.4 s of CPU for 200 files in a debug build before CP8.8) costs nothing for it. A file of
-//! more than [`HUGE_FILE`] changed lines, or an untracked file over the core's read limit (an
-//! attachment copy of up to 1 GiB), is never read: opening it says so. Files over
-//! [`HIGHLIGHT_MAX`] changed lines are drawn without syntax colours. Every read runs off the UI
-//! thread, one generation at a time: a read or a load answered after a newer one (a scope or
-//! thread switch, a refresh) is dropped.
+//! untracked files counted in-process, three `git` calls whatever the number of files). The hunks
+//! of a file are read when it is opened ([`crate::model::Backend::diff_files`]), parsed on a
+//! background thread, and only then given to GPUI Kit, which holds that one file (it prepares
+//! syntax colours and word-level changes for every file it is given). A file of more than
+//! [`HUGE_FILE`] changed lines, or an untracked file over the core's read limit (an attachment
+//! copy of up to 1 GiB), is never read: opening it says so. Files over [`HIGHLIGHT_MAX`] changed
+//! lines are drawn without syntax colours. Every read runs off the UI thread; an answer to a list
+//! or a file that is no longer asked for is dropped.
 //!
-//! **Refreshes keep the view.** The files the user opened stay open across refreshes (a turn
-//! ending, the window coming back); their hunks are read again and, when they are the same, Kit
-//! is not touched. When Kit must be given new files (`DiffState::set_files` scrolls to the top),
-//! the view goes back to the file whose header was the topmost one on screen.
+//! **Refreshes keep the view.** The open file stays open across refreshes (a turn ending, the
+//! window coming back) while it is still changed; its hunks are read again and, when they are the
+//! same, Kit is not touched. One that is no longer changed gives way to the list.
 //!
 //! The idea of the two steps is Zed's (`crates/project/src/git_store`: the status list and `git
 //! diff --numstat` counts first; `crates/git_ui/src/diff_multibuffer.rs`: files loaded one by one
-//! in the background, stale loads dropped with their task; anchors keyed by path); no Zed code is
-//! in here.
+//! in the background, stale loads dropped with their task); no Zed code is in here.
 //!
 //! The diff itself is GPUI Kit's `Diff` ("readonly, virtualized patch display inspired by Diffs
-//! from Pierre", `gpui_kit::component::diff`): one virtual list of every file's rows, hunk
-//! separators, word-level changes, its own selection and copy, and horizontal scroll (or soft
-//! wrap). Its own file header (with a collapse arrow) is hidden; each file's header is ours, drawn
-//! as a file annotation ([`file_header`]): the whole row opens or closes the file, it is lit on
-//! hover, the keyboard reaches it (Enter and Space) and a screen reader hears whether it is open.
+//! from Pierre", `gpui_kit::component::diff`): a virtual list of the file's rows, hunk separators,
+//! word-level changes, its own selection and copy, and horizontal scroll (or soft wrap). Its own
+//! file header is hidden: the page has ours.
 //!
 //! The panel never reads the core: it asks the [`crate::model::Backend`] (through the app model)
 //! on a background task.
 //!
-//! t3code: `apps/web/src/components/DiffPanel.tsx` (the toolbar: counts, refresh, collapse all,
-//! unified or split, wrap; the accordion of files, collapsed by key; the segmented controls),
-//! `diffs/diffHeaderClick.ts` (a click on a header toggles its file, its buttons keep their own
-//! clicks), `diffs/DiffFileTree.tsx` + `diffFileTree.logic.ts` (the list as a tree, a status for
-//! each file), `diffs/DiffFileStatus.tsx` (a partial diff's mark), `diffs/StyledDiffCodeView.tsx`
-//! (the code's colours). References: `sidebar-diff.png` (the toolbar and the collapsed file
-//! rows), `sidebar-diff-content.png` (an opened file: line numbers, added lines in green).
-//! Gallery story: `panel-diff`.
+//! t3code: `apps/web/src/components/DiffPanel.tsx` (the toolbar: counts, refresh, unified or
+//! split, wrap; the segmented controls), `diffs/DiffFileTree.tsx` + `diffFileTree.logic.ts` (the
+//! list as a tree, a status for each file), `diffs/DiffFileStatus.tsx` (a partial diff's mark),
+//! `diffs/StyledDiffCodeView.tsx` (the code's colours), `files/FilePreviewPanel.tsx` (the file
+//! page's header, as [`super::viewer`]). References: `sidebar-diff.png` (the toolbar),
+//! `sidebar-diff-content.png` (a file: line numbers, added lines in green). Gallery stories:
+//! `panel-diff`, `panel-folders`.
 //!
-//! Not copied: t3code's review comments on lines, the pierre file-tree icons, the "hide test
-//! files" switch.
+//! Not copied: t3code's accordion of every file's diff under the list (ours until v0.5.16; the
+//! user's choice: one file at a time, as the Files tab shows them), review comments on lines, the
+//! pierre file-tree icons, the "hide test files" switch.
 
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ops::Range;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::design::a11y::AccessibleExt as _;
 use athena_core::project_path::{lexical, plain};
 use athena_core::projects::path_key;
 use gpui_kit::{
-    MouseDownEvent,
-    MouseButton, DragMoveEvent, canvas,
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle,
+    FontWeight, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement as _, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _,
+    Styled as _, UniformListScrollHandle, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, Sizable as _, Size as KitSize,
-        diff::{Diff, DiffAnnotation, DiffFile, DiffMode, DiffState},
+        diff::{Diff, DiffFile, DiffMode, DiffState},
     },
     div,
     prelude::FluentBuilder as _,
@@ -87,13 +74,13 @@ use super::data::{
     DiffList, DiffRequest, Entry, Revert, Scope, Status, blob_of, names_file, parse_patch,
     sections_of,
 };
+use super::folders::{Choices, Folders, same_folder};
 use crate::design::{
     MiddleTruncate, Palette, ToastSpec,
     button::{Button, Size, Variant, icon_button},
     icons::icon,
-    resize,
     toast,
-    tokens::{radius, text},
+    tokens::{TextWeight as _, radius, text},
 };
 use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
@@ -110,37 +97,6 @@ pub const HUGE_FILE: usize = 20_000;
 pub const HIGHLIGHT_MAX: usize = 2_000;
 /// A row of the file list.
 pub const LIST_ROW: f32 = 26.;
-/// The file list shows at most this many rows before it scrolls, until the divider under it is
-/// dragged.
-pub const LIST_ROWS_MAX: usize = 7;
-/// The lowest the file list can be dragged: two rows.
-pub const LIST_MIN: f32 = crate::ui_state::diff_list::MIN;
-/// What a drag of the divider leaves the diff under the file list, at least.
-pub const DIFF_MIN: f32 = 120.;
-/// A file's header row in the diff.
-pub const HEADER_ROW: f32 = 32.;
-/// The width of Kit's vertical scrollbar strip (`gpui-base` `scrollbar.rs`, `WIDTH`), drawn over
-/// the list's right edge.
-pub const SCROLLBAR_STRIP: gpui_kit::Pixels = px(16.);
-
-/// The payload of a drag of the divider between the file list and the diff.
-#[derive(Clone, Copy)]
-struct DividerDrag;
-
-/// The file list's height: the one the user dragged it to (`chosen`), else as tall as its `rows`
-/// up to [`LIST_ROWS_MAX`]; never more than leaves the diff [`DIFF_MIN`] of `area` (the room under
-/// the toolbar; 0 before the first frame is measured: no limit then), and never less than
-/// [`LIST_MIN`] once dragged (a list of one file is one row tall until then). A window made
-/// smaller shrinks the list this way; the height chosen is kept for when there is room again.
-pub fn list_height_for(chosen: Option<f32>, rows: usize, area: f32) -> f32 {
-    let fit = rows.min(LIST_ROWS_MAX) as f32 * LIST_ROW;
-    let (want, floor) = match chosen {
-        Some(height) => (height, LIST_MIN),
-        None => (fit, fit.min(LIST_MIN)),
-    };
-    let most = if area > 0. { area - DIFF_MIN } else { f32::MAX };
-    want.min(most).max(floor)
-}
 
 /// The language a file is drawn in when it is not highlighted (Kit skips syntax for it).
 const PLAIN: &str = "text";
@@ -183,18 +139,26 @@ struct Loaded {
     file: DiffFile,
     /// The patch section it was parsed from (a refresh that reads the same keeps Kit as it is).
     text: String,
-    /// Changes when the hunks change: what Kit holds is compared by it.
+    /// Changes when the hunks change (tests).
     id: u64,
     blob: Option<String>,
-    /// Read since the list was last read (a refresh marks every load stale).
+    /// Read since the list was last read (a refresh marks it stale).
     fresh: bool,
 }
 
-/// What an opened file shows under its header.
+/// The file whose diff is shown.
+struct OpenFile {
+    path: String,
+    loaded: Option<Loaded>,
+    /// Its hunks are being read.
+    loading: bool,
+    /// They could not be read: why.
+    failed: Option<String>,
+}
+
+/// What the page of the open file shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileShow {
-    /// Closed.
-    Collapsed,
     /// Its hunks are being read.
     Loading,
     /// Kit draws its hunks.
@@ -268,33 +232,34 @@ pub enum DiffPanelEvent {
     Loaded,
     /// A revert went through (the thread's header re-reads git).
     Reverted,
-    /// The divider under the file list was dragged (`Some`: the list's height) or reset with a
-    /// double click (`None`: as tall as its rows): the owner remembers it in `native-ui.json`.
-    ListResized(Option<f32>),
+    /// The folder shown was chosen for a thread (`None`: the agent's again): the owner remembers
+    /// it in `native-ui.json`.
+    FolderChosen(String, Option<String>),
 }
 
 pub struct DiffPanel {
     app: Entity<AppModel>,
     thread: Option<Entity<ThreadModel>>,
+    /// The thread's folders, as the Files tab has them, and the one shown.
+    folders: Folders,
+    folder: Option<String>,
+    /// The folder each thread was left on.
+    choices: Choices,
     scope: Scope,
     phase: Phase,
     shown: Option<Shown>,
+    /// The file whose diff is shown instead of the list.
+    open: Option<OpenFile>,
+    /// What draws it.
     diff: Entity<DiffState>,
     generation: u64,
     split: bool,
     wrap: bool,
-    list_open: bool,
     tree_view: bool,
-    /// The file list's height the user dragged the divider to (`None`: as tall as its rows, at
-    /// most [`LIST_ROWS_MAX`]).
-    list_height: Option<f32>,
-    /// The height under the toolbar shared by the file list and the diff, in the last frame (0
-    /// before the first): the list never takes so much of it that the diff gets less than
-    /// [`DIFF_MIN`].
-    split_area: f32,
     closed: HashSet<String>,
     rows: Arc<Vec<ListRow>>,
     list_scroll: UniformListScrollHandle,
+    focus: FocusHandle,
     confirm: Option<Confirm>,
     /// A revert is under way.
     busy: bool,
@@ -310,25 +275,10 @@ pub struct DiffPanel {
     last: Option<std::time::Instant>,
     /// The scope of the read under way.
     reading: Option<Scope>,
-    /// The files the user opened (kept across refreshes and scopes; a thread switch clears them).
-    expanded: HashSet<String>,
-    /// The hunks read, by path.
-    loaded: HashMap<String, Loaded>,
-    /// Files whose hunks are being read.
-    loading: HashSet<String>,
-    /// Files whose hunks could not be read: why.
-    failed: HashMap<String, String>,
-    next_load: u64,
-    /// What Kit holds: each file's path and its load (0: a header-only stub).
-    installed: Vec<(String, u64)>,
-    /// The headers drawn in the frame being drawn, and in the last one: the topmost one is where
-    /// the view goes back to when Kit is given new files.
-    seen_headers: Rc<RefCell<Vec<SharedString>>>,
-    last_headers: Vec<SharedString>,
-    /// Reads of hunks started (tests: a collapsed file is never read).
-    file_reads: usize,
-    /// Bumped each time a list is shown: a load started before it is dropped.
-    load_epoch: u64,
+    /// Reads of hunks started: the answer to any but the last is dropped, and so is the last one's
+    /// when a newer list or another file took its place.
+    load: u64,
+    next_id: u64,
 }
 
 impl EventEmitter<DiffPanelEvent> for DiffPanel {}
@@ -339,20 +289,22 @@ impl DiffPanel {
         Self {
             app,
             thread: None,
+            folders: Folders::default(),
+            folder: None,
+            choices: Choices::default(),
             scope: Scope::default(),
             phase: Phase::Idle,
             shown: None,
+            open: None,
             diff,
             generation: 0,
             split: false,
             wrap: true,
-            list_open: true,
             tree_view: false,
-            list_height: None,
-            split_area: 0.,
             closed: HashSet::new(),
             rows: Arc::default(),
             list_scroll: UniformListScrollHandle::new(),
+            focus: cx.focus_handle(),
             confirm: None,
             busy: false,
             pending: None,
@@ -361,46 +313,113 @@ impl DiffPanel {
             stale: false,
             last: None,
             reading: None,
-            expanded: HashSet::new(),
-            loaded: HashMap::new(),
-            loading: HashSet::new(),
-            failed: HashMap::new(),
-            next_load: 0,
-            installed: Vec::new(),
-            seen_headers: Rc::default(),
-            last_headers: Vec::new(),
-            file_reads: 0,
-            load_epoch: 0,
+            load: 0,
+            next_id: 0,
         }
     }
 
     // --- what the owner asks and learns ---------------------------------------------------------
 
     /// The thread whose changes are shown (`None`: no thread open). A different thread drops what
-    /// was shown and what was opened; the owner refreshes when the panel is visible.
+    /// was shown and what was opened; the owner names its folders ([`Self::set_folders`]) and
+    /// refreshes when the panel is visible.
     pub fn set_thread(&mut self, thread: Option<Entity<ThreadModel>>, cx: &mut Context<Self>) {
         if self.thread == thread {
             return;
         }
         self.thread = thread;
+        self.folders = Folders::default();
+        self.folder = None;
+        self.reset(cx);
+    }
+
+    /// Forgets what was read: another thread or folder.
+    fn reset(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
         self.shown = None;
         self.confirm = None;
+        self.pending = None;
         self.phase = Phase::Idle;
         self.reading = None;
         self.rows = Arc::default();
-        self.expanded.clear();
-        self.forget_loads();
-        self.diff.update(cx, |s, cx| s.set_files(Vec::new(), cx));
+        self.closed.clear();
+        self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.close_file(cx);
         cx.notify();
     }
 
-    /// Drops every read hunk (another thread or scope: they compare something else).
-    fn forget_loads(&mut self) {
-        self.loaded.clear();
-        self.loading.clear();
-        self.failed.clear();
-        self.installed.clear();
+    /// The thread's folders, whenever the owner learns them: the one shown stays while it is one
+    /// of them.
+    pub fn set_folders(&mut self, folders: &Folders, cx: &mut Context<Self>) {
+        if self.folders != *folders {
+            self.folders = folders.clone();
+            self.follow_choice(cx);
+        }
+    }
+
+    /// The saved choices, from `native-ui.json`, when the app starts.
+    pub fn set_folder_choices(&mut self, choices: Choices, cx: &mut Context<Self>) {
+        self.choices = choices;
+        self.follow_choice(cx);
+    }
+
+    /// Shows the folder chosen for the open thread while the project has it, else the agent's.
+    fn follow_choice(&mut self, cx: &mut Context<Self>) {
+        let before = self.elsewhere().map(str::to_string);
+        self.folder = self
+            .session(cx)
+            .and_then(|session| self.folders.find(self.choices.get(&session)?))
+            .or_else(|| self.folders.find(&self.folders.own))
+            .map(str::to_string);
+        let same = match (before.as_deref(), self.elsewhere()) {
+            (Some(a), Some(b)) => same_folder(a, b),
+            (a, b) => a == b,
+        };
+        if !same {
+            self.reset(cx);
+            self.show(cx);
+        }
+    }
+
+    /// Shows the changes in `folder`, one of the thread's (any other is ignored), and remembers it
+    /// for this thread. The one shown already goes back to its list.
+    pub fn choose_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        let (Some(session), Some(folder)) = (
+            self.session(cx),
+            self.folders.find(folder).map(str::to_string),
+        ) else {
+            return;
+        };
+        let keep = (!same_folder(&folder, &self.folders.own)).then_some(folder.as_str());
+        if self.choices.set(&session, keep) {
+            cx.emit(DiffPanelEvent::FolderChosen(session, keep.map(str::to_string)));
+        }
+        if self.folder.as_deref().is_some_and(|f| same_folder(f, &folder)) {
+            self.back(cx);
+        } else {
+            self.follow_choice(cx);
+        }
+    }
+
+    fn session(&self, cx: &App) -> Option<String> {
+        let thread = self.thread.as_ref()?;
+        Some(thread.read(cx).session().to_string())
+    }
+
+    pub fn folders(&self) -> &Folders {
+        &self.folders
+    }
+
+    /// The folder shown.
+    pub fn folder(&self) -> Option<&str> {
+        self.folder.as_deref()
+    }
+
+    /// The folder shown, when it is not the one the agent works in.
+    pub fn elsewhere(&self) -> Option<&str> {
+        self.folder
+            .as_deref()
+            .filter(|f| !same_folder(f, &self.folders.own))
     }
 
     pub fn scope(&self) -> Scope {
@@ -443,23 +462,20 @@ impl DiffPanel {
         self.tree_view
     }
 
-    pub fn list_open(&self) -> bool {
-        self.list_open
-    }
-
-    /// Whether `path` (as a card or a link spelled it) is one of the shown changes: `None` while
-    /// no read has finished.
-    pub fn has_file(&self, path: &str) -> Option<bool> {
-        let shown = self.shown.as_ref()?;
-        Some(shown.entries.iter().any(|e| names_file(path, &e.path)))
+    /// The entry `path` names (as a card or a link spelled it).
+    fn find(&self, path: &str) -> Option<&Entry> {
+        // The file of exactly that path before one it only ends like (`README.md` for
+        // `web/README.md`).
+        let entries = self.entries();
+        let exact = entries.iter().find(|e| e.path == path);
+        exact.or_else(|| entries.iter().find(|e| names_file(path, &e.path)))
     }
 
     /// Whether `path` is changed in the working tree, as far as the working tree's changes have
     /// been read (`None`: they have not: another scope is shown, or nothing was read).
     pub fn working_tree_has(&self, path: &str) -> Option<bool> {
         let shown = self.shown.as_ref()?;
-        (shown.scope == Scope::WorkingTree)
-            .then(|| shown.entries.iter().any(|e| names_file(path, &e.path)))
+        (shown.scope == Scope::WorkingTree).then(|| self.find(path).is_some())
     }
 
     /// The changed file that is `file` on disk, by its path in the repository (`None`: it is not
@@ -480,64 +496,45 @@ impl DiffPanel {
             .map(|e| e.path.clone())
     }
 
-    /// Whether `path` is open (its header says so; its hunks show once read).
-    pub fn is_expanded(&self, path: &str) -> bool {
-        self.expanded.contains(path)
+    /// The file whose diff is shown (`None`: the list is).
+    pub fn open_path(&self) -> Option<&str> {
+        self.open.as_ref().map(|o| o.path.as_str())
     }
 
-    /// How many reads of hunks were started (tests: a collapsed file is never read).
-    pub fn file_reads(&self) -> usize {
-        self.file_reads
+    /// Which read of the open file's hunks Kit shows (a new number when they changed; tests).
+    pub fn load_id(&self) -> Option<u64> {
+        self.open.as_ref()?.loaded.as_ref().map(|l| l.id)
     }
 
-    /// Whether `path`'s hunks have been read.
-    pub fn is_loaded(&self, path: &str) -> bool {
-        self.loaded.contains_key(path)
-    }
-
-    /// Which read of `path`'s hunks Kit shows (a new number when they changed; tests).
-    pub fn load_id(&self, path: &str) -> Option<u64> {
-        self.loaded.get(path).map(|l| l.id)
-    }
-
-    /// What the file `path` shows under its header.
-    pub fn file_show(&self, path: &str) -> FileShow {
-        if !self.expanded.contains(path) {
-            return FileShow::Collapsed;
-        }
-        if let Some(why) = self.failed.get(path) {
-            return FileShow::Failed(why.clone());
-        }
-        let entry = self.entries().iter().find(|e| e.path == path);
-        if let Some(why) = entry.and_then(not_shown_why) {
-            return FileShow::NotShown(why);
-        }
-        if self.loaded.contains_key(path) {
+    /// What the open file's page shows.
+    pub fn file_show(&self) -> Option<FileShow> {
+        let open = self.open.as_ref()?;
+        let entry = self.entries().iter().find(|e| e.path == open.path);
+        Some(if let Some(why) = &open.failed {
+            FileShow::Failed(why.clone())
+        } else if let Some(why) = entry.and_then(not_shown_why) {
+            FileShow::NotShown(why)
+        } else if open.loaded.is_some() {
             FileShow::Open
         } else {
             FileShow::Loading
-        }
+        })
     }
 
-    /// Scrolls to the file `path` names, opening it; when the changes are not read yet, once they
-    /// are.
+    /// Opens the file `path` names (a card, a link); when it is not among the changes read, once
+    /// they are read again ([`Self::show`] follows). One that is not changed shows the list.
     pub fn show_file(&mut self, path: &str, cx: &mut Context<Self>) {
-        let found = self
-            .shown
-            .as_ref()
-            .and_then(|s| {
-                // The file of exactly that path before one it only ends like (`README.md` for
-                // `web/README.md`).
-                let exact = s.entries.iter().find(|e| e.path == path);
-                exact.or_else(|| s.entries.iter().find(|e| names_file(path, &e.path)))
-            })
-            .map(|e| e.path.clone());
-        match found {
+        let current = self.shown.as_ref().is_some_and(|s| s.scope == self.scope);
+        let found = current.then(|| self.find(path)).flatten();
+        match found.map(|e| e.path.clone()) {
             Some(found) => {
                 self.pending = None;
-                self.reveal(&found, cx);
+                self.open_file(&found, cx);
             }
-            None => self.pending = Some(path.to_string()),
+            None => {
+                self.stale |= current;
+                self.pending = Some(path.to_string());
+            }
         }
     }
 
@@ -547,6 +544,7 @@ impl DiffPanel {
         let thread = self.thread.as_ref()?.read(cx);
         Some(DiffRequest {
             session: thread.session().to_string(),
+            folder: self.elsewhere().map(str::to_string),
             scope: self.scope,
             turn: thread.turn_context(),
         })
@@ -669,11 +667,9 @@ impl DiffPanel {
             return;
         }
         self.reading = None;
+        let same = self.shown.as_ref().is_some_and(|s| s.scope == scope);
         match read {
             Ok(list) => {
-                // Loads under way were read against the list being replaced: dropped when they
-                // answer (`ensure_loaded` below asks again for what is still open).
-                self.load_epoch += 1;
                 // A confirmation for a file that is no longer listed is dropped (one whose
                 // content changed is dropped when its hunks are read again).
                 if let Some(confirm) = &self.confirm
@@ -682,21 +678,10 @@ impl DiffPanel {
                 {
                     self.confirm = None;
                 }
-                if self.shown.as_ref().is_some_and(|s| s.scope == scope) {
-                    // The same view read again: what was read is out of date until read again.
-                    for load in self.loaded.values_mut() {
-                        load.fresh = false;
-                    }
-                    self.loading.clear();
-                    self.failed.clear();
-                } else {
-                    self.forget_loads();
-                }
-                let unreadable = list.unreadable.clone();
                 self.shown = Some(Shown {
                     scope,
                     entries: Arc::new(list.entries.clone()),
-                    unreadable,
+                    unreadable: list.unreadable.clone(),
                     note: list.note.clone(),
                     skipped: list.skipped,
                     revert: list.revert,
@@ -704,20 +689,37 @@ impl DiffPanel {
                 });
                 self.phase = Phase::Ready;
                 self.rebuild_rows();
-                self.install(cx);
-                if let Some(path) = self.pending.take() {
-                    self.show_file(&path, cx);
+                // Hunks being read were asked against the list replaced: asked for again.
+                self.load += 1;
+                if let Some(open) = &mut self.open {
+                    open.loading = false;
+                    open.failed = None;
+                    match &mut open.loaded {
+                        // The same view read again: shown until its hunks are in again.
+                        Some(loaded) if same => loaded.fresh = false,
+                        loaded => *loaded = None,
+                    }
                 }
-                self.ensure_loaded(cx);
+                // The file to show: the one asked for, else the open one while it is changed.
+                let wanted = match self.pending.take() {
+                    Some(path) => self.find(&path).map(|e| e.path.clone()),
+                    None => self
+                        .open_path()
+                        .filter(|open| self.entries().iter().any(|e| e.path == *open))
+                        .map(str::to_string),
+                };
+                match wanted {
+                    Some(path) => self.open_file(&path, cx),
+                    None => self.close_file(cx),
+                }
                 cx.emit(DiffPanelEvent::Loaded);
             }
             Err(why) => {
                 // A failed read of another scope must not leave the old scope's files under it.
-                if self.shown.as_ref().is_some_and(|s| s.scope != scope) {
+                if !same {
                     self.shown = None;
                     self.rows = Arc::default();
-                    self.forget_loads();
-                    self.diff.update(cx, |s, cx| s.set_files(Vec::new(), cx));
+                    self.close_file(cx);
                 }
                 self.phase = Phase::Failed(why);
             }
@@ -725,229 +727,108 @@ impl DiffPanel {
         cx.notify();
     }
 
-    /// Gives Kit what it should hold: every listed file, as its read hunks or as a header-only
-    /// stub, open when the user opened it and its hunks are in. Kit is given new files only when
-    /// something it holds changed (that scrolls it to the top: the view goes back to the topmost
-    /// header that was on screen); otherwise only the open and closed states change.
-    fn install(&mut self, cx: &mut Context<Self>) {
-        let Some(shown) = &self.shown else {
-            return;
-        };
-        let key: Vec<(String, u64)> = shown
-            .entries
-            .iter()
-            .map(|e| (e.path.clone(), self.loaded.get(&e.path).map_or(0, |l| l.id)))
-            .collect();
-        let open: Vec<SharedString> = shown
-            .entries
-            .iter()
-            .filter(|e| self.expanded.contains(&e.path) && self.loaded.contains_key(&e.path))
-            .map(|e| SharedString::from(e.path.clone()))
-            .collect();
-        if key != self.installed {
-            let anchor = (!self.installed.is_empty())
-                .then(|| self.top_header(&shown.entries))
-                .flatten()
-                .filter(|path| {
-                    shown
-                        .entries
-                        .first()
-                        .is_none_or(|first| &first.path != path)
-                });
-            let files: Vec<DiffFile> = shown
-                .entries
-                .iter()
-                .map(|e| match self.loaded.get(&e.path) {
-                    Some(load) => load.file.clone(),
-                    None => DiffFile::unchanged(e.path.clone(), ""),
-                })
-                .collect();
-            self.diff.update(cx, |state, cx| {
-                state.set_files(files, cx);
-                state.set_all_files_collapsed(true, cx);
-                state.set_files_collapsed(open, false, cx);
-                if let Some(anchor) = anchor {
-                    state.scroll_to_file(&anchor, cx);
-                }
-            });
-            self.installed = key;
-        } else {
-            let state = self.diff.read(cx);
-            let opening: Vec<SharedString> = open
-                .iter()
-                .filter(|p| state.is_file_collapsed(p))
-                .cloned()
-                .collect();
-            let closing: Vec<SharedString> = shown
-                .entries
-                .iter()
-                .filter(|e| {
-                    !open.iter().any(|o| o.as_ref() == e.path) && !state.is_file_collapsed(&e.path)
-                })
-                .map(|e| SharedString::from(e.path.clone()))
-                .collect();
-            self.diff.update(cx, |state, cx| {
-                state.set_files_collapsed(closing, true, cx);
-                state.set_files_collapsed(opening, false, cx);
-            });
-        }
-    }
-
-    /// The topmost file header drawn in the last frame, if any.
-    fn top_header(&self, entries: &[Entry]) -> Option<String> {
-        entries
-            .iter()
-            .find(|e| self.last_headers.iter().any(|h| h.as_ref() == e.path))
-            .map(|e| e.path.clone())
-    }
-
-    /// Reads, in one background job, the hunks of every opened file that has none (or stale
-    /// ones), unless it is never read ([`not_shown_why`]). A list read meanwhile drops the answer
-    /// (it asks again for what is still open).
+    /// Reads the open file's hunks in the background when there are none (or stale ones), unless
+    /// it is never read ([`not_shown_why`]).
     fn ensure_loaded(&mut self, cx: &mut Context<Self>) {
         let (Some(shown), Some(mut request)) = (&self.shown, self.request(cx)) else {
             return;
         };
         // The hunks of the list shown (a read of another scope may be under way).
         request.scope = shown.scope;
-        let want: Vec<Entry> = shown
-            .entries
-            .iter()
-            .filter(|e| {
-                self.expanded.contains(&e.path)
-                    && self.loaded.get(&e.path).is_none_or(|l| !l.fresh)
-                    && !self.loading.contains(&e.path)
-                    && !self.failed.contains_key(&e.path)
-                    && not_shown_why(e).is_none()
-            })
-            .cloned()
-            .collect();
-        if want.is_empty() {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        let Some(entry) = shown.entries.iter().find(|e| e.path == open.path).cloned() else {
+            return;
+        };
+        if open.loading
+            || open.failed.is_some()
+            || open.loaded.as_ref().is_some_and(|l| l.fresh)
+            || not_shown_why(&entry).is_some()
+        {
             return;
         }
         let list = shown.list.clone();
-        let (known, asked): (Vec<Entry>, Vec<Entry>) = want
-            .iter()
-            .cloned()
-            .partition(|e| list.sections.contains_key(&e.path));
-        let backend = if asked.is_empty() {
-            None
-        } else {
-            match self.app.read(cx).backend() {
-                Some(backend) => Some(backend),
-                None => return,
+        let known = list.sections.get(&entry.path).cloned();
+        let backend = match (&known, self.app.read(cx).backend()) {
+            (None, None) => {
+                open.failed = Some("Not connected to the core.".to_string());
+                return;
             }
+            (_, backend) => backend,
         };
-        for entry in &want {
-            self.loading.insert(entry.path.clone());
-        }
-        if !asked.is_empty() {
-            self.file_reads += 1;
-        }
-        let key = (self.generation, self.load_epoch);
+        open.loading = true;
+        self.load += 1;
+        let load = self.load;
         cx.spawn(async move |this, cx| {
-            let loads = cx
+            let read = cx
                 .background_spawn(async move {
-                    let mut texts: Vec<(Entry, Result<String, String>)> = known
-                        .into_iter()
-                        .map(|e| {
-                            let text = list.sections.get(&e.path).cloned().unwrap_or_default();
-                            (e, Ok(text))
-                        })
-                        .collect();
-                    if let Some(backend) = backend {
-                        match backend.diff_files(&request, &list, &asked) {
-                            Ok(patch) => {
-                                let sections = sections_of(&patch);
-                                for entry in asked {
-                                    let text = sections
-                                        .iter()
-                                        .find(|s| section_names(s, &entry))
-                                        .cloned()
-                                        .ok_or_else(|| {
-                                            "It has no changes now (the list is out of date): refresh."
-                                                .to_string()
-                                        });
-                                    texts.push((entry, text));
-                                }
-                            }
-                            Err(why) => {
-                                for entry in asked {
-                                    texts.push((entry, Err(why.clone())));
-                                }
-                            }
+                    let text = match (known, backend) {
+                        (Some(text), _) => text,
+                        (None, Some(backend)) => {
+                            let patch =
+                                backend.diff_files(&request, &list, std::slice::from_ref(&entry))?;
+                            sections_of(&patch)
+                                .into_iter()
+                                .find(|s| section_names(s, &entry))
+                                .ok_or("It has no changes now (the list is out of date): refresh.")?
                         }
-                    }
-                    texts
-                        .into_iter()
-                        .map(|(entry, text)| {
-                            let parsed = text.and_then(|text| parse_one(&entry, &text).map(|f| (f, text)));
-                            (entry.path, parsed)
-                        })
-                        .collect::<Vec<_>>()
+                        (None, None) => return Err("Not connected to the core.".to_string()),
+                    };
+                    parse_one(&entry, &text).map(|file| (file, text))
                 })
                 .await;
-            let _ = this.update(cx, |this, cx| this.loads_in(key, loads, cx));
+            let _ = this.update(cx, |this, cx| this.loaded(load, read, cx));
         })
         .detach();
     }
 
-    /// `key`: the list read and the load epoch a load was started in; an answer from before a
-    /// newer list was shown is dropped (it may hold another scope's or another target's hunks).
-    fn loads_in(
+    /// The hunks asked for with number `load` are in; dropped when they are not wanted any more
+    /// (they may be another scope's or another file's).
+    fn loaded(
         &mut self,
-        key: (u64, u64),
-        loads: Vec<(String, Result<(DiffFile, String), String>)>,
+        load: u64,
+        read: Result<(DiffFile, String), String>,
         cx: &mut Context<Self>,
     ) {
-        if key != (self.generation, self.load_epoch) {
+        let Some(open) = self.open.as_mut().filter(|_| load == self.load) else {
             return;
-        }
-        for (path, load) in loads {
-            self.loading.remove(&path);
-            match load {
-                Ok((file, text)) => {
-                    let blob = blob_of(&text);
-                    if let Some(confirm) = &mut self.confirm
-                        && confirm.path == path
-                    {
-                        match &confirm.seen {
-                            // The confirmation was asked before the hunks were in: it is for
-                            // what they say.
-                            None => confirm.seen = blob.clone(),
-                            Some(seen) if Some(seen) != blob.as_ref() => self.confirm = None,
-                            Some(_) => {}
-                        }
+        };
+        open.loading = false;
+        match read {
+            Ok((file, text)) => {
+                let blob = blob_of(&text);
+                if let Some(confirm) = &mut self.confirm {
+                    match &confirm.seen {
+                        // The confirmation was asked before the hunks were in: it is for what
+                        // they say.
+                        None => confirm.seen = blob.clone(),
+                        Some(seen) if Some(seen) != blob.as_ref() => self.confirm = None,
+                        Some(_) => {}
                     }
-                    if let Some(old) = self.loaded.get_mut(&path)
-                        && old.text == text
-                    {
-                        old.fresh = true;
-                        continue;
-                    }
-                    self.next_load += 1;
-                    self.loaded.insert(
-                        path,
-                        Loaded {
+                }
+                match &mut open.loaded {
+                    Some(old) if old.text == text => old.fresh = true,
+                    loaded => {
+                        self.next_id += 1;
+                        self.diff
+                            .update(cx, |state, cx| state.set_files([file.clone()], cx));
+                        *loaded = Some(Loaded {
                             file,
                             text,
-                            id: self.next_load,
+                            id: self.next_id,
                             blob,
                             fresh: true,
-                        },
-                    );
-                }
-                Err(why) => {
-                    self.failed.insert(path, why);
+                        });
+                    }
                 }
             }
+            Err(why) => open.failed = Some(why),
         }
-        self.install(cx);
         cx.notify();
     }
 
     /// Shows `data` as if it had just been read (the gallery and the tests: no background read).
-    /// The opened files' hunks are parsed here at once, so a story's first frame has them.
     pub fn show_data(&mut self, scope: Scope, data: super::data::DiffData, cx: &mut Context<Self>) {
         self.show_list(scope, DiffList::from_data(data), cx);
     }
@@ -959,32 +840,22 @@ impl DiffPanel {
             narrow(&mut list, &request);
         }
         self.generation += 1;
-        let generation = self.generation;
-        self.listed(generation, scope, Ok(list), cx);
-        self.load_known_now(cx);
+        self.listed(self.generation, scope, Ok(list), cx);
     }
 
-    /// Opens `paths` and parses their known sections at once (the gallery: no background task).
-    pub fn show_open(&mut self, paths: &[&str], cx: &mut Context<Self>) {
-        self.expanded.extend(paths.iter().map(|p| p.to_string()));
-        self.load_known_now(cx);
-    }
-
-    fn load_known_now(&mut self, cx: &mut Context<Self>) {
-        let Some(shown) = &self.shown else {
-            return;
-        };
-        let loads: Vec<(String, Result<(DiffFile, String), String>)> = shown
-            .entries
-            .iter()
-            .filter(|e| self.expanded.contains(&e.path) && !self.loaded.contains_key(&e.path))
-            .filter_map(|e| {
-                let text = shown.list.sections.get(&e.path)?.clone();
-                Some((e.path.clone(), parse_one(e, &text).map(|f| (f, text))))
-            })
-            .collect();
-        let key = (self.generation, self.load_epoch);
-        self.loads_in(key, loads, cx);
+    /// Opens `path` and parses its known section at once, so a story's first frame has it.
+    pub fn show_open(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.open_file(path, cx);
+        let known = self.shown.as_ref().and_then(|shown| {
+            let entry = shown.entries.iter().find(|e| e.path == path)?;
+            let text = shown.list.sections.get(path)?.clone();
+            Some(parse_one(entry, &text).map(|file| (file, text)))
+        });
+        if let Some(read) = known {
+            // The read just started is dropped.
+            self.load += 1;
+            self.loaded(self.load, read, cx);
+        }
     }
 
     // --- choices ----------------------------------------------------------------------------------
@@ -998,6 +869,7 @@ impl DiffPanel {
         self.refresh(cx);
     }
 
+    /// Side by side, or inline.
     pub fn set_split(&mut self, split: bool, cx: &mut Context<Self>) {
         self.split = split;
         let mode = if split {
@@ -1020,71 +892,11 @@ impl DiffPanel {
         cx.notify();
     }
 
-    pub fn toggle_list(&mut self, cx: &mut Context<Self>) {
-        self.list_open = !self.list_open;
-        cx.notify();
-    }
-
-    /// The file list's height the user chose (`None`: as tall as its rows).
-    pub fn list_height(&self) -> Option<f32> {
-        self.list_height
-    }
-
-    /// Sets the file list's height (what `native-ui.json` remembered; `None`: as tall as its rows).
-    /// Announces nothing: the owner already knows.
-    pub fn set_list_height(&mut self, height: Option<f32>, cx: &mut Context<Self>) {
-        self.list_height = height.filter(|h| h.is_finite()).map(|h| h.max(LIST_MIN));
-        cx.notify();
-    }
-
-    /// The divider under the file list dragged to `pointer_y` (window coordinates) in the part of
-    /// the panel that starts at `top` and is `area` high: the list ends at the pointer, within
-    /// [`LIST_MIN`] and what leaves the diff [`DIFF_MIN`].
-    pub fn drag_divider(&mut self, pointer_y: f32, top: f32, area: f32, cx: &mut Context<Self>) {
-        let most = (area - DIFF_MIN).max(LIST_MIN);
-        let height = (pointer_y - top).round().clamp(LIST_MIN, most);
-        if self.list_height == Some(height) {
-            return;
-        }
-        self.list_height = Some(height);
-        cx.emit(DiffPanelEvent::ListResized(self.list_height));
-        cx.notify();
-    }
-
-    /// A double click on the divider: the list is as tall as its rows again.
-    pub fn reset_divider(&mut self, cx: &mut Context<Self>) {
-        self.list_height = None;
-        cx.emit(DiffPanelEvent::ListResized(None));
-        cx.notify();
-    }
-
     pub fn toggle_folder(&mut self, path: &str, cx: &mut Context<Self>) {
         if !self.closed.remove(path) {
             self.closed.insert(path.to_string());
         }
         self.rebuild_rows();
-        cx.notify();
-    }
-
-    /// Closes every file, or opens them all when none is open (their hunks are read in one go).
-    pub fn toggle_all_files(&mut self, cx: &mut Context<Self>) {
-        let Some(shown) = &self.shown else {
-            return;
-        };
-        let any_open = shown
-            .entries
-            .iter()
-            .any(|e| self.expanded.contains(&e.path));
-        if any_open {
-            for entry in shown.entries.iter() {
-                self.expanded.remove(&entry.path);
-            }
-        } else {
-            self.expanded
-                .extend(shown.entries.iter().map(|e| e.path.clone()));
-        }
-        self.install(cx);
-        self.ensure_loaded(cx);
         cx.notify();
     }
 
@@ -1136,34 +948,39 @@ impl DiffPanel {
 
     // --- one file ---------------------------------------------------------------------------------
 
-    /// Clicking a row of the list: the diff scrolls to that file, opened.
-    pub fn reveal(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.set_expanded(path, true, cx);
-        self.diff.update(cx, |s, cx| s.scroll_to_file(path, cx));
+    /// Shows the diff of `path`, one of the list's files, in the list's place. Its hunks are read
+    /// now; a failed read is tried again.
+    pub fn open_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        match &mut self.open {
+            Some(open) if open.path == path => open.failed = None,
+            _ => {
+                self.close_file(cx);
+                self.open = Some(OpenFile {
+                    path: path.to_string(),
+                    loaded: None,
+                    loading: false,
+                    failed: None,
+                });
+            }
+        }
+        self.ensure_loaded(cx);
+        cx.notify();
     }
 
-    /// Opens or closes one file: its hunks are read when it opens the first time.
-    pub fn set_expanded(&mut self, path: &str, open: bool, cx: &mut Context<Self>) {
-        let changed = if open {
-            self.expanded.insert(path.to_string())
-        } else {
-            self.expanded.remove(path)
-        };
-        if open {
-            // A failed read is tried again when the file is opened again.
-            self.failed.remove(path);
-        }
-        if changed || open {
-            self.install(cx);
-            self.ensure_loaded(cx);
-            cx.notify();
+    /// Drops the open file, what Kit holds of it, and a revert asked for it.
+    fn close_file(&mut self, cx: &mut Context<Self>) {
+        if self.open.take().is_some() {
+            self.load += 1;
+            self.confirm = None;
+            self.diff.update(cx, |s, cx| s.set_files(Vec::new(), cx));
         }
     }
 
-    /// A click on a file's header (or Enter or Space on it): opens or closes the file.
-    pub fn toggle_file(&mut self, path: &str, cx: &mut Context<Self>) {
-        let open = !self.expanded.contains(path);
-        self.set_expanded(path, open, cx);
+    /// Back from a file to the list, which is where it was left.
+    pub fn back(&mut self, cx: &mut Context<Self>) {
+        self.pending = None;
+        self.close_file(cx);
+        cx.notify();
     }
 
     /// Whether the shown scope lets `entry` be reverted, and if not, why.
@@ -1187,6 +1004,11 @@ impl DiffPanel {
         }
     }
 
+    /// Whether the open file's hunks are being read.
+    fn is_loading(&self) -> bool {
+        self.open.as_ref().is_some_and(|o| o.loading)
+    }
+
     /// Asks the user to confirm putting `path` back.
     pub fn ask_revert(&mut self, path: &str, cx: &mut Context<Self>) {
         if self.busy {
@@ -1196,16 +1018,15 @@ impl DiffPanel {
             return;
         };
         if let Ok(kind) = self.revert_state(&entry) {
-            // What is reverted is shown: the file opens at the top of the list, and the
-            // confirmation is for the hunks it shows (read now when they were not).
-            let seen = self.loaded.get(path).and_then(|l| l.blob.clone());
+            // What is reverted is shown: the confirmation is for the hunks of the open file (read
+            // now when they were not).
+            self.open_file(path, cx);
+            let loaded = self.open.as_ref().and_then(|o| o.loaded.as_ref());
             self.confirm = Some(Confirm {
                 path: path.to_string(),
                 kind,
-                seen,
+                seen: loaded.and_then(|l| l.blob.clone()),
             });
-            self.reveal(path, cx);
-            cx.notify();
         }
     }
 
@@ -1221,7 +1042,7 @@ impl DiffPanel {
         if self
             .confirm
             .as_ref()
-            .is_some_and(|c| c.seen.is_none() && self.loading.contains(&c.path))
+            .is_some_and(|c| c.seen.is_none() && self.is_loading())
         {
             return;
         }
@@ -1272,12 +1093,15 @@ impl DiffPanel {
             return;
         };
         let session = thread.read(cx).session().to_string();
+        let folder = self.elsewhere().map(str::to_string);
         let path = path.to_string();
         cx.spawn(async move |this, cx| {
             let opened = {
                 let path = path.clone();
-                cx.background_spawn(async move { backend.open_in_editor(&session, &path, None) })
-                    .await
+                cx.background_spawn(async move {
+                    backend.open_in_editor(&session, folder.as_deref(), &path, None)
+                })
+                .await
             };
             let _ = this.update(cx, |_, cx| {
                 let notice = match opened {
@@ -1474,6 +1298,7 @@ impl DiffPanel {
             .into_any_element()
     }
 
+    /// Over the list: the scopes, the totals, refresh and the folder tree.
     fn toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let palette = cx.design_theme().palette;
         let mono = cx.theme().mono_font_family.clone();
@@ -1481,29 +1306,11 @@ impl DiffPanel {
         let refreshing = self.phase == Phase::Loading;
         let summary = div()
             .id("diff-summary")
-            .control(gpui_kit::Role::Button, "Changed files", palette.ring.hsla())
-            .aria_expanded(self.list_open)
             .flex()
             .items_center()
             .gap(px(6.))
             .h(px(24.))
             .px(px(4.))
-            .rounded(radius::MD)
-            .cursor_pointer()
-            .hover(move |s| s.bg(palette.accent.hsla().opacity(0.6)))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_list(cx)))
-            .child(
-                div()
-                    .text_color(palette.muted_foreground.hsla())
-                    .child(sized(
-                        if self.list_open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        },
-                        14.,
-                    )),
-            )
             .child(
                 div()
                     .text_size(text::XS.size())
@@ -1533,50 +1340,6 @@ impl DiffPanel {
                     .size(Size::Xs)
                     .disabled(refreshing)
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-            )
-            .child(
-                icon_button(
-                    "diff-collapse",
-                    IconName::ChevronsDownUp,
-                    "Collapse all",
-                )
-                .variant(Variant::GhostMuted)
-                .size(Size::Xs)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_all_files(cx))),
-            )
-            .child(
-                icon_button(
-                    "diff-split",
-                    if self.split {
-                        IconName::Columns2
-                    } else {
-                        IconName::Rows3
-                    },
-                    if self.split {
-                        "Unified view"
-                    } else {
-                        "Side by side"
-                    },
-                )
-                .variant(Variant::GhostMuted)
-                .size(Size::Xs)
-                .selected(self.split)
-                .on_click(cx.listener(|this, _, _, cx| this.set_split(!this.split, cx))),
-            )
-            .child(
-                icon_button(
-                    "diff-wrap",
-                    IconName::TextWrap,
-                    if self.wrap {
-                        "Scroll long lines"
-                    } else {
-                        "Wrap long lines"
-                    },
-                )
-                .variant(Variant::GhostMuted)
-                .size(Size::Xs)
-                .selected(self.wrap)
-                .on_click(cx.listener(|this, _, _, cx| this.set_wrap(!this.wrap, cx))),
             )
             .child(
                 icon_button(
@@ -1619,99 +1382,7 @@ impl DiffPanel {
             .into_any_element()
     }
 
-    /// The file list and its height (the divider under it sits there).
-    fn list(&self, cx: &mut Context<Self>) -> Option<(AnyElement, f32)> {
-        let shown = self.shown.as_ref()?;
-        if !self.list_open || shown.entries.is_empty() {
-            return None;
-        }
-        let palette = cx.design_theme().palette;
-        let mono = cx.theme().mono_font_family.clone();
-        let rows = self.rows.clone();
-        let entries = shown.entries.clone();
-        let panel = cx.entity();
-        let height = list_height_for(self.list_height, rows.len(), self.split_area);
-        let count = rows.len();
-        Some((
-            div()
-                .id("diff-list-box")
-                .flex_shrink_0()
-                .border_b_1()
-                .border_color(palette.border.hsla())
-                .child(
-                    uniform_list("diff-list", count, move |range: Range<usize>, _, _| {
-                        range
-                            .map(|ix| list_row(&panel, &rows[ix], ix, &entries, &palette, &mono))
-                            .collect::<Vec<_>>()
-                    })
-                    .track_scroll(&self.list_scroll)
-                    .h(px(height))
-                    .probe(),
-                )
-                .probe()
-                .into_any_element(),
-            height,
-        ))
-    }
-
-    /// Everything under the toolbar: the file list, the divider under it, the notes and the diff.
-    /// The divider is drawn last, over the border between the list and what follows, so the
-    /// list's rows and the diff do not take the pointer from it.
-    fn split(&self, open: bool, cx: &mut Context<Self>) -> AnyElement {
-        let list = if open { self.list(cx) } else { None };
-        let divider = list.as_ref().map(|(_, height)| {
-            let panel = cx.weak_entity();
-            // Centred on the list's 1 px bottom border.
-            resize::handle("diff-divider", DividerDrag, true, move |_, cx| {
-                let _ = panel.update(cx, |this, cx| this.reset_divider(cx));
-            })
-            .left_0()
-            .right_0()
-            .top(px(height + 0.5 - resize::BAND / 2.))
-            .h(px(resize::BAND))
-            .probe()
-        });
-        let this = cx.weak_entity();
-        div()
-            .id("diff-sections")
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            // How much room there is: the list leaves the diff its share of it.
-            .child(
-                canvas(
-                    move |bounds, _, cx| {
-                        let _ = this.update(cx, |view, cx| {
-                            let area = bounds.size.height.as_f32();
-                            if view.split_area != area {
-                                view.split_area = area;
-                                cx.notify();
-                            }
-                        });
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
-            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<DividerDrag>, _, cx| {
-                this.drag_divider(
-                    event.event.position.y.as_f32(),
-                    event.bounds.top().as_f32(),
-                    event.bounds.size.height.as_f32(),
-                    cx,
-                );
-            }))
-            .children(list.map(|(list, _)| list))
-            .when(open, |d| d.children(self.notes(cx)))
-            .child(self.body(cx))
-            .children(divider)
-            .probe()
-            .into_any_element()
-    }
-
+    /// Lines under the header: a refresh that failed, and what the list or the file leaves out.
     fn notes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let palette = cx.design_theme().palette;
         let shown = self.shown.as_ref()?;
@@ -1720,36 +1391,30 @@ impl DiffPanel {
         if let Phase::Failed(why) = &self.phase {
             lines.push((format!("Could not refresh the changes: {why}"), true));
         }
-        if let Some(note) = &shown.note
-            && !(shown.entries.is_empty() && shown.unreadable.is_empty())
-        {
-            lines.push((note.clone(), false));
-        }
-        if shown.skipped > 0 {
-            lines.push((
-                format!(
-                    "{} more new file{} not listed (too many to show)",
-                    shown.skipped,
-                    if shown.skipped == 1 { " is" } else { "s are" }
-                ),
-                false,
-            ));
-        }
-        for (path, why) in &shown.unreadable {
-            lines.push((format!("{path} could not be read: {why}"), true));
-        }
-        for entry in shown.entries.iter().filter(|e| {
-            self.loaded
-                .get(&e.path)
-                .is_some_and(|l| l.file.is_truncated())
-        }) {
-            lines.push((
-                format!(
-                    "{} is too large to show in full; its counts include every change",
-                    entry.path
-                ),
-                false,
-            ));
+        if let Some(open) = &self.open {
+            if open.loaded.as_ref().is_some_and(|l| l.file.is_truncated()) {
+                let line = "Too large to show in full; its counts include every change.";
+                lines.push((line.to_string(), false));
+            }
+        } else {
+            if let Some(note) = &shown.note
+                && !(shown.entries.is_empty() && shown.unreadable.is_empty())
+            {
+                lines.push((note.clone(), false));
+            }
+            if shown.skipped > 0 {
+                lines.push((
+                    format!(
+                        "{} more new file{} not listed (too many to show)",
+                        shown.skipped,
+                        if shown.skipped == 1 { " is" } else { "s are" }
+                    ),
+                    false,
+                ));
+            }
+            for (path, why) in &shown.unreadable {
+                lines.push((format!("{path} could not be read: {why}"), true));
+            }
         }
         (!lines.is_empty()).then(|| {
             div()
@@ -1825,7 +1490,7 @@ impl DiffPanel {
                                 .variant(Variant::Destructive)
                                 .size(Size::Xs)
                                 // The user confirms the hunks they see: not before they are in.
-                                .disabled(self.loading.contains(&confirm.path))
+                                .disabled(self.is_loading())
                                 .on_click(cx.listener(|this, _, _, cx| this.confirm_revert(cx))),
                         ),
                 )
@@ -1834,62 +1499,64 @@ impl DiffPanel {
         )
     }
 
-    fn body(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The page's middle when it has no rows to draw: `text`, with "Try again" when it failed.
+    fn message(
+        &self,
+        id: &'static str,
+        text: String,
+        retry: Option<(&'static str, fn(&mut Self, &mut Context<Self>))>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let palette = cx.design_theme().palette;
-        let message = |text: String, id: &'static str| {
-            div()
-                .id(id)
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(24.))
-                .text_size(text::XS.size())
-                .text_center()
-                .text_color(palette.muted_foreground.hsla())
-                .child(text)
-                .probe()
-                .into_any_element()
-        };
+        div()
+            .id(id)
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .p(px(24.))
+            .text_size(text::XS.size())
+            .text_center()
+            .text_color(if retry.is_some() {
+                palette.destructive_foreground.hsla()
+            } else {
+                palette.muted_foreground.hsla()
+            })
+            .child(text)
+            .when_some(retry, |d, (id, again)| {
+                d.child(
+                    Button::new(id, "Try again")
+                        .variant(Variant::Outline)
+                        .size(Size::Xs)
+                        .on_click(cx.listener(move |this, _, _, cx| again(this, cx))),
+                )
+            })
+            .probe()
+            .into_any_element()
+    }
+
+    /// The changed files, or why there are none to show.
+    fn list_page(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.thread.is_none() {
-            return message(
-                "Open a thread to see its changes.".to_string(),
-                "diff-empty",
-            );
+            let text = "Open a thread to see its changes.".to_string();
+            return self.message("diff-empty", text, None, cx);
         }
-        match (&self.phase, &self.shown) {
-            (Phase::Failed(why), None) => {
-                return div()
-                    .id("diff-failed")
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(8.))
-                    .p(px(24.))
-                    .text_size(text::XS.size())
-                    .text_center()
-                    .text_color(palette.destructive_foreground.hsla())
-                    .child(why.clone())
-                    .child(
-                        Button::new("diff-retry", "Try again")
-                            .variant(Variant::Outline)
-                            .size(Size::Xs)
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-                    )
-                    .probe()
-                    .into_any_element();
-            }
-            (Phase::Idle | Phase::Loading, None) => {
-                return message("Reading the changes...".to_string(), "diff-loading");
-            }
-            _ => {}
-        }
-        let shown = self.shown.as_ref().expect("a read finished");
-        if shown.entries.is_empty() && shown.unreadable.is_empty() {
+        let Some(shown) = &self.shown else {
+            return match &self.phase {
+                Phase::Failed(why) => {
+                    let again: fn(&mut Self, &mut Context<Self>) = |this, cx| this.refresh(cx);
+                    self.message("diff-failed", why.clone(), Some(("diff-retry", again)), cx)
+                }
+                _ => self.message("diff-loading", "Reading the changes...".to_string(), None, cx),
+            };
+        };
+        if shown.entries.is_empty() {
             let text = match &shown.note {
                 Some(note) => note.clone(),
+                // The notes say what could not be read.
+                None if !shown.unreadable.is_empty() => String::new(),
                 None => match shown.scope {
                     Scope::Turn => "The latest turn changed nothing.",
                     Scope::WorkingTree => "No changes against HEAD.",
@@ -1897,257 +1564,235 @@ impl DiffPanel {
                 }
                 .to_string(),
             };
-            return message(text, "diff-empty");
+            return self.message("diff-empty", text, None, cx);
         }
-        // Kit's own header (a collapse arrow and the path) is hidden; each file's header is ours,
-        // drawn as the file's annotation: the whole row opens or closes it.
-        let panel = cx.entity();
-        let seen = self.seen_headers.clone();
-        let annotations: Vec<DiffAnnotation> = shown
-            .entries
-            .iter()
-            .map(|e| {
-                DiffAnnotation::file(
-                    ElementId::Name(format!("diff-head:{}", e.path).into()),
-                    e.path.clone(),
-                )
-            })
-            .collect();
-        let diff = Diff::new(&self.diff)
-            .soft_wrap(self.wrap)
-            .header_visible(false)
-            .annotations(annotations)
-            .render_annotation(move |annotation, window, cx| {
-                seen.borrow_mut().push(annotation.path().clone());
-                // Kit puts an annotation in a padded, bordered box (`px_3 py_3`): the header
-                // reaches out to the row's edges over it.
-                let inset = window.rem_size() * 0.75;
-                div()
-                    .mx(-inset)
-                    .my(-inset)
-                    .child(file_header(&panel, annotation.path(), cx))
-            });
+        let palette = cx.design_theme().palette;
+        let mono = cx.theme().mono_font_family.clone();
+        let (rows, entries, panel) = (self.rows.clone(), shown.entries.clone(), cx.entity());
         div()
-            .id("diff-view")
+            .id("diff-list-box")
             .flex_1()
             .min_h_0()
-            .flex()
-            .flex_col()
+            .py(px(4.))
             .child(
-                div()
-                    .id("diff-code")
-                    .flex_1()
-                    .min_h_0()
-                    // a11y: a right click, which only opens our menu (its entries have buttons or keys of their own).
-                    .on_mouse_down(MouseButton::Right, {
-                        // Right-click: Copy for the selected lines.
-                        let lines = self.diff.clone();
-                        move |event: &MouseDownEvent, window, cx| {
-                            let text = lines.read(cx).selected_text(cx);
-                            let selected = (!text.is_empty())
-                                .then_some(text)
-                                .or_else(|| crate::menu::selected_anywhere(window, cx));
-                            let items = crate::menu::selection_items(selected);
-                            crate::menu::at_press(items, event, window, cx);
-                        }
-                    })
-                    .child(diff.size_full())
-                    .probe(),
+                uniform_list("diff-list", rows.len(), move |range: Range<usize>, _, _| {
+                    range
+                        .map(|ix| list_row(&panel, &rows[ix], ix, &entries, &palette, &mono))
+                        .collect::<Vec<_>>()
+                })
+                .track_scroll(&self.list_scroll)
+                .size_full()
+                .probe(),
             )
             .probe()
             .into_any_element()
     }
-}
 
-/// A file's header in the diff (CP8.8, finding 25): one row, lit on hover, that opens or closes
-/// the file wherever it is clicked (its buttons keep their own clicks, as t3code's
-/// `diffHeaderClick.ts`); a Tab stop that Enter and Space toggle, named by its path and saying
-/// whether it is open (what Kit's arrow said to a screen reader). Under it, while the file is
-/// open: why its hunks do not show (being read, too large, a failed read).
-fn file_header(panel: &Entity<DiffPanel>, path: &SharedString, cx: &mut App) -> AnyElement {
-    let palette = cx.design_theme().palette;
-    let mono = cx.theme().mono_font_family.clone();
-    let p = panel.read(cx);
-    let Some((ix, entry)) = p
-        .entries()
-        .iter()
-        .enumerate()
-        .find(|(_, e)| e.path.as_str() == path.as_ref())
-        .map(|(ix, e)| (ix, e.clone()))
-    else {
-        return div().into_any_element();
-    };
-    let show = p.file_show(&entry.path);
-    let open = show != FileShow::Collapsed;
-    let revert_kind = p.shown.as_ref().map_or(Revert::None, |s| s.revert);
-    let revert = p.revert_state(&entry);
-    let busy = p.busy;
-    let deleted = entry.status == Status::Deleted;
-    // A sidebar thread's hover fill: plainly visible on the dark theme (whose `accent` is white
-    // at 4%), the same as `accent` on the light one.
-    let hover = palette.sidebar_accent.hsla();
-    let muted = palette.muted_foreground.hsla();
-    // A rename: the new path is the title, the old one a muted "from ..." that gives way first.
-    let from = entry.original.clone();
-    let (toggle_panel, open_panel, revert_panel) = (panel.clone(), panel.clone(), panel.clone());
-    let (toggle_path, open_path, revert_path) =
-        (entry.path.clone(), entry.path.clone(), entry.path.clone());
-    // The row's own buttons: their click is theirs alone (it must not also toggle the file).
-    let actions = div()
-        .flex()
-        .items_center()
-        .gap(px(1.))
-        .flex_shrink_0()
-        .child(
-            icon_button(
-                ElementId::Name(format!("diff-open:{}", entry.path).into()),
-                IconName::ExternalLink,
-                if deleted {
-                    "File deleted".to_string()
-                } else {
-                    "Open in editor".to_string()
-                },
+    /// Over a file's diff, two rows as the Files tab's file has: back, its path and its buttons;
+    /// then its status and counts, line wrap, and the switch between inline and side by side.
+    fn file_header(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let path = self.open_path()?;
+        let entry = self.entries().iter().find(|e| e.path == path)?.clone();
+        let palette = cx.design_theme().palette;
+        let mono = cx.theme().mono_font_family.clone();
+        let deleted = entry.status == Status::Deleted;
+        let reverts = self.shown.as_ref().is_some_and(|s| s.revert != Revert::None);
+        let (can_revert, revert_tip) = match self.revert_state(&entry) {
+            Ok(_) => (!self.busy, "Discard changes (no undo)"),
+            Err(why) => (false, why),
+        };
+        let (open_path, revert_path) = (entry.path.clone(), entry.path.clone());
+        let title = div()
+            .id("diff-file-header")
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .h(px(crate::design::panel::HEADER_HEIGHT))
+            .flex_shrink_0()
+            .px(px(8.))
+            .border_b_1()
+            .border_color(palette.border.hsla())
+            .child(
+                icon_button("diff-back", IconName::ArrowLeft, "Back")
+                    .variant(Variant::GhostMuted)
+                    .size(Size::Xs)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.back(cx);
+                        this.focus.focus(window, cx);
+                    })),
             )
-            .variant(Variant::GhostMuted)
-            .size(Size::Micro)
-            .disabled(deleted)
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                open_panel.update(cx, |p, cx| p.open_in_editor(&open_path, cx))
-            }),
-        )
-        .when(revert_kind != Revert::None, |row| {
-            let (enabled, why) = match revert {
-                Ok(_) => (!busy, "Revert file".to_string()),
-                Err(why) => (false, why.to_string()),
-            };
-            row.child(
+            .child(
+                div()
+                    .id("diff-file-path")
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(text::XS.size())
+                    .weight_medium()
+                    .child(MiddleTruncate::new("diff-file-path-text", entry.path.clone()).tail(24))
+                    .probe(),
+            )
+            .child(
                 icon_button(
-                    ElementId::Name(format!("diff-revert:{}", entry.path).into()),
-                    IconName::Undo2,
-                    if revert_kind == Revert::ToHead && enabled {
-                        "Discard changes (no undo)".to_string()
+                    "diff-open",
+                    IconName::ExternalLink,
+                    if deleted { "File deleted" } else { "Open in editor" },
+                )
+                .variant(Variant::GhostMuted)
+                .size(Size::Xs)
+                .disabled(deleted)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_in_editor(&open_path, cx))),
+            )
+            .when(reverts, |d| {
+                d.child(
+                    icon_button("diff-revert", IconName::Undo2, revert_tip)
+                        .variant(Variant::GhostMuted)
+                        .size(Size::Xs)
+                        .disabled(!can_revert)
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.ask_revert(&revert_path, cx)),
+                        ),
+                )
+            })
+            .probe();
+        // A rename says where from, a file with nothing to count why.
+        let mut more = Vec::new();
+        if let Some(from) = &entry.original {
+            more.push(format!("from {from}"));
+        }
+        if entry.binary {
+            more.push("binary".to_string());
+        }
+        if entry.untracked {
+            more.push("new".to_string());
+        }
+        let mode = |id: &'static str, label: &'static str, split: bool| {
+            Button::new(id, label)
+                .variant(if self.split == split {
+                    Variant::Outline
+                } else {
+                    Variant::Ghost
+                })
+                .size(Size::Xs)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_split(split, cx)))
+        };
+        let modes = div()
+            .id("diff-modes")
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(radius::MD)
+            .bg(palette.muted.hsla())
+            .child(mode("diff-mode-inline", "Inline", false))
+            .child(mode("diff-mode-split", "Side by side", true))
+            .probe();
+        let bar = div()
+            .id("diff-subbar")
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(32.))
+            .flex_shrink_0()
+            .px(px(12.))
+            .border_b_1()
+            .border_color(palette.border.hsla())
+            .child(letter_box("diff-file-letter".into(), entry.status, &palette, &mono))
+            .child(counts(
+                "diff-file-stat".into(),
+                false,
+                entry.added,
+                entry.removed,
+                &palette,
+                &mono,
+            ))
+            .child(
+                div()
+                    .id("diff-file-more")
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(text::XXS2.size())
+                    .text_color(palette.muted_foreground.hsla())
+                    .when(!more.is_empty(), |d| {
+                        d.child(MiddleTruncate::new("diff-file-more-text", more.join(", ")).tail(12))
+                    })
+                    .probe(),
+            )
+            .child(
+                icon_button(
+                    "diff-wrap",
+                    IconName::TextWrap,
+                    if self.wrap {
+                        "Scroll long lines"
                     } else {
-                        why
+                        "Wrap long lines"
                     },
                 )
                 .variant(Variant::GhostMuted)
-                .size(Size::Micro)
-                .disabled(!enabled)
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    revert_panel.update(cx, |p, cx| p.ask_revert(&revert_path, cx))
-                }),
+                .size(Size::Xs)
+                .selected(self.wrap)
+                .on_click(cx.listener(|this, _, _, cx| this.set_wrap(!this.wrap, cx))),
             )
-        });
-    let row = div()
-        .id(id2("diff-file-row", ix))
-        .control(
-            gpui_kit::Role::Button,
-            entry.path.clone(),
-            palette.ring.hsla(),
-        )
-        .aria_expanded(open)
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .w_full()
-        .h(px(HEADER_ROW))
-        .pl(px(10.))
-        // Kit's scrollbar strip lies over the list's right edge once the list overflows: the
-        // buttons stay left of it, or it takes their clicks.
-        .pr(px(6.) + SCROLLBAR_STRIP)
-        .overflow_hidden()
-        .cursor_pointer()
-        .bg(palette.background.hsla())
-        .hover(move |s| s.bg(hover))
-        .on_click(move |_, _, cx| toggle_panel.update(cx, |p, cx| p.toggle_file(&toggle_path, cx)))
-        .child(letter_box(
-            id2("diff-file-letter", ix),
-            entry.status,
-            &palette,
-            &mono,
-        ))
-        .child(
+            .child(modes)
+            .probe();
+        Some(
             div()
-                .min_w_0()
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .child(title)
+                .child(bar)
+                .into_any_element(),
+        )
+    }
+
+    /// The open file's diff, or why it does not show.
+    fn file_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        match self.file_show() {
+            None | Some(FileShow::Loading) => {
+                let text = "Reading the changes...".to_string();
+                self.message("diff-file-loading", text, None, cx)
+            }
+            Some(FileShow::NotShown(why)) => {
+                let text = format!("{why} Open it in the editor to see it.");
+                self.message("diff-file-note", text, None, cx)
+            }
+            Some(FileShow::Failed(why)) => {
+                let again: fn(&mut Self, &mut Context<Self>) = |this, cx| {
+                    if let Some(path) = this.open_path().map(str::to_string) {
+                        this.open_file(&path, cx);
+                    }
+                };
+                let text = format!("Could not read its changes: {why}");
+                self.message("diff-file-failed", text, Some(("diff-file-retry", again)), cx)
+            }
+            Some(FileShow::Open) => div()
+                .id("diff-code")
                 .flex_1()
-                .text_size(text::XS.size())
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(palette.foreground.hsla())
-                .child(MiddleTruncate::new(id2("diff-file-path", ix), entry.path.clone()).tail(18)),
-        )
-        .when_some(from, |d, from| {
-            d.child(
-                div()
-                    .min_w_0()
-                    .flex_shrink(1.)
-                    .max_w(gpui_kit::relative(0.4))
-                    .text_size(text::XXS3.size())
-                    .text_color(muted)
-                    .child(
-                        MiddleTruncate::new(id2("diff-file-from", ix), format!("from {from}"))
-                            .tail(12),
-                    ),
-            )
-        })
-        .when(entry.binary, |d| {
-            d.child(
-                div()
-                    .text_size(text::XXS3.size())
-                    .text_color(muted)
-                    .child("binary"),
-            )
-        })
-        .when(entry.untracked, |d| {
-            d.child(
-                div()
-                    .text_size(text::XXS3.size())
-                    .text_color(muted)
-                    .child("new"),
-            )
-        })
-        .child(counts(
-            id2("diff-file-stat", ix),
-            true,
-            entry.added,
-            entry.removed,
-            &palette,
-            &mono,
-        ))
-        .child(actions)
-        .probe();
-    let note = match &show {
-        FileShow::Loading => Some(("Reading the changes...".to_string(), false)),
-        FileShow::NotShown(why) => Some((format!("{why} Open it in the editor to see it."), false)),
-        FileShow::Failed(why) => Some((format!("Could not read its changes: {why}"), true)),
-        FileShow::Collapsed | FileShow::Open => None,
-    };
-    div()
-        .id(id2("diff-file-box", ix))
-        .w_full()
-        .flex()
-        .flex_col()
-        .when(ix > 0, |d| d.border_t_1())
-        .border_b_1()
-        .border_color(palette.border.hsla())
-        .child(row)
-        .children(note.map(|(line, bad)| {
-            div()
-                .id(id2("diff-file-note", ix))
-                .px(px(12.))
-                .py(px(8.))
-                .text_size(text::XXS2.size())
-                .text_color(if bad {
-                    palette.destructive_foreground.hsla()
-                } else {
-                    muted
+                .min_h_0()
+                // a11y: a right click, which only opens our menu (its entries have buttons or keys of their own).
+                .on_mouse_down(MouseButton::Right, {
+                    // Right-click: Copy for the selected lines.
+                    let lines = self.diff.clone();
+                    move |event: &MouseDownEvent, window, cx| {
+                        let text = lines.read(cx).selected_text(cx);
+                        let selected = (!text.is_empty())
+                            .then_some(text)
+                            .or_else(|| crate::menu::selected_anywhere(window, cx));
+                        let items = crate::menu::selection_items(selected);
+                        crate::menu::at_press(items, event, window, cx);
+                    }
                 })
-                .child(line)
+                .child(
+                    Diff::new(&self.diff)
+                        .soft_wrap(self.wrap)
+                        .header_visible(false)
+                        .size_full(),
+                )
                 .probe()
-        }))
-        .probe()
-        .into_any_element()
+                .into_any_element(),
+        }
+    }
 }
 
 /// One row of the file list.
@@ -2234,7 +1879,12 @@ fn list_row(
             let name = e.path.rsplit('/').next().unwrap_or(&e.path).to_string();
             base.pl(px(10. + *depth as f32 * 14.))
                 .control(gpui_kit::Role::TreeItem, e.path.clone(), palette.ring.hsla())
-                .on_click(move |_, _, cx| panel.update(cx, |p, cx| p.reveal(&path, cx)))
+                .on_click(move |_, window, cx| {
+                    panel.update(cx, |p, cx| {
+                        p.open_file(&path, cx);
+                        p.focus.focus(window, cx);
+                    })
+                })
                 .child(letter_box(id2("diff-letter", ix), e.status, palette, mono))
                 .child(if *full_path {
                     div()
@@ -2278,24 +1928,30 @@ fn list_row(
 
 impl Render for DiffPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The headers the last frame drew (Kit's list draws only what is on screen).
-        let drawn = std::mem::take(&mut *self.seen_headers.borrow_mut());
-        if !drawn.is_empty() {
-            self.last_headers = drawn;
-        }
         let palette = cx.design_theme().palette;
-        let open = self.thread.is_some();
-        div()
+        let root = div()
             .id("diff-panel")
             .flex()
             .flex_col()
             .size_full()
             .min_h_0()
             .text_color(palette.foreground.hsla())
-            // No thread, nothing to scope or count: the message alone.
-            .when(open, |d| d.child(self.toolbar(cx)))
-            .child(self.split(open, cx))
-            .when(open, |d| d.children(self.confirm_bar(cx)))
-            .probe()
+            // Where the keyboard is after a row opened its file, and after "Back": `Tab` goes on
+            // from the page's first button.
+            .child(div().absolute().size_0().track_focus(&self.focus));
+        // No thread, nothing to scope or count: the message alone.
+        let root = if self.thread.is_none() {
+            root.child(self.list_page(cx))
+        } else if self.open.is_some() {
+            root.children(self.file_header(cx))
+                .children(self.notes(cx))
+                .child(self.file_page(cx))
+                .children(self.confirm_bar(cx))
+        } else {
+            root.child(self.toolbar(cx))
+                .children(self.notes(cx))
+                .child(self.list_page(cx))
+        };
+        root.probe()
     }
 }

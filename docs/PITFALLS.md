@@ -224,9 +224,9 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   space, and an `auto`-width flex row then takes its max-content width (a 728 px row in a 319 px list, its right-aligned
   counts off screen). Give the row `w_full().overflow_hidden()`.
 - **Probe ids with a slash.** `Layout::get(name)` matches the last segment of a dump path, and a path that contains `/`
-  (the diff's per-file buttons are named after the file: `diff-open:src/main.rs`) can not be told from two segments:
+  (an element named after a file, `row:src/main.rs`) can not be told from two segments:
   match `entry.path.last()` yourself. And two probes with one name make a check fail as ambiguous: GPUI Kit's diff names
-  its own elements `diff-body`, `diff-file:0`, `file-header`..., so ours are `diff-view`, `diff-code`, `diff-row:N`, and the file headers we draw in its list `diff-file-row:N`.
+  its own elements `diff-body`, `diff-file:0`, `file-header`..., so ours are `diff-code` (its box), `diff-row:N` (the list) and `diff-file-header`.
 - **`athena_core::git` kills a hung `git`.** `git()` and `git_review`'s `run()` go through
   `run_limited`: the pipes are read on their own threads; at `GIT_TIMEOUT` (30 s; `gh` 120 s) the child's whole
   process tree is killed (`taskkill /T /F` from System32, while the child is alive: the tree is found through it;
@@ -244,8 +244,8 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   staged (no `HEAD` version) is reported as not reverted. Renamed and copied files are not offered a revert (the new
   name is not in `HEAD`); there is no hunk revert in the core.
 - **GPUI Kit's diff highlights every file it holds, collapsed or not** (one file after another on the background
-  executor, ~1.6 ms a line in a debug build): files past `HIGHLIGHT_BUDGET` (2,000 changed lines) or over `HUGE_FILE`
-  are given the language `text` (`DiffFile::with_language`), which Kit skips.
+  executor, ~1.6 ms a line in a debug build): the diff tab therefore gives it only the file that is open, and one
+  over `HIGHLIGHT_MAX` (2,000 changed lines) in the language `text` (`DiffFile::with_language`), which Kit skips.
 - **The turn footer is git's account, the cards' account is the fallback.** At a live turn's end
   `refine_footer` asks for the turn's patch from the commit `HEAD` was at when it began and replaces the edit
   cards' list with it (`merge_turn_files`): tracked changes git lists (also those a terminal command made), a new file
@@ -396,9 +396,7 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   absolutely positioned 6 px `div` with `on_drag` and one `on_drag_move` on the root that sets
   *one* size (`Workspace::drag_border`), so no other pane can move. Sizes are decided by the pure
   `frame_layout` (the right panel hides when the window is too narrow, the sidebar gives way first).
-  The handle itself is `design::resize::handle` (the cursor, the drag, a double click to reset); the
-  diff tab's divider uses it too, with its `on_drag_move` on the part it splits (`DragMoveEvent::bounds`
-  is the listening element's, so the drag reads the list's top and the room from it).
+  The handle itself is `design::resize::handle` (the cursor, the drag, a double click to reset).
 - **The wheel goes to every scroll area under the pointer** (found 2026-12-10, v0.5.1's report). In the GPUI we
   pin, a scrolling `div`, a `uniform_list` and a `list` move by every wheel event over them and never stop it:
   the palette's list and the conversation behind it, an open select's options and the settings page, all

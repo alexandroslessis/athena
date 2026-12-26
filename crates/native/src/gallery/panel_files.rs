@@ -5,7 +5,7 @@
 //! decoded picture), `svg`, `binary`, and `refused` (a credentials file). And `file-finder`, the
 //! `Ctrl+P` dialog in three states: results with the matched characters bold, no match, and an
 //! index still being built. `panel-skill` (CP11.11) is a skill's text in the same view, and
-//! `panel-folders` (CP11.15) the Files tab's split button and its folder menu. References:
+//! `panel-folders` (CP11.15) the Files and Diff tabs' split buttons and their folder menus. References:
 //! `sidebar-filetree.png` (the tree), `sidebar-right.png` (the strip); t3code has no capture of
 //! the file view or the finder (the progress note says so), and no folder menu (its threads have
 //! one folder; the split button is the details card's, `threadDetailsPanelStyles.ts`).
@@ -31,7 +31,9 @@ use crate::{
     },
     panel::{
         RightPanel, Tab,
+        data::{DiffData, Revert, Scope},
         finder::{FileFinder, Indexing},
+        fixture::FixtureDiffs,
         fixture_files::sample_project,
         fs::Refused,
     },
@@ -244,7 +246,7 @@ pub static PANEL_FILES_EDIT: Story = Story {
 
 // --- a project of more than one folder (CP11.15) ----------------------------------------------------
 
-const FOLDER_STATES: [State; 5] = [
+const FOLDER_STATES: [State; 7] = [
     at_rest("split"),
     State {
         name: "hover",
@@ -259,6 +261,11 @@ const FOLDER_STATES: [State; 5] = [
         interaction: Interaction::Click("panel-folders"),
     },
     at_rest("other-folder"),
+    State {
+        name: "diff-menu",
+        interaction: Interaction::Click("panel-diff-folders"),
+    },
+    at_rest("diff-other-folder"),
 ];
 
 /// [`app`] with `t1`'s project holding `folders`.
@@ -295,9 +302,23 @@ fn make_folders(name: &str, window: &mut Window, cx: &mut App) -> Entity<RightPa
     let thread = app.read(cx).thread().cloned();
     let project = sample_project();
     let other = name == "other-folder";
+    let (on_diff, diff_other) = (name.starts_with("diff-"), name == "diff-other-folder");
     cx.new(|cx| {
         let mut panel = RightPanel::new(app, window, cx);
         panel.set_thread(thread, cx);
+        if on_diff {
+            let diff = panel.diff().clone();
+            let sample = FixtureDiffs::sample();
+            diff.update(cx, |d, cx| {
+                if diff_other {
+                    d.choose_folder(folders[1], cx);
+                }
+                let patch = if diff_other { sample.branch } else { sample.working };
+                let data = DiffData { patch, revert: Revert::ToHead, ..DiffData::default() };
+                d.show_data(Scope::WorkingTree, data, cx);
+            });
+            return panel;
+        }
         panel.show_tab(Tab::Files, cx);
         let files = panel.files().clone();
         files.update(cx, |f, cx| {
@@ -336,7 +357,8 @@ fn folders_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement 
 }
 
 /// The Files tab of a thread whose project has three folders: the split button at rest and
-/// hovered, its menu, the menu with two folders of one name, and another folder chosen.
+/// hovered, its menu, the menu with two folders of one name, and another folder chosen; then the
+/// Diff tab's menu, and its list for another folder.
 pub static PANEL_FOLDERS: Story = Story {
     name: "panel-folders",
     title: "Right panel: a project's folders",

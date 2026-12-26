@@ -216,7 +216,6 @@ register_stories![
     details::BRANCH_SELECTOR,
     details::PYTHON_SELECTOR,
     panel::PANEL_DIFF,
-    panel::PANEL_DIFF_DIVIDER,
     panel_files::PANEL_FILES,
     panel_files::PANEL_SKILL,
     panel_files::FILE_FINDER,

@@ -8,6 +8,12 @@
 - **Skills and Subagents in the thread details** are rows with an arrow that open a list, like the branch and the
   Python environment. A click in the list does what it did before: it opens the skill or the subagent in the right panel.
   The arrow keys and `Enter` work too. The **Subagents** row says when one waits for you.
+- **The Diff tab shows one file at a time.** The list of changed files has the whole panel; a click on a file opens its
+  diff in the list's place, with an arrow back, as in the Files tab. A diff is **Inline** at first; **Side by side**
+  is the button next to it. The part under the list and its border are gone.
+- **The Diff tab has the Files tab's folder menu.** In a project with more than one folder, the arrow beside **Diff**
+  picks the folder whose changes are listed. Each thread keeps its choice, apart from the Files tab's.
+- **"Athena" is gone from the top left** of the window.
 
 ## 0.5.15 (2026-12-26)
 

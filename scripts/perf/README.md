@@ -51,8 +51,8 @@ default, `cargo test -p athena --lib panel::perf_tests -- --ignored --nocapture 
 with `CARGO_PROFILE_RELEASE_LTO=false` for optimized numbers). Over a real `Core`, headless, it opens the tab five times
 on temporary repositories (a README with +100 lines; the same with 31 untracked attachment copies, one of 64 MiB; 200
 changed files) and on this repository, and prints `diff-open:` lines: the backend's reads (the whole patch, the list),
-the list shown, settled, the first file opened, and what the UI thread pays to install the list against giving Kit every
-file (the cost before the two-step read). Release build (no LTO), 2026-12-08, preparation = what the UI thread pays
+the list shown, settled, the first file opened, and what the UI thread pays to install the list (until v0.5.16
+also against giving Kit every file, the cost before the two-step read). Release build (no LTO), 2026-12-08, preparation = what the UI thread pays
 to install the list ("as before" gives Kit every file's hunks):
 
 | Case | List shown | Preparation | As before: preparation |

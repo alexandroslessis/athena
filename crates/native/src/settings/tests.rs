@@ -840,7 +840,7 @@ fn notifications_and_the_editor_are_kept_by_the_workspace_and_the_editor_reaches
     assert_eq!(rig.backend.editor(), Editor::app("zed"));
     // The panel's "open in editor" uses it.
     let backend = rig.backend.clone();
-    backend.open_in_editor("t1", "src/main.rs", None).unwrap();
+    backend.open_in_editor("t1", None, "src/main.rs", None).unwrap();
     assert_eq!(rig.backend.editors_used(), vec![Editor::app("zed")]);
     // A custom editor waits for a valid command and says what is wrong with a bad one.
     rig.press("native.editor", Press::Pick("custom".into()));

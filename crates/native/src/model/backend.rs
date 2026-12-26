@@ -518,7 +518,7 @@ pub trait Backend: Send + Sync + 'static {
     /// The user went to this request before the others of its thread (`Core::bring_question`).
     fn bring_ask(&self, _prompt_id: &str) {}
     /// The right panel's diff: a Git-style patch of every changed file of `request.scope` in the
-    /// thread's folder (CP6.1). Runs `git`, so it blocks.
+    /// request's folder (CP6.1). Runs `git`, so it blocks.
     fn diff(&self, _request: &DiffRequest) -> Result<DiffData, String> {
         Err("The diff is not available here.".to_string())
     }
@@ -554,11 +554,13 @@ pub trait Backend: Send + Sync + 'static {
     fn turn_base(&self, _session: &str) -> Option<String> {
         None
     }
-    /// Opens a changed file (a path as the diff names it) in the user's editor at `line`; the
-    /// name of what opened it ("Zed", "VS Code", "the default app").
+    /// Opens a changed file (a path as the diff of `folder` names it; `None`: the agent's folder)
+    /// in the user's editor at `line`; the name of what opened it ("Zed", "VS Code", "the default
+    /// app").
     fn open_in_editor(
         &self,
         _session: &str,
+        _folder: Option<&str>,
         _path: &str,
         _line: Option<u32>,
     ) -> Result<String, String> {
@@ -2276,11 +2278,12 @@ impl Backend for CoreBackend {
     fn open_in_editor(
         &self,
         session: &str,
+        folder: Option<&str>,
         path: &str,
         line: Option<u32>,
     ) -> Result<String, String> {
         let editor = self.editor.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        panel_backend::open_in_editor(&self.core, session, path, line, &editor)
+        panel_backend::open_in_editor(&self.core, session, folder, path, line, &editor)
     }
 
     fn project_folder_of(&self, session: &str, path: &str) -> Option<String> {
@@ -4299,6 +4302,7 @@ impl Backend for FixtureBackend {
     fn open_in_editor(
         &self,
         session: &str,
+        _folder: Option<&str>,
         path: &str,
         line: Option<u32>,
     ) -> Result<String, String> {

@@ -1,6 +1,6 @@
 //! Which of a project's folders the right panel shows (CP11.15), with no views in it: the folders
 //! of a thread as the list on screen has them, the folder chosen per thread (kept in
-//! `native-ui.json`), where a file link belongs, and the words of the Files tab's folder menu.
+//! `native-ui.json`), where a file link or a change belongs, and the words of the folder menus.
 //!
 //! **This module allows nothing.** What may be read or written is decided by
 //! `project_root` ([`super::backend`]) against the core's own list
@@ -88,6 +88,16 @@ pub fn route(folders: &Folders, path: &str) -> (Option<String>, String) {
         named.to_string_lossy().into_owned()
     };
     (holder, path)
+}
+
+/// The folder whose changes the Diff tab shows for `path`, a changed file as the conversation spells
+/// it: the agent's when the file is below it (git may spell it from the repository's top, which
+/// reads as below it too), none is named, or none of the folders holds it; else the one that does.
+pub fn diff_folder(folders: &Folders, path: Option<&str>) -> String {
+    let own = Path::new(&folders.own);
+    path.filter(|path| below(&lexical(&plain(&files::resolve(path, Some(own)))), own).is_none())
+        .and_then(|path| route(folders, path).0)
+        .unwrap_or_else(|| folders.own.clone())
 }
 
 /// How an `@` reference names the entry `rel` of the folder `shown`: relative to the agent's
@@ -216,7 +226,7 @@ pub struct Choice {
     pub folder: String,
 }
 
-/// The folder each thread's Files tab was left on, the latest choice last. A thread on the folder
+/// The folder each thread's Files (or Diff) tab was left on, the latest choice last. A thread on the folder
 /// it starts on has none.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -323,6 +333,17 @@ mod tests {
         let f = folders(&["C:/w/api"], "C:/w/api/sub");
         assert_eq!(route(&f, "README.md"), to("C:/w/api/sub", "README.md"));
         assert_eq!(route(&f, "../a.rs"), to("C:/w/api", r"C:\w\api\a.rs"));
+    }
+
+    #[test]
+    fn a_change_is_shown_in_the_agents_folder_unless_another_holds_it() {
+        let f = folders(&["C:/w", "C:/w/web", "C:/lib"], "C:/w");
+        for own in [None, Some("web/a.txt"), Some(r"C:\w\web\a.txt"), Some("C:/else/x")] {
+            assert_eq!(diff_folder(&f, own), "C:/w", "{own:?}");
+        }
+        assert_eq!(diff_folder(&f, Some(r"C:\lib\x.rs")), "C:/lib");
+        assert_eq!(diff_folder(&f, Some("../lib/x.rs")), "C:/lib");
+        assert_eq!(diff_folder(&Folders::default(), Some("x")), "");
     }
 
     #[test]

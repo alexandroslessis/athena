@@ -8,7 +8,7 @@
 //!
 //! What the panel answers (the workspace forwards them):
 //! - **Open diff** ([`crate::thread::OpenDiffTab`], from a file-edit card and the turn footer):
-//!   the Diff tab opens; with a path, on this turn's changes, scrolled to that file.
+//!   the Diff tab opens on the agent's changes; with a path, on this turn's, at that file.
 //! - **A file link** ([`crate::thread::OpenFileInPanel`]) and a pick in the finder: the Files tab
 //!   opens on that file (at the line the link names). A file that has changes in the working tree
 //!   (when the diff has been read) offers "Diff" in its header, which opens the Diff tab on it.
@@ -16,10 +16,11 @@
 //! - **A skill's chip** ([`crate::thread::OpenSkillInPanel`], CP11.11): the Files tab opens on the
 //!   skill's text, which is usually no file of the project.
 //!
-//! **The Files tab's folder menu (CP11.15):** a thread of a project with more than one folder gets
-//! the Files tab as a split button, like the thread details' "Open in": its main part shows the
-//! tab, its chevron lists the project's folders ([`folders`]), primary first (then the thread's own,
-//! when it is none of them), the one shown ticked. The agent's folder does not change.
+//! **The folder menus (CP11.15, the Diff tab's v0.5.16):** a thread of a project with more than one
+//! folder gets the Diff and Files tabs as split buttons, like the thread details' "Open in": the
+//! main part shows the tab, the chevron lists the project's folders ([`folders`]), primary first
+//! (then the thread's own, when it is none of them), the one the tab shows ticked. Each tab has a
+//! folder of its own: Files starts on the primary one, Diff on the agent's, which does not change.
 //!
 //! The panel never reads the core; [`diff::DiffPanel`] and [`files::FilesPanel`] ask the backend
 //! through the app model.
@@ -196,15 +197,13 @@ pub enum RightPanelEvent {
     Reverted,
     /// The Files tab's search field was clicked: the workspace opens the finder.
     OpenFinder,
-    /// The diff tab's divider was dragged or reset: the workspace remembers the list's height.
-    DiffListResized(Option<f32>),
     /// "Show hidden and ignored files" in the Files tab was switched: the workspace remembers it.
     ShowHidden(bool),
     /// "Mention in the message": the reference (`@file:src/a.rs`) goes into the composer.
     Mention(String),
-    /// The Files tab's folder was chosen for a thread (`None`: the one it starts on again): the
-    /// workspace remembers it.
-    FolderChosen(String, Option<String>),
+    /// The folder of the Diff or the Files tab was chosen for a thread (`None`: the one the tab
+    /// starts on again): the workspace remembers it.
+    FolderChosen(Tab, String, Option<String>),
 }
 
 pub struct RightPanel {
@@ -218,10 +217,10 @@ pub struct RightPanel {
     activity: Option<Activity>,
     thread: Option<Entity<ThreadModel>>,
     visible: bool,
-    /// The Files tab's folder menu is open: its button stays lit.
-    folder_menu: bool,
-    /// The folders and the one shown, as the strip was last drawn for.
-    strip: (Vec<String>, Option<String>),
+    /// The tab whose folder menu is open: its button stays lit.
+    folder_menu: Option<Tab>,
+    /// The folders and the ones shown (Files, Diff), as the strip was last drawn for.
+    strip: (Vec<String>, [Option<String>; 2]),
     thread_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
@@ -239,11 +238,17 @@ impl RightPanel {
             cx.subscribe(&subagents, |_, _, notice: &SubagentsNotice, cx| {
                 cx.emit(RightPanelEvent::Notice(notice.0.clone()));
             }),
-            // The strip shows the Files tab's folders, also while another tab is open. Only a
+            // The strip shows both tabs' folders, also while another tab is open. Only a
             // change of those redraws it: the panel is made with others of the tab's settings
             // set, and a frame made while a window is drawn must not ask for another one.
             // A change the panel itself makes is noted where it is made ([`Self::sync_strip`]).
             cx.observe(&files, |this, _, cx| {
+                this.share_folders(cx);
+                if this.sync_strip(cx) {
+                    cx.notify();
+                }
+            }),
+            cx.observe(&diff, |this, _, cx| {
                 if this.sync_strip(cx) {
                     cx.notify();
                 }
@@ -265,25 +270,40 @@ impl RightPanel {
             activity: None,
             thread: None,
             visible: false,
-            folder_menu: false,
+            folder_menu: None,
             strip: Default::default(),
             thread_subscription: None,
             _subscriptions: subscriptions,
         }
     }
 
-    /// Notes the folders and the one shown as the strip draws them; whether they changed.
+    /// Tells the Diff tab the thread's folders, which the Files tab keeps up with.
+    fn share_folders(&mut self, cx: &mut Context<Self>) {
+        let folders = self.files.read(cx).folders().clone();
+        if *self.diff.read(cx).folders() != folders {
+            self.diff.update(cx, |d, cx| d.set_folders(&folders, cx));
+        }
+    }
+
+    /// Notes the folders and the ones shown as the strip draws them; whether they changed.
     fn sync_strip(&mut self, cx: &App) -> bool {
-        let files = self.files.read(cx);
-        let strip = (files.folders().list.clone(), files.folder().map(str::to_string));
+        let (files, diff) = (self.files.read(cx), self.diff.read(cx));
+        let shown = [files.folder(), diff.folder()].map(|f| f.map(str::to_string));
+        let strip = (files.folders().list.clone(), shown);
         let changed = self.strip != strip;
         self.strip = strip;
         changed
     }
 
-    /// The saved folder choices, from `native-ui.json`, when the app starts.
-    pub fn set_folder_choices(&mut self, choices: folders::Choices, cx: &mut Context<Self>) {
-        self.files.update(cx, |f, cx| f.set_folder_choices(choices, cx));
+    /// The saved folder choices of the two tabs, from `native-ui.json`, when the app starts.
+    pub fn set_folder_choices(
+        &mut self,
+        files: folders::Choices,
+        diff: folders::Choices,
+        cx: &mut Context<Self>,
+    ) {
+        self.files.update(cx, |f, cx| f.set_folder_choices(files, cx));
+        self.diff.update(cx, |d, cx| d.set_folder_choices(diff, cx));
         self.sync_strip(cx);
     }
 
@@ -328,6 +348,7 @@ impl RightPanel {
         self.apply_visibility(cx);
         self.diff.update(cx, |d, cx| d.set_thread(thread.clone(), cx));
         self.files.update(cx, |f, cx| f.set_thread(thread, cx));
+        self.share_folders(cx);
         self.sync_strip(cx);
         self.on_thread_changed(cx);
         cx.notify();
@@ -430,31 +451,32 @@ impl RightPanel {
     }
 
     /// The working tree's change that the file view's `path` is, as the diff tab can be asked for
-    /// it (`None`: not changed, or not read). In the agent's folder the path names it; in another
-    /// of the project's folders (CP11.15) only the file's place on disk does, or a file of the
-    /// same name in the agent's repository would be offered.
+    /// it (`None`: not changed, or not read). With both tabs on the agent's folder the path names
+    /// it; with one on another of the project's folders (CP11.15) only the file's place on disk
+    /// does, or a file of the same name in the other repository would be offered.
     fn changed_as(&self, path: &str, cx: &App) -> Option<String> {
-        match self.files.read(cx).elsewhere() {
-            None => self
-                .diff
-                .read(cx)
-                .working_tree_has(path)?
-                .then(|| path.to_string()),
-            Some(folder) => self
-                .diff
-                .read(cx)
-                .working_tree_change_at(&folders::join(folder, path)),
+        let (files, diff) = (self.files.read(cx), self.diff.read(cx));
+        if files.elsewhere().is_none() && diff.elsewhere().is_none() {
+            return diff.working_tree_has(path)?.then(|| path.to_string());
         }
+        diff.working_tree_change_at(&folders::join(files.folder()?, path))
     }
 
-    /// "Open diff": the Diff tab, on this turn's changes when `path` names one of its files
-    /// (a card or the turn footer), scrolled to that file.
+    /// "Open diff" in the conversation or the details card, which are about the agent's folder:
+    /// the Diff tab on that folder's list, or, with `path` (a card or the turn footer), on this
+    /// turn's changes at that file. A file outside the agent's folder is shown in the one that
+    /// holds it.
     pub fn open_diff(&mut self, path: Option<&str>, cx: &mut Context<Self>) {
         self.tabs.show(Tab::Diff);
         self.apply_visibility(cx);
         self.diff.update(cx, |d, cx| {
-            if let Some(path) = path {
+            if path.is_some() {
                 d.focus_turn(cx);
+            }
+            let folder = folders::diff_folder(d.folders(), path);
+            d.back(cx);
+            d.choose_folder(&folder, cx);
+            if let Some(path) = path {
                 d.show_file(path, cx);
             }
             d.show(cx);
@@ -480,10 +502,13 @@ impl RightPanel {
         self.tabs.open().contains(&Tab::Subagents)
     }
 
-    /// The folder menu's choice: the Files tab, on that folder's tree.
-    pub fn choose_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
-        self.files.update(cx, |f, cx| f.choose_folder(folder, cx));
-        self.show_tab(Tab::Files, cx);
+    /// A folder menu's choice: its tab, on that folder's tree or changes.
+    pub fn choose_folder(&mut self, tab: Tab, folder: &str, cx: &mut Context<Self>) {
+        match tab {
+            Tab::Diff => self.diff.update(cx, |d, cx| d.choose_folder(folder, cx)),
+            _ => self.files.update(cx, |f, cx| f.choose_folder(folder, cx)),
+        }
+        self.show_tab(tab, cx);
     }
 
     /// A pick in the finder: the Files tab, on that file of the folder searched.
@@ -551,6 +576,7 @@ impl RightPanel {
                 self.view_diff(&path, cx)
             }
             FilesEvent::FolderChosen(session, folder) => cx.emit(RightPanelEvent::FolderChosen(
+                Tab::Files,
                 session.clone(),
                 folder.clone(),
             )),
@@ -571,7 +597,9 @@ impl RightPanel {
             DiffPanelEvent::Notice(spec) => cx.emit(RightPanelEvent::Notice(spec.clone())),
             DiffPanelEvent::Reverted => cx.emit(RightPanelEvent::Reverted),
             DiffPanelEvent::Loaded => self.sync_diff_flag(cx),
-            DiffPanelEvent::ListResized(height) => cx.emit(RightPanelEvent::DiffListResized(*height)),
+            DiffPanelEvent::FolderChosen(session, folder) => cx.emit(
+                RightPanelEvent::FolderChosen(Tab::Diff, session.clone(), folder.clone()),
+            ),
         }
     }
 }
@@ -579,11 +607,32 @@ impl RightPanel {
 /// What the folder menu's chevron says on hover.
 pub const FOLDER_TIP: &str = "Show another folder. The agent's folder does not change.";
 
-/// The hover group of the Files tab's split button: its hairline shows while the pointer is on it.
-const FILES_SPLIT: &str = "panel-files-split";
+/// The ids of a split tab: the whole (the hover group too: the hairline shows while the pointer is
+/// on it), its menu's button, the part that holds it, and the hairline.
+struct SplitIds {
+    group: &'static str,
+    menu: &'static str,
+    chevron: &'static str,
+    hairline: &'static str,
+}
 
-/// The folder menu of the Files tab, when the project has more than one folder.
+const FILES_SPLIT: SplitIds = SplitIds {
+    group: "panel-files-split",
+    menu: "panel-folders",
+    chevron: "panel-files-chevron",
+    hairline: "panel-files-hairline",
+};
+
+const DIFF_SPLIT: SplitIds = SplitIds {
+    group: "panel-diff-split",
+    menu: "panel-diff-folders",
+    chevron: "panel-diff-chevron",
+    hairline: "panel-diff-hairline",
+};
+
+/// The folder menu of the Diff or the Files tab, when the project has more than one folder.
 struct FolderMenu {
+    tab: Tab,
     /// The rows ([`folders::labels`]) and the folders they stand for.
     rows: Vec<(SharedString, String)>,
     /// The row of the folder shown.
@@ -592,12 +641,12 @@ struct FolderMenu {
 }
 
 /// The tab strip: a `h-10` row with the tabs left (t3code's `RightPanelTabs`). With a `menu`, the
-/// Files tab is a split button: the tab, a hairline on hover, and a chevron that lists the folders.
+/// tab is a split button: the tab, a hairline on hover, and a chevron that lists the folders.
 fn tab_strip(
     panel: &Entity<RightPanel>,
     tabs: &Tabs,
     activity: Option<Activity>,
-    mut menu: Option<FolderMenu>,
+    mut menus: Vec<FolderMenu>,
     cx: &App,
 ) -> AnyElement {
     let palette = cx.design_theme().palette;
@@ -614,7 +663,7 @@ fn tab_strip(
         .border_color(palette.border.hsla())
         .children(tabs.open().iter().map(|&tab| {
             let active = tab == tabs.active();
-            let menu = if tab == Tab::Files { menu.take() } else { None };
+            let menu = menus.iter().position(|m| m.tab == tab).map(|ix| menus.remove(ix));
             let split = menu.is_some();
             let menu_of = panel.clone();
             let panel = panel.clone();
@@ -685,10 +734,10 @@ fn tab_strip(
         .into_any_element()
 }
 
-/// The Files tab with its folder menu (the thread details' split row, at a tab's size: the whole
+/// A tab with its folder menu (the thread details' split row, at a tab's size: the whole
 /// takes the fill, the part under the pointer a second, the hairline shows on hover).
 fn split_tab(
-    tab: AnyElement,
+    button: AnyElement,
     active: bool,
     menu: FolderMenu,
     panel: &Entity<RightPanel>,
@@ -697,12 +746,16 @@ fn split_tab(
     let palette = cx.design_theme().palette;
     let fill = palette.accent.hsla().opacity(0.6);
     let hairline = palette.border.hsla().opacity(0.65);
-    let FolderMenu { rows, shown, open } = menu;
+    let FolderMenu { tab, rows, shown, open } = menu;
+    let ids = match tab {
+        Tab::Diff => DIFF_SPLIT,
+        _ => FILES_SPLIT,
+    };
     let (choose, change) = (panel.clone(), panel.clone());
     let tint = ButtonCustomVariant::new(cx).foreground(palette.muted_foreground.hsla());
     // Kit draws an icon button's glyph at 3/4 of the button's size: a 12 px chevron is a button
     // of 16 px, then stretched to fill the 20 px chevron part.
-    let chevron = KitButton::new("panel-folders")
+    let chevron = KitButton::new(ids.menu)
         .custom(tint)
         .with_size(KitSize::Size(px(16.)))
         .w(px(20.))
@@ -719,7 +772,7 @@ fn split_tab(
                         PopupMenuItem::new(label.clone())
                             .checked(ix == shown)
                             .on_click(move |_, _, cx| {
-                                choose.update(cx, |p, cx| p.choose_folder(&folder, cx));
+                                choose.update(cx, |p, cx| p.choose_folder(tab, &folder, cx));
                             }),
                     )
                 })
@@ -727,23 +780,23 @@ fn split_tab(
         .on_open_change(move |open, _, cx| {
             let open = *open;
             change.update(cx, |p, cx| {
-                p.folder_menu = open;
+                p.folder_menu = open.then_some(tab);
                 cx.notify();
             });
         });
     div()
-        .id(FILES_SPLIT)
-        .group(FILES_SPLIT)
+        .id(ids.group)
+        .group(ids.group)
         .flex()
         .items_center()
         .min_w_0()
         .h(px(24.))
         .rounded(radius::MD)
         .when(active || open, |d| d.bg(palette.accent.hsla()))
-        .child(tab)
+        .child(button)
         .child(
             div()
-                .id("panel-files-chevron")
+                .id(ids.chevron)
                 .relative()
                 .flex()
                 .flex_shrink_0()
@@ -758,14 +811,14 @@ fn split_tab(
                 })
                 .child(
                     div()
-                        .id("panel-files-hairline")
+                        .id(ids.hairline)
                         .absolute()
                         .left(px(-0.5))
                         .top(px(6.))
                         .w(px(1.))
                         .h(px(12.))
                         .when(open, |d| d.bg(hairline))
-                        .group_hover(FILES_SPLIT, move |s| s.bg(hairline))
+                        .group_hover(ids.group, move |s| s.bg(hairline))
                         .probe(),
                 )
                 .child(chevron)
@@ -778,25 +831,29 @@ fn split_tab(
 impl Render for RightPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = cx.entity();
-        let menu = {
-            let files = self.files.read(cx);
+        let menus: Vec<FolderMenu> = {
+            let (files, diff) = (self.files.read(cx), self.diff.read(cx));
             let list = &files.folders().list;
-            (list.len() > 1).then(|| FolderMenu {
-                shown: files
-                    .folder()
-                    .and_then(|shown| list.iter().position(|f| folders::same_folder(f, shown)))
-                    .unwrap_or(0),
-                rows: folders::menu_labels(files.folders())
-                    .into_iter()
-                    .map(SharedString::from)
-                    .zip(list.iter().cloned())
-                    .collect(),
-                open: self.folder_menu,
-            })
+            [(Tab::Diff, diff.folder()), (Tab::Files, files.folder())]
+                .into_iter()
+                .filter(|_| list.len() > 1)
+                .map(|(tab, shown)| FolderMenu {
+                    tab,
+                    shown: shown
+                        .and_then(|shown| list.iter().position(|f| folders::same_folder(f, shown)))
+                        .unwrap_or(0),
+                    rows: folders::menu_labels(files.folders())
+                        .into_iter()
+                        .map(SharedString::from)
+                        .zip(list.iter().cloned())
+                        .collect(),
+                    open: self.folder_menu == Some(tab),
+                })
+                .collect()
         };
         // A menu that is gone (another thread) is not open.
-        if menu.is_none() {
-            self.folder_menu = false;
+        if menus.is_empty() {
+            self.folder_menu = None;
         }
         let body = match self.tabs.active() {
             Tab::Diff => self.diff.clone().into_any_element(),
@@ -809,7 +866,7 @@ impl Render for RightPanel {
             .flex_col()
             .size_full()
             .min_h_0()
-            .child(tab_strip(&panel, &self.tabs, self.activity, menu, cx))
+            .child(tab_strip(&panel, &self.tabs, self.activity, menus, cx))
             .child(div().flex_1().min_h_0().child(body))
             .probe()
     }

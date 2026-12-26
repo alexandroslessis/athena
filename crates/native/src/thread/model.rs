@@ -3857,6 +3857,7 @@ impl ThreadModel {
         let edited: Vec<ChangedFile> = footer.files.as_ref().clone();
         let request = DiffRequest {
             session: self.session.clone(),
+            folder: None,
             scope: Scope::Turn,
             turn: TurnContext {
                 base: Some(base),

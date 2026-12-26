@@ -606,7 +606,7 @@ fn a_folder_picked_in_the_menu_is_what_the_whole_tab_is_about() {
     // A folder that is not on disk says so, and still has its menu.
     let right = ui.right();
     ui.cx
-        .update(|cx| right.update(cx, |p, cx| p.choose_folder(&dirs.text("gone"), cx)));
+        .update(|cx| right.update(cx, |p, cx| p.choose_folder(Tab::Files, &dirs.text("gone"), cx)));
     {
         let files = files.clone();
         wait(&mut ui.cx, "the answer", |cx| {
@@ -619,7 +619,7 @@ fn a_folder_picked_in_the_menu_is_what_the_whole_tab_is_about() {
 
     // The choice is back when the app starts again, and only for its thread.
     ui.cx
-        .update(|cx| right.update(cx, |p, cx| p.choose_folder(&web_key, cx)));
+        .update(|cx| right.update(cx, |p, cx| p.choose_folder(Tab::Files, &web_key, cx)));
     ui.settle();
     let saved = ui.cx.update(|cx| ui.workspace.read(cx).state().clone());
     let mut again = self::ui(&w, saved);
@@ -884,16 +884,177 @@ fn diff_on_a_file_of_a_nested_folder_goes_to_that_file() {
     ui.link(&dirs.text("web/a.txt"));
     ui.shows("a.txt");
     assert_eq!(ui.folder(), Some(dirs.text("web")));
-    ui.cx.update(|cx| {
-        diff.update(cx, |d, cx| {
-            d.set_expanded("a.txt", false, cx);
-            d.set_expanded("web/a.txt", false, cx);
-        });
-    });
     ui.click("file-diff");
-    let open = ui.cx.update(|cx| {
-        let d = diff.read(cx);
-        (d.is_expanded("web/a.txt"), d.is_expanded("a.txt"))
-    });
-    assert_eq!(open, (true, false));
+    let open = ui.cx.update(|cx| diff.read(cx).open_path().map(str::to_string));
+    assert_eq!(open.as_deref(), Some("web/a.txt"));
+}
+
+/// A repository in `dir` with everything in it committed.
+fn repository(dir: &Path) {
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["config", "user.email", "test@example.com"]);
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "core.autocrlf", "false"]);
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", "first"]);
+}
+
+#[core::prelude::v1::test]
+fn a_folder_picked_in_the_diff_tabs_menu_shows_its_changes() {
+    // Two repositories with a changed `a.txt` each; the agent works in `api`.
+    let dirs = Folders::new();
+    for name in ["api", "web"] {
+        repository(&dirs.at(name));
+        std::fs::write(dirs.at(name).join("a.txt"), format!("{name} changed\n")).unwrap();
+    }
+    std::fs::write(dirs.at("web/w.txt"), "web changed\n").unwrap();
+    let w = core_world(&dirs.at("api"), NOWHERE);
+    // The primary folder is not the agent's: the Diff tab starts on the agent's all the same.
+    let project = vec![dirs.text("web"), dirs.text("api")];
+    w.core.create_project("p", project, None).unwrap();
+    let mut ui = ui(&w, open_panel());
+    let right = ui.right();
+    let diff = ui.cx.update(|cx| right.read(cx).diff().clone());
+    let listed = |ui: &mut Ui, wanted: &[&str]| {
+        let diff = diff.clone();
+        wait(&mut ui.cx, "the list", |cx| {
+            cx.update(|cx| {
+                let paths = diff.read(cx).entries().iter().map(|e| e.path.clone());
+                paths.collect::<Vec<_>>() == wanted
+            })
+        });
+        ui.settle();
+    };
+    listed(&mut ui, &["a.txt"]);
+    let shown = |ui: &mut Ui| ui.cx.update(|cx| diff.read(cx).folder().map(str::to_string));
+    assert_eq!(shown(&mut ui), Some(dirs.text("api")));
+
+    // The tab is the Files tab's split button, with the same list.
+    let l = ui.layout();
+    let mut c = l.check();
+    c.same_row("panel-diff-split", "panel-files-split")
+        .same_height(&["panel-diff-split", "panel-files-split"])
+        .inside("panel-diff-chevron", "panel-diff-split");
+    c.assert();
+    let (tab, chevron) = (l.bounds("panel-tab-diff"), l.bounds("panel-diff-chevron"));
+    assert_eq!(chevron.origin.x, tab.origin.x + tab.size.width);
+    ui.click("panel-files-chevron");
+    let files_menu = ui.menu();
+    ui.press("escape");
+    ui.click("panel-diff-chevron");
+    let menu = ui.menu();
+    let labels = |menu: &[(String, Bounds<Pixels>)]| -> Vec<String> {
+        menu.iter().map(|m| m.0.clone()).collect()
+    };
+    assert_eq!(labels(&menu), ["web", "api"]);
+    assert_eq!(labels(&menu), labels(&files_menu));
+
+    // Another folder: its changes; the Files tab stays where it was.
+    ui.click_at(menu[0].1);
+    listed(&mut ui, &["a.txt", "w.txt"]);
+    assert_eq!(ui.cx.update(|cx| right.read(cx).active_tab()), Tab::Diff);
+    assert_eq!(ui.folder(), Some(dirs.text("web")));
+    let kept = |ui: &mut Ui| {
+        ui.cx.update(|cx| {
+            let state = ui.workspace.read(cx).state();
+            let of = |c: &folders::Choices| c.get(&w.session).map(str::to_string);
+            (of(&state.panel_folders), of(&state.diff_folders))
+        })
+    };
+    assert_eq!(kept(&mut ui), (None, Some(dirs.text("web"))));
+
+    // The file opened and reverted is that folder's.
+    ui.click("diff-row:0");
+    {
+        let diff = diff.clone();
+        wait(&mut ui.cx, "the hunks", |cx| {
+            cx.update(|cx| diff.read(cx).load_id().is_some())
+        });
+    }
+    ui.settle();
+    ui.click("diff-revert");
+    ui.click("diff-confirm-ok");
+    listed(&mut ui, &["w.txt"]);
+    let read = |name: &str| std::fs::read_to_string(dirs.at(name)).unwrap();
+    assert_ne!(read("web/a.txt"), "web changed\n");
+    assert_eq!(read("api/a.txt"), "api changed\n", "the agent's is left alone");
+
+    // "Diff" on a file: by its place on disk, not by its name. `api/a.txt` is changed, and the
+    // Diff tab is on `web`, where a file of that name no longer is.
+    ui.link("a.txt");
+    ui.shows("a.txt");
+    assert!(ui.layout().get("file-diff").is_err());
+
+    // From the conversation: the agent's folder again, and nothing remembered.
+    ui.cx.update(|cx| right.update(cx, |p, cx| p.open_diff(None, cx)));
+    listed(&mut ui, &["a.txt"]);
+    assert_eq!(kept(&mut ui).1, None);
+    // A file elsewhere: the folder that holds it.
+    let path = dirs.text("web/w.txt");
+    ui.cx.update(|cx| right.update(cx, |p, cx| p.open_diff(Some(&path), cx)));
+    assert_eq!(shown(&mut ui), Some(dirs.text("web")));
+
+    // The choice is back when the app starts again.
+    let saved = ui.cx.update(|cx| ui.workspace.read(cx).state().clone());
+    let mut again = self::ui(&w, saved);
+    let right = again.right();
+    let folder = |cx: &mut gpui_kit::App| right.read(cx).diff().read(cx).folder().map(str::to_string);
+    assert_eq!(again.cx.update(folder), Some(dirs.text("web")));
+}
+
+#[core::prelude::v1::test]
+fn another_folders_list_holds_that_folders_changes_only() {
+    use super::data::{DiffRequest, Scope, TurnContext};
+    // One repository over `api` and `web`, another in `old/api`; the agent works in `api`.
+    let dirs = Folders::new();
+    repository(&dirs.at("old/api"));
+    std::fs::write(dirs.root.join(".gitignore"), "old/\n").unwrap();
+    repository(&dirs.root);
+    let base = crate::panel::backend::base_of(&dirs.root);
+    for file in ["api/a.txt", "web/a.txt", "old/api/o.txt"] {
+        std::fs::write(dirs.at(file), "changed\n").unwrap();
+    }
+    std::fs::write(dirs.at("web/new.txt"), "new\n").unwrap();
+    std::fs::write(dirs.at("api/new.txt"), "new\n").unwrap();
+    git(&dirs.root, &["mv", "web/w.txt", "api/w.txt"]);
+    let w = core_world(&dirs.at("api"), NOWHERE);
+    let project = ["api", "web", "old/api"].map(|d| dirs.text(d)).to_vec();
+    w.core.create_project("p", project, None).unwrap();
+    let list = |folder: Option<&str>, scope: Scope, files: &[&str]| -> Result<Vec<String>, String> {
+        let request = DiffRequest {
+            session: w.session.clone(),
+            folder: folder.map(|f| dirs.text(f)),
+            scope,
+            turn: TurnContext {
+                base: base.clone(),
+                files: files.iter().map(|f| f.to_string()).collect(),
+            },
+        };
+        let list = w.backend.diff_list(&request)?;
+        // What is listed can be opened.
+        for entry in &list.entries {
+            let patch = w.backend.diff_files(&request, &list, std::slice::from_ref(entry))?;
+            assert!(patch.contains(&entry.path), "{} in {patch}", entry.path);
+        }
+        Ok(list.entries.into_iter().map(|e| e.path).collect())
+    };
+    let tree = Scope::WorkingTree;
+    // The agent's folder: its whole repository, as before there was a menu.
+    let mut whole = list(None, tree, &[]).unwrap();
+    whole.sort();
+    assert_eq!(whole, ["api/a.txt", "api/new.txt", "api/w.txt", "web/a.txt", "web/new.txt"]);
+    // `web`: what is inside it, and what was moved out of it.
+    let mut web = list(Some("web"), tree, &[]).unwrap();
+    web.sort();
+    assert_eq!(web, ["api/w.txt", "web/a.txt", "web/new.txt"]);
+    assert_eq!(list(Some("old/api"), tree, &[]).unwrap(), ["o.txt"]);
+    // The turn: the same one in the same repository; in another, only the files its edits named
+    // there, never one of the agent's with the same name.
+    let turn = list(Some("web"), Scope::Turn, &["../web/new.txt"]).unwrap();
+    assert!(turn.contains(&"web/new.txt".to_string()) && turn.contains(&"web/a.txt".to_string()));
+    assert!(list(Some("old/api"), Scope::Turn, &["o.txt"]).unwrap().is_empty());
+    let named = dirs.text("old/api/o.txt");
+    assert_eq!(list(Some("old/api"), Scope::Turn, &[&named]).unwrap(), ["o.txt"]);
+    // A folder that is none of the project's is refused.
+    assert!(list(Some("outside"), tree, &[]).is_err());
 }

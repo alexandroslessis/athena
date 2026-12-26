@@ -600,12 +600,13 @@ disk only after its confirmation. `athena_core::git` has the timeout tests (a hu
 `git` script whose helper keeps the pipes open still returns).
 
 **The diff tab's two-step read.** `panel/diff_tests.rs` (the panel's rig; `rig_in_root` puts the workspace
-under Kit's `Root`, which owns Tab, for the keyboard): every file opens collapsed and a collapsed file's hunks are
-never read (the fixture records each `diff_files` call: `FixtureDiffs::file_reads`), a click anywhere on a header
-toggles its file while its buttons keep their clicks, the header is one lit row with no arrow, clear of Kit's scrollbar,
-with `aria-expanded`, reached by Tab and toggled by Enter and Space, the chosen scope lit in the switcher, an open file
-staying open (and Kit left alone, the scroll kept) across refreshes, a load answered after a newer read dropped, a
-failed load and its retry, opening from a card during a working-tree read. `real_tests.rs`
+under Kit's `Root`, which owns Tab, for the keyboard): the list alone reads no hunks (the fixture records each
+`diff_files` call: `FixtureDiffs::file_reads`), a row opens its file in the list's place and reads that one file, Back
+returns and Kit lets go of it, the file page's buttons and the switch between inline and side by side, the same by Tab
+and Enter, the chosen scope lit in the switcher, an open file staying open (and Kit left alone, the scroll kept) across
+refreshes until it is no longer changed, an answer for another file or scope dropped, a failed load and its retry,
+opening from a card during a working-tree read. `folder_tests.rs` has the tab's folder menu over real repositories:
+another repository, a folder of the same one, a turn in each, the revert, and the remembered choice. `real_tests.rs`
 `the_list_and_the_opened_files_read_every_kind_of_file`: renamed, deleted, binary, untracked, non-UTF-8, CRLF and a
 1 GiB attachment copy (`set_len`, never read) through the real core, the counts equal to the details card's, and the
 Branch scope. `athena_core` `git_review::tests::stats_*` and `a_files_patch_is_capped_at_a_whole_line`. The open

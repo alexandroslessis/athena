@@ -367,7 +367,6 @@ fn check_rows(rig: &mut Rig, count: usize) {
     c.inside("diff-panel", "right-panel")
         .inside("diff-toolbar", "diff-panel")
         .inside("diff-list", "diff-panel")
-        .inside("diff-view", "diff-panel")
         .no_overflow("diff-toolbar")
         .no_overflow("panel-tabs");
     let rows: Vec<String> = (0..count).map(|i| format!("diff-row:{i}")).collect();
@@ -417,11 +416,8 @@ fn the_panel_lays_out_at_three_window_sizes() {
             "diff-summary",
             "diff-tools",
             "diff-refresh",
-            "diff-collapse",
-            "diff-split",
             "diff-tree",
             "diff-list",
-            "diff-view",
         ] {
             assert!(l.get(name).is_ok(), "{window:?}: {name} is missing");
         }
@@ -431,17 +427,13 @@ fn the_panel_lays_out_at_three_window_sizes() {
         l.check().same_row("panel-tab-diff", "panel-tab-files").assert();
         check_rows(&mut rig, 7);
         let mut c = l.check();
-        c.same_height(&["diff-refresh", "diff-collapse", "diff-split", "diff-tree"]);
+        c.same_height(&["diff-refresh", "diff-tree"]);
         c.assert();
-        // The list stops at its maximum height (7 rows of 26) and the diff takes the rest.
-        assert_eq!(
-            l.bounds("diff-list").size.height.as_f32(),
-            7. * diff::LIST_ROW
-        );
-        assert!(
-            l.bounds("diff-view").size.height.as_f32() > 100.,
-            "{window:?}"
-        );
+        // The list has the whole panel under the toolbar: no diff is under it (v0.5.16).
+        let (list, panel) = (l.bounds("diff-list-box"), l.bounds("diff-panel"));
+        assert_eq!(list.top(), l.bounds("diff-toolbar").bottom(), "{window:?}");
+        assert_eq!(list.bottom(), panel.bottom(), "{window:?}");
+        assert!(l.get("diff-code").is_err(), "{window:?}");
     }
 }
 
@@ -468,9 +460,21 @@ fn very_long_paths_and_lines_stay_inside_the_panel_wrapped_or_scrolling() {
             let l = rig.layout();
             let mut c = l.check();
             c.inside("diff-panel", "right-panel")
-                .inside("diff-code", "diff-view")
                 .no_overflow("diff-toolbar")
                 .no_overflow("diff-list")
+                .no_overflow("diff-panel");
+            c.assert();
+            // The long path is cut in its row, never wrapped to a second line.
+            assert_eq!(l.bounds("diff-row:0").size.height.as_f32(), diff::LIST_ROW);
+            rig.click("diff-row:0");
+            let l = rig.layout();
+            let mut c = l.check();
+            c.inside("diff-panel", "right-panel")
+                .inside("diff-code", "diff-panel")
+                .inside("diff-revert", "diff-file-header")
+                .inside("diff-modes", "diff-subbar")
+                .no_overflow("diff-file-header")
+                .no_overflow("diff-subbar")
                 .no_overflow("diff-panel");
             c.assert();
             // The panel keeps its width whatever the lines are: nothing pushes it wider.
@@ -481,8 +485,6 @@ fn very_long_paths_and_lines_stay_inside_the_panel_wrapped_or_scrolling() {
                 "{window:?} wrap={wrap}: {panel_w} > {right_w}"
             );
             assert!(l.bounds("diff-code").size.width.as_f32() <= right_w + 1.);
-            // The long path is cut in its row, never wrapped to a second line.
-            assert_eq!(l.bounds("diff-row:0").size.height.as_f32(), diff::LIST_ROW);
         }
     }
 }
@@ -633,12 +635,10 @@ fn a_revert_needs_a_confirmation_and_then_takes_the_file_out_of_the_list() {
     // Nothing happens without asking first.
     rig.panel_do(|p, cx| p.confirm_revert(cx));
     assert!(rig.backend.diffs().reverted.is_empty());
-    // The button in the file's header asks (Cargo.toml is the second file: on screen).
-    let ask = "diff-revert:Cargo.toml";
-    assert!(
-        rig.layout().get(ask).is_ok(),
-        "the revert button is in the file's header"
-    );
+    // The button in the file's header asks (Cargo.toml is the second file).
+    let ask = "diff-revert";
+    assert!(rig.layout().get(ask).is_err(), "not over the list");
+    rig.click("diff-row:1");
     rig.click(ask);
     let panel = rig.panel();
     let confirm = rig
@@ -679,7 +679,9 @@ fn a_revert_needs_a_confirmation_and_then_takes_the_file_out_of_the_list() {
             .iter()
             .any(|(kind, title)| *kind == toast::Kind::Success && title == "File reverted")
     );
-    assert!(rig.layout().get("diff-confirm").is_err());
+    let l = rig.layout();
+    assert!(l.get("diff-confirm").is_err());
+    assert!(l.get("diff-row:5").is_ok(), "the file is gone, so the list shows again");
 }
 
 #[core::prelude::v1::test]
@@ -770,29 +772,17 @@ fn reverting_depends_on_the_scope_and_the_kind_of_change() {
     rig.settle();
     rig.panel_do(|p, cx| p.set_scope(Scope::Turn, cx));
     assert!(!rig.entries().is_empty());
+    rig.panel_do(|p, cx| p.show_file("src/main.rs", cx));
     let l = rig.layout();
-    // (Ids that hold a slash are matched on the last segment of the dump's paths.)
-    let named = |name: &str| {
-        l.dump()
-            .entries
-            .iter()
-            .any(|e| e.path.last().is_some_and(|n| n == name))
-    };
-    assert!(
-        named("diff-open:src/main.rs"),
-        "the file's header has its editor button"
-    );
-    assert!(
-        !named("diff-revert:src/main.rs"),
-        "and no revert button in this scope"
-    );
+    assert!(l.get("diff-open").is_ok(), "the file's header has its editor button");
+    assert!(l.get("diff-revert").is_err(), "and no revert button in this scope");
 }
 
 #[core::prelude::v1::test]
 fn open_in_editor_asks_the_backend_for_that_file() {
     let mut rig = rig(MEDIUM, &[]);
-    assert!(rig.layout().get("diff-open:Cargo.toml").is_ok());
-    rig.click("diff-open:Cargo.toml");
+    rig.click("diff-row:1");
+    rig.click("diff-open");
     assert_eq!(
         rig.backend.diffs().opened,
         vec![("t1".to_string(), "Cargo.toml".to_string(), None)]
@@ -822,13 +812,17 @@ fn open_diff_opens_the_panel_on_the_diff_tab_and_a_path_on_the_turn_when_it_is_k
         Tab::Diff
     );
     assert_eq!(rig.scope(), Scope::WorkingTree);
-    // With a path (a card or the footer) the turn's changes show, scrolled to the file.
+    // With a path (a card or the footer) the turn's changes show, at the file.
     rig.dispatch(OpenDiffTab {
         path: Some("src/main.rs".into()),
     });
     assert_eq!(rig.scope(), Scope::Turn);
     assert_eq!(rig.paths(), ["src/main.rs"]);
-    assert!(rig.layout().get("diff-panel").is_ok());
+    assert_eq!(rig.panel_do(|p, _| p.open_path().map(str::to_string)).as_deref(), Some("src/main.rs"));
+    assert!(rig.layout().get("diff-code").is_ok());
+    // Without one again (the details card): the list.
+    rig.dispatch(OpenDiffTab { path: None });
+    assert!(rig.layout().get("diff-row:0").is_ok());
     assert!(rig.toasts().is_empty(), "no toast: the panel is the answer");
 }
 
@@ -856,7 +850,7 @@ fn a_file_link_opens_the_files_tab_on_that_file_and_the_diff_is_one_click_away()
         rig.cx.update(|cx| right.read(cx).tabs().active()),
         Tab::Diff
     );
-    assert!(rig.layout().get("diff-panel").is_ok());
+    assert!(rig.layout().get("diff-code").is_ok(), "at the file");
     assert_eq!(rig.scope(), Scope::WorkingTree);
     assert_eq!(rig.backend.diffs().reads.len(), reads);
 }
@@ -996,7 +990,7 @@ fn a_six_thousand_line_diff_reads_parses_and_draws_per_visible_row() {
     rig.settle();
     let prepare_ms = started.elapsed().as_secs_f64() * 1000.;
     assert_eq!(rig.entries().len(), 6);
-    // Every file opens collapsed (CP8.8), and Kit holds header-only stubs: nothing to prepare.
+    // Kit holds no file until one is opened, and then that one: nothing else to prepare.
     let panel = rig.panel();
     let kit_lines = |rig: &mut Rig| -> Vec<usize> {
         let panel = panel.clone();
@@ -1009,19 +1003,9 @@ fn a_six_thousand_line_diff_reads_parses_and_draws_per_visible_row() {
                 .collect()
         })
     };
-    assert_eq!(kit_lines(&mut rig), [0; 6]);
-    let collapsed = rig.cx.update(|cx| {
-        let state = panel.read(cx).state().read(cx);
-        panel
-            .read(cx)
-            .entries()
-            .iter()
-            .all(|e| state.is_file_collapsed(&e.path))
-    });
-    assert!(collapsed);
-    // "Open all": every file's hunks are parsed (here from the known patch) and shown.
-    rig.panel_do(|p, cx| p.toggle_all_files(cx));
-    assert_eq!(kit_lines(&mut rig), [1000; 6]);
+    assert!(kit_lines(&mut rig).is_empty());
+    rig.panel_do(|p, cx| p.open_file("generated/part000.rs", cx));
+    assert_eq!(kit_lines(&mut rig), [1000]);
 
     // Frames while the diff is scrolled through: a frame draws what is visible only.
     let mut frames = Vec::new();
@@ -1030,11 +1014,10 @@ fn a_six_thousand_line_diff_reads_parses_and_draws_per_visible_row() {
         draw(&mut rig.cx, rig.window);
         frames.push(started.elapsed().as_secs_f64() * 1000.);
     }
-    let state = rig.cx.update(|cx| panel.read(cx).state().clone());
-    for n in 0..5 {
+    for n in 1..6 {
         let path = format!("generated/part{n:03}.rs");
         rig.cx
-            .update(|cx| state.update(cx, |s, cx| s.scroll_to_file(&path, cx)));
+            .update(|cx| panel.update(cx, |p, cx| p.open_file(&path, cx)));
         let started = std::time::Instant::now();
         rig.cx.run_until_parked();
         draw(&mut rig.cx, rig.window);
@@ -1052,72 +1035,4 @@ fn a_six_thousand_line_diff_reads_parses_and_draws_per_visible_row() {
     assert!(install_ms < 5000., "installing took {install_ms} ms");
     // A frame is not proportional to the diff: 6,000 lines are not all drawn.
     assert!(mean < 400., "mean frame {mean} ms");
-}
-
-#[core::prelude::v1::test]
-fn collapse_all_and_open_all_toggle_every_file() {
-    let mut rig = rig(MEDIUM, &[]);
-    let panel = rig.panel();
-    let collapsed = |rig: &mut Rig| -> usize {
-        let panel = panel.clone();
-        rig.cx.update(|cx| {
-            let state = panel.read(cx).state().read(cx);
-            panel
-                .read(cx)
-                .entries()
-                .iter()
-                .filter(|e| state.is_file_collapsed(&e.path))
-                .count()
-        })
-    };
-    // Everything opens collapsed (CP8.8), and no hunk has been read.
-    assert_eq!(collapsed(&mut rig), 7);
-    assert!(rig.backend.diffs().file_reads.is_empty());
-    rig.click("diff-collapse");
-    assert_eq!(collapsed(&mut rig), 0);
-    // One read for all seven files.
-    assert_eq!(rig.backend.diffs().file_reads.len(), 1);
-    assert_eq!(rig.backend.diffs().file_reads[0].len(), 7);
-    rig.click("diff-collapse");
-    assert_eq!(collapsed(&mut rig), 7);
-}
-
-#[core::prelude::v1::test]
-fn split_wrap_and_the_file_list_are_toggles_and_a_row_opens_its_file() {
-    let mut rig = rig(MEDIUM, &[]);
-    let panel = rig.panel();
-    let flags = |rig: &mut Rig| {
-        let panel = panel.clone();
-        rig.cx.update(|cx| {
-            let p = panel.read(cx);
-            (p.is_split(), p.is_wrapped(), p.list_open())
-        })
-    };
-    assert_eq!(flags(&mut rig), (false, true, true));
-    rig.click("diff-split");
-    assert_eq!(flags(&mut rig).0, true);
-    rig.click("diff-split");
-    assert_eq!(flags(&mut rig).0, false);
-    rig.click("diff-wrap");
-    assert_eq!(flags(&mut rig).1, false);
-    rig.click("diff-summary");
-    assert_eq!(flags(&mut rig).2, false);
-    assert!(
-        rig.layout().get("diff-list").is_err(),
-        "the list is gone, the diff stays"
-    );
-    assert!(rig.layout().get("diff-view").is_ok());
-    rig.click("diff-summary");
-    assert!(rig.layout().get("diff-list").is_ok());
-    // A click on a row of the list scrolls the diff to that file and opens it.
-    rig.click("diff-collapse");
-    rig.click("diff-row:3");
-    let collapsed = rig.cx.update(|cx| {
-        panel
-            .read(cx)
-            .state()
-            .read(cx)
-            .is_file_collapsed("docs/guide/intro.md")
-    });
-    assert!(!collapsed, "the row's file is opened");
 }

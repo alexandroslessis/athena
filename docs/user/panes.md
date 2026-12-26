@@ -1,15 +1,16 @@
 # Diff and files
 
 The right panel (`Ctrl+Alt+B`, or its button in the title bar) shows the thread's folder two
-ways: **Diff** (its changes) and **Files** (its tree, or another of the project's folders), the two
-tabs at its top. A thread that has had a subagent has a third, **Subagents**
+ways: **Diff** (its changes) and **Files** (its tree), the two tabs at its top. In a project with
+more than one folder, each can show another of its folders. A thread that has had a subagent has a third, **Subagents**
 ([Subagents](projects-and-threads.md#subagents)). Drag the panel's edge to make it wider;
 Athena remembers the size.
 
 ## Diff: what changed
 
-**Diff** (`Alt+0`) lists the changed files, with how many lines each gained and lost; click one to
-see its changes. **Diff scope** at the top chooses what counts:
+**Diff** (`Alt+0`) lists the changed files, with how many lines each gained and lost; the button with
+the folder tree groups them by folder. Click a file to see its changes in the list's place; the arrow
+beside its name goes back to the list. **Diff scope** over the list chooses what counts:
 
 | Scope | Shows |
 |---|---|
@@ -17,13 +18,15 @@ see its changes. **Diff scope** at the top chooses what counts:
 | **Working tree** | All uncommitted changes against HEAD (a git repository) |
 | **Branch** | Everything this branch changed since it left the default branch |
 
-You can view a file **Side by side** or as a **Unified view**, wrap long lines, or **Open in
-editor**. In the **Working tree** scope, **Revert file** puts a file back to HEAD, staged changes
-too (a new file is deleted, which cannot be undone). Athena asks first.
+A file's changes are shown **Inline**; **Side by side** puts the old lines left and the new ones right.
+The other buttons wrap long lines and **Open in editor**. In the **Working tree** scope, **Discard
+changes** puts a file back to HEAD, staged changes too (a new file is deleted, which cannot be undone).
+Athena asks first.
 
-The list of files sits over the diffs. Drag the border between them up or down to give either
-more room (the list keeps at least two rows, the diffs at least a few lines); Athena remembers the
-height. Double-click the border to make the list as tall as its files again (seven rows at most).
+**A project with more than one folder.** The **Diff** tab then has an arrow beside it, with the same list of
+folders as the **Files** tab's: pick one to see what changed in it. It starts at the folder the agent works
+in. Each thread keeps its own choice, and the two tabs can show different folders. For the agent's folder
+the list is of its whole git repository; for another one, of what changed inside that folder.
 
 A file-edit card in the conversation has **Open diff**, which opens this tab on that file.
 
@@ -43,7 +46,7 @@ that works somewhere else (a worktree, a folder inside the project's, a folder o
 folder last in the list, "(the agent's folder)", and starts there. A file link
 in the conversation opens in the folder that holds the file and switches the tree there. This only
 changes what you look at: the agent still works in the thread's own folder, and the **Diff** tab
-still shows that folder's changes. **Mention in the message** writes the full path for a file of
+has a choice of its own. **Mention in the message** writes the full path for a file of
 another folder; it is greyed out for a file the agent cannot be given (one above the folder it works
 in).
 

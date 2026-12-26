@@ -1227,15 +1227,7 @@ impl Sidebar {
                 .hover_fill(self.button_hover)
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::ToggleSidebar))),
             )
-            .child(
-                // The name alone: the app's icon is in the taskbar, not here (v0.5.1).
-                div()
-                    .id("brand")
-                    .flex()
-                    .items_center()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Athena"),
-            )
+            // No icon (v0.5.1) and no name (v0.5.16): the taskbar has both.
             .child(
                 div()
                     .id("sidebar-drag")

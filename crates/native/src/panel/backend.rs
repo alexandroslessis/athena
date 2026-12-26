@@ -13,6 +13,11 @@
 //!   the turn".
 //! - **Branch** (CP8.8): `review_stats("sinceBranch")`: since the merge-base with the default
 //!   branch, committed or not, untracked files included. No revert.
+//! - **Another folder of the project** (v0.5.16, the Diff tab's folder menu): the same three, of
+//!   the repository that folder is in and only what is inside the folder ([`Within`]). The agent's
+//!   own folder shows its whole repository, as before there was a menu. The folder is one that
+//!   [`project_root`] accepts. The turn's base is of the agent's repository: in another one the
+//!   turn is the files its edits named there ([`turn_elsewhere`]).
 //! - **Hunk revert:** the core has none (`git_review::revert` is per file); not offered.
 //!
 //! **Two steps (CP8.8).** The tab asks for the list first ([`read_list`]:
@@ -29,15 +34,18 @@ use std::process::{Command, Stdio};
 
 use athena_core::Core;
 use athena_core::file_ops;
+use athena_core::files;
 use athena_core::git::{self, GIT_TIMEOUT};
 use athena_core::git_review;
+use athena_core::project_path::below;
+use athena_core::projects::path_key;
 
 use super::folders::Place;
 use super::fs::{self, Refused};
 use crate::settings::editor::{Editor, Plan, plan};
 use super::data::{
-    DiffData, DiffList, DiffRequest, Entry, Revert, Scope, Status, absolute, find_program,
-    names_file,
+    DiffData, DiffList, DiffRequest, Entry, Revert, Scope, Status, TurnContext, absolute,
+    find_program, names_file,
 };
 
 /// The thread's folder.
@@ -49,6 +57,48 @@ fn session_cwd(core: &Core, session: &str) -> Result<PathBuf, String> {
         .map_err(|e| format!("{e:#}"))?
         .ok_or_else(|| "That thread no longer exists.".to_string())?;
     Ok(PathBuf::from(record.cwd))
+}
+
+/// The folder a diff is about: the one the agent works in, or another of the project's
+/// ([`project_root`] says which it may be).
+fn diff_root(core: &Core, session: &str, folder: Option<&str>) -> Result<PathBuf, String> {
+    match folder {
+        None => session_cwd(core, session),
+        Some(folder) => root_said(core, &Place::of(session, folder)),
+    }
+}
+
+/// The part of a repository a list keeps: a folder's path below the top (`web/`), empty for the
+/// whole of it. Git says it, so a folder reached through a junction is known.
+struct Within(String);
+
+impl Within {
+    fn of(folder: &Path) -> Self {
+        Self(git::git_line(folder, &["rev-parse", "--show-prefix"]).to_lowercase())
+    }
+
+    fn holds(&self, path: &str) -> bool {
+        self.0.is_empty() || path.to_lowercase().starts_with(&self.0)
+    }
+}
+
+/// What the turn is in `folder`, another of the project's than the agent's `own`. In the same
+/// repository it is the same turn. In another one its base means nothing, and only the files it
+/// edited there count (`src/a.rs` of the agent's folder is not that folder's `src/a.rs`).
+fn turn_elsewhere(own: &Path, folder: &Path, turn: &TurnContext) -> TurnContext {
+    let (mine, top) = (repo_root(own), repo_root(folder));
+    if path_key(&mine.to_string_lossy()) == path_key(&top.to_string_lossy()) {
+        return turn.clone();
+    }
+    let inside = |named: &String| {
+        let parts = below(&files::resolve(named, Some(own)), &top)?;
+        let parts: Vec<_> = parts.iter().map(|p| p.to_string_lossy()).collect();
+        Some(parts.join("/"))
+    };
+    TurnContext {
+        base: None,
+        files: turn.files.iter().filter_map(inside).collect(),
+    }
 }
 
 /// The top of the repository `cwd` is in (`cwd` itself when git does not say).
@@ -147,7 +197,7 @@ fn git_limited(cwd: &Path, args: &[&str], index: Option<&Path>) -> Option<String
 
 /// The diff of `request.scope` as a patch.
 pub fn read_diff(core: &Core, request: &DiffRequest) -> Result<DiffData, String> {
-    let cwd = session_cwd(core, &request.session)?;
+    let cwd = diff_root(core, &request.session, request.folder.as_deref())?;
     if !cwd.is_dir() {
         return Ok(DiffData {
             note: Some("The thread's folder no longer exists.".to_string()),
@@ -220,17 +270,35 @@ fn from_patch(
 /// The changed files of `request.scope` with their counts and no hunks (see the module's "Two
 /// steps").
 pub fn read_list(core: &Core, request: &DiffRequest) -> Result<DiffList, String> {
-    let cwd = session_cwd(core, &request.session)?;
+    let cwd = diff_root(core, &request.session, request.folder.as_deref())?;
     if !cwd.is_dir() {
         return Ok(DiffList {
             note: Some("The thread's folder no longer exists.".to_string()),
             ..DiffList::default()
         });
     }
+    if request.folder.is_none() {
+        return list_of(&cwd, request, &Within(String::new()));
+    }
+    let within = Within::of(&cwd);
+    let mut request = request.clone();
+    if request.scope == Scope::Turn {
+        let own = session_cwd(core, &request.session)?;
+        request.turn = turn_elsewhere(&own, &cwd, &request.turn);
+    }
+    let mut list = list_of(&cwd, &request, &within)?;
+    // A file moved out of the folder is one of its changes too.
+    list.retain(|e| within.holds(&e.path) || e.original.as_deref().is_some_and(|o| within.holds(o)));
+    Ok(list)
+}
+
+/// [`read_list`] in the folder `cwd`; of the untracked files only those `within`.
+fn list_of(cwd: &Path, request: &DiffRequest, within: &Within) -> Result<DiffList, String> {
+    let inside = |path: &str| within.holds(path);
     match request.scope {
-        Scope::WorkingTree => stats(&cwd, "uncommitted", None, &|_| true, Revert::ToHead),
+        Scope::WorkingTree => stats(cwd, "uncommitted", None, &inside, Revert::ToHead),
         Scope::Branch => {
-            let mut list = stats(&cwd, "sinceBranch", None, &|_| true, Revert::None)?;
+            let mut list = stats(cwd, "sinceBranch", None, &inside, Revert::None)?;
             if list.target.is_none() && list.note.is_none() {
                 list.note = Some(
                     "No default branch to compare with (origin/HEAD, main or master).".to_string(),
@@ -243,14 +311,15 @@ pub fn read_list(core: &Core, request: &DiffRequest) -> Result<DiffList, String>
                 // An untracked file counts when the turn's edits named it (one that was already
                 // there is not the turn's), and is never read otherwise.
                 let named = &request.turn.files;
-                let keep = |path: &str| named.iter().any(|n| names_file(n, path));
-                match stats(&cwd, "lastTurn", Some(base), &keep, Revert::None) {
+                let keep =
+                    |path: &str| within.holds(path) && named.iter().any(|n| names_file(n, path));
+                match stats(cwd, "lastTurn", Some(base), &keep, Revert::None) {
                     Ok(list) if list.target.is_some() => Ok(list),
                     // The base is gone (history rewritten, the repository replaced).
-                    _ => narrowed_list(&cwd, request),
+                    _ => narrowed_list(cwd, request),
                 }
             }
-            None => narrowed_list(&cwd, request),
+            None => narrowed_list(cwd, request),
         },
     }
 }
@@ -296,7 +365,13 @@ fn narrowed_list(cwd: &Path, request: &DiffRequest) -> Result<DiffList, String> 
     if named.is_empty() {
         return Ok(DiffList {
             narrowed: true,
-            note: Some("No edits of the latest turn are known.".to_string()),
+            note: Some(
+                match request.folder {
+                    None => "No edits of the latest turn are known.",
+                    Some(_) => "The latest turn edited no file of this folder.",
+                }
+                .to_string(),
+            ),
             ..DiffList::default()
         });
     }
@@ -411,7 +486,7 @@ pub fn revert(
 ) -> Result<(), String> {
     match request.scope {
         Scope::WorkingTree => {
-            let cwd = session_cwd(core, &request.session)?;
+            let cwd = diff_root(core, &request.session, request.folder.as_deref())?;
             let spec = pathspec(path);
             still_as_shown(&cwd, path, seen)?;
             git_review::revert(&cwd, Some(&spec))?;
@@ -431,18 +506,19 @@ pub fn revert(
     }
 }
 
-/// Opens `path` (as the diff names it) at `line`: in the user's editor (Settings ▸ General) or,
+/// Opens `path` (as the diff of `folder` names it) at `line`: in the user's editor (Settings ▸ General) or,
 /// with Automatic, the first editor found on this machine (`athena_core::editors`), else with the
 /// system's default program (`athena_core::open_file`, which shows an executable in Explorer
 /// instead of running it). The name of what opened it.
 pub fn open_in_editor(
     core: &Core,
     session: &str,
+    folder: Option<&str>,
     path: &str,
     line: Option<u32>,
     editor: &Editor,
 ) -> Result<String, String> {
-    let cwd = session_cwd(core, session)?;
+    let cwd = diff_root(core, session, folder)?;
     // A diff's path is relative and inside the repository; anything else is not opened.
     let relative = Path::new(path);
     if relative.is_absolute()
@@ -512,7 +588,7 @@ fn launch_editor(
 // --- the Files tab --------------------------------------------------------------------------------
 
 /// **The one place that answers "which folder"** (CP11.15): the folder of `at`, which the Files
-/// tab's paths are inside of. It accepts only the folders of the thread's project and the thread's
+/// tab's paths are inside of (and the Diff tab's, when it is not the agent's own). It accepts only the folders of the thread's project and the thread's
 /// own (`Core::thread_folders`), whatever `at` asks for: a
 /// folder named in `native-ui.json`, or one taken out of the project since it was shown, is
 /// refused, never swapped for another, so a write cannot land where it was not asked for.

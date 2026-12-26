@@ -1846,6 +1846,12 @@ a user's own words.
    command the agent waits for still opens by itself on its output (CP10.3).
 2. **Skills and Subagents in the thread details** are split rows with a pop-up list, as the branch and the
    Python environment are, with the same actions as before (`thread/item_menu.rs`).
+3. **The Diff tab is a list, or one file.** The accordion of diffs under the list, the divider and the
+   remembered height (v0.5.2) are gone; a file opens in the list's place with a way back, inline
+   first, side by side by a button (`panel/diff.rs`).
+4. **The Diff tab has the Files tab's folder menu,** with a choice of its own per thread (`diff_folders` in
+   `native-ui.json`), starting at the agent's folder. Another folder's list holds only what changed in it.
+5. **No "Athena" at the top left,** in the sidebar and in the title bar.
 
 **The rule from it:** any row of the thread details with things under it is such a row (`thread/selector.rs`)
 with such a list; nothing unfolds inside the card. It holds for window 5 too: the to-do list (CP12.12, step 1).

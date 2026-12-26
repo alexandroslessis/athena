@@ -1,16 +1,14 @@
 //! The right panel's diff story (CP6.1): the panel as the app draws it (a 380 x 620 pane: the tab
-//! strip, the toolbar, the changed files, the diff) over a fake repository
-//! ([`crate::panel::fixture`]). `working`: the working tree as it opens, every file collapsed
-//! (CP8.8); `hover`: the pointer on a file's header, the whole row lit; `open`: two files opened;
-//! `tree`: the folder tree, `src/main.rs` open; `split`: side by side; `confirm`: a file's revert
-//! waiting for its confirmation (the file opens to show what is reverted); `empty`: a turn that
-//! changed nothing, with the note. (CP6.2 moved the Files tab to its own story, `panel-files`.)
-//! The story `panel-diff-divider`: the divider between the list and the diff dragged up (`short`:
-//! three rows) and down (`tall`).
+//! strip, the toolbar, the changed files; or a file's header and its diff) over a fake repository
+//! ([`crate::panel::fixture`]). `working`: the working tree as it opens, the list alone (v0.5.16);
+//! `hover`: the pointer on a row; `tree`: the folder tree; `file`: a file opened, inline; `split`:
+//! side by side; `renamed`: a renamed file, where from beside its counts; `confirm`: a file's
+//! revert waiting for its confirmation; `empty`: a turn that changed nothing, with the note. (CP6.2
+//! moved the Files tab to its own story, `panel-files`; the folder menu is in `panel-folders`.)
 //! References: `sidebar-diff.png`, `sidebar-diff-content.png`, `sidebar-right.png`.
 //!
 //! The panel is given its data directly ([`crate::panel::diff::DiffPanel::show_data`], and
-//! `show_open` for the files opened): a story is drawn twice by the harness and must not wait
+//! `show_open` for the file opened): a story is drawn twice by the harness and must not wait
 //! for a background read. The panels live in the story window's element state, so what Kit
 //! prepares in the background (syntax colours, word-level emphasis) is there for the second frame.
 
@@ -43,15 +41,16 @@ const fn at_rest(name: &'static str) -> State {
     }
 }
 
-const STATES: [State; 7] = [
+const STATES: [State; 8] = [
     at_rest("working"),
     State {
         name: "hover",
-        interaction: Interaction::Hover("diff-file-row:1"),
+        interaction: Interaction::Hover("diff-row:1"),
     },
-    at_rest("open"),
     at_rest("tree"),
+    at_rest("file"),
     at_rest("split"),
+    at_rest("renamed"),
     at_rest("confirm"),
     at_rest("empty"),
 ];
@@ -102,28 +101,16 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<RightPanel> {
                     cx,
                 );
                 match name.as_str() {
-                    "open" => d.show_open(&["Cargo.toml", "src/main.rs"], cx),
-                    "tree" => {
-                        d.set_tree(true, cx);
-                        d.show_open(&["src/main.rs"], cx);
-                    }
+                    "tree" => d.set_tree(true, cx),
+                    "file" => d.show_open("src/main.rs", cx),
                     "split" => {
                         d.set_split(true, cx);
-                        d.show_open(&["src/main.rs"], cx);
+                        d.show_open("src/main.rs", cx);
                     }
+                    "renamed" => d.show_open("docs/guide/intro.md", cx),
                     "confirm" => {
-                        d.show_open(&["src/main.rs"], cx);
+                        d.show_open("src/main.rs", cx);
                         d.ask_revert("src/main.rs", cx);
-                    }
-                    // The divider between the list and the diff dragged up (three rows show, the
-                    // list scrolls) and down (the list taller than its seven rows).
-                    "short" => {
-                        d.set_list_height(Some(3. * crate::panel::diff::LIST_ROW), cx);
-                        d.show_open(&["src/main.rs"], cx);
-                    }
-                    "tall" => {
-                        d.set_list_height(Some(260.), cx);
-                        d.show_open(&["src/main.rs"], cx);
                     }
                     _ => {}
                 }
@@ -153,24 +140,12 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// The right panel's diff in seven states.
+/// The right panel's diff in eight states.
 pub static PANEL_DIFF: Story = Story {
     name: "panel-diff",
     title: "Right panel: diff",
     size: (WIDTH + 24., HEIGHT + 24.),
     themes: Themes::T3,
     states: &STATES,
-    render: cell,
-};
-
-const DIVIDER_STATES: [State; 2] = [at_rest("short"), at_rest("tall")];
-
-/// The divider between the diff tab's file list and its diff, dragged up and down.
-pub static PANEL_DIFF_DIVIDER: Story = Story {
-    name: "panel-diff-divider",
-    title: "Right panel: diff, the list resized",
-    size: (WIDTH + 24., HEIGHT + 24.),
-    themes: Themes::T3,
-    states: &DIVIDER_STATES,
     render: cell,
 };

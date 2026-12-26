@@ -52,14 +52,6 @@ pub mod right_panel {
     pub const MAX: f32 = 720.;
 }
 
-/// The diff tab's file list (the divider between it and the diff, dragged): its height's limits.
-pub mod diff_list {
-    /// Lowest: two rows of the list.
-    pub const MIN: f32 = 52.;
-    /// Highest a file may say (the panel keeps the diff its share of the room anyway).
-    pub const MAX: f32 = 4000.;
-}
-
 /// The smallest window (logical pixels): the sidebar's minimum plus the middle's 320.
 pub const MIN_WINDOW: (f32, f32) = (640., 480.);
 
@@ -146,15 +138,14 @@ pub struct UiState {
     pub text: TextPrefs,
     /// The settings section the user left open (its slug): the settings open there again.
     pub settings_section: Option<String>,
-    /// The height of the diff tab's file list, dragged by the divider under it (`None`: as tall as
-    /// its rows, up to seven).
-    pub diff_list: Option<f32>,
     /// The Files tab shows dot-files and ignored entries too (its "Show hidden and ignored
     /// files" button, CP10.11 and CP11.9); off by default.
     pub show_hidden: bool,
     /// The folder of its project each thread's Files tab was left on, where that is not the
     /// one it starts on (CP11.15).
     pub panel_folders: crate::panel::folders::Choices,
+    /// The same for the Diff tab, where that is not the folder the agent works in (v0.5.16).
+    pub diff_folders: crate::panel::folders::Choices,
     /// Open threads as tabs over the thread (Settings ▸ General ▸ "Show threads as tabs",
     /// CP11.5); off by default.
     pub thread_tabs: bool,
@@ -320,9 +311,9 @@ impl Default for UiState {
             details: None,
             text: TextPrefs::default(),
             settings_section: None,
-            diff_list: None,
             show_hidden: false,
             panel_folders: Default::default(),
+            diff_folders: Default::default(),
             thread_tabs: false,
             tabs: Default::default(),
         }
@@ -384,10 +375,6 @@ impl UiState {
             right_panel::MAX,
             right_panel::DEFAULT,
         );
-        self.diff_list = self
-            .diff_list
-            .filter(|h| h.is_finite())
-            .map(|h| h.clamp(diff_list::MIN, diff_list::MAX));
         self
     }
 
@@ -461,11 +448,13 @@ impl UiState {
                 .and_then(|v| serde_json::from_value::<TextPrefs>(v).ok())
                 .unwrap_or_default(),
             settings_section: part("settings_section").and_then(|v| v.as_str().map(str::to_string)),
-            diff_list: part("diff_list").and_then(|v| v.as_f64()).map(|h| h as f32),
             show_hidden: part("show_hidden")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
             panel_folders: part("panel_folders")
+                .map(|v| crate::panel::folders::Choices::from_json(&v))
+                .unwrap_or_default(),
+            diff_folders: part("diff_folders")
                 .map(|v| crate::panel::folders::Choices::from_json(&v))
                 .unwrap_or_default(),
             thread_tabs: part("thread_tabs")
@@ -587,17 +576,24 @@ mod tests {
     }
 
     #[test]
-    fn the_diff_lists_height_is_kept_and_kept_within_its_limits() {
+    fn the_diff_tabs_folders_are_kept_apart_from_the_files_tabs() {
         let dir = tempdir().unwrap();
-        assert_eq!(UiState::load(dir.path()).diff_list, None);
         let mut state = UiState::default();
-        state.diff_list = Some(300.);
+        state.panel_folders.set("t1", Some("C:/w/web"));
+        state.diff_folders.set("t1", Some("C:/w/api"));
         state.save(dir.path()).unwrap();
-        assert_eq!(UiState::load(dir.path()).diff_list, Some(300.));
-        for (stored, read) in [("10", Some(diff_list::MIN)), ("1e9", Some(diff_list::MAX)), ("\"tall\"", None), ("null", None)] {
-            std::fs::write(UiState::path(dir.path()), format!(r#"{{"diff_list": {stored}}}"#)).unwrap();
-            assert_eq!(UiState::load(dir.path()).diff_list, read, "{stored}");
-        }
+        let loaded = UiState::load(dir.path());
+        assert_eq!(loaded.panel_folders.get("t1"), Some("C:/w/web"));
+        assert_eq!(loaded.diff_folders.get("t1"), Some("C:/w/api"));
+        // What a build before v0.5.16 kept (the list's height) is passed over.
+        std::fs::write(
+            UiState::path(dir.path()),
+            r#"{"diff_list": 300, "show_hidden": true}"#,
+        )
+        .unwrap();
+        let loaded = UiState::load(dir.path());
+        assert!(loaded.show_hidden);
+        assert_eq!(loaded.diff_folders, Default::default());
     }
 
     #[test]

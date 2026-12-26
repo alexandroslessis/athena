@@ -25,7 +25,7 @@
 //! `threadSidebarWidth.ts`), `components/ui/sidebar.tsx` (`Sidebar`, `SidebarRail`: the drag
 //! handle), `RightPanelTabs.tsx` / `rightPanelLayout.ts` (the right panel), `shortcuts/*` (what
 //! the toggles are bound to). Reference: `app-empty-dark.png` (the frame: a 254 px sidebar with
-//! its toggle, brand, search row and thread rows, the topbar across the rest),
+//! its toggle, search row and thread rows, the topbar across the rest),
 //! `app-sidebar_collapsed.png` (the sidebar collapsed: the toggle moves to the topbar),
 //! `sidebar-right.png` (the right panel).
 
@@ -118,10 +118,9 @@ pub fn bind(cx: &mut App) {
         Some(DETAILS_OVER),
     )]);
 }
-/// The title bar's left block while the sidebar is collapsed: padding, toggle, gap, "Athena" (no
-/// icon since v0.5.1): 92 px measured at the default text size (the collapse test in
-/// `workspace_tests` pins it).
-const BRAND_BLOCK: f32 = 92.;
+/// The title bar's left block while the sidebar is collapsed: padding and the sidebar's toggle (no
+/// icon since v0.5.1, no name since v0.5.16; the collapse test in `workspace_tests` pins it).
+const TOGGLE_BLOCK: f32 = 38.;
 
 /// The sizes of the regions for one window size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -391,15 +390,12 @@ impl Workspace {
         // The panel reads only while it is open: it is open from the start when it was left open.
         let open = state.right_panel.open;
         right_panel.update(cx, |panel, cx| panel.set_visible(open, cx));
-        let diff_list = state.diff_list;
-        right_panel.update(cx, |panel, cx| {
-            panel.diff().update(cx, |diff, cx| diff.set_list_height(diff_list, cx))
-        });
         let show_hidden = state.show_hidden;
-        let panel_folders = state.panel_folders.clone();
+        let (files_folders, diff_folders) =
+            (state.panel_folders.clone(), state.diff_folders.clone());
         right_panel.update(cx, |panel, cx| {
             panel.files().update(cx, |files, cx| files.set_show_hidden(show_hidden, cx));
-            panel.set_folder_choices(panel_folders, cx);
+            panel.set_folder_choices(files_folders, diff_folders, cx);
         });
         let subscriptions = vec![
             cx.subscribe_in(&right_panel, window, Self::on_panel_event),
@@ -542,17 +538,17 @@ impl Workspace {
                     thread.update(cx, |t, cx| t.refresh_header(cx));
                 }
             }
-            RightPanelEvent::DiffListResized(height) => {
-                self.state.diff_list = *height;
-                self.changed(cx);
-            }
             RightPanelEvent::ShowHidden(yes) => {
                 self.state.show_hidden = *yes;
                 self.changed(cx);
             }
             RightPanelEvent::Mention(reference) => self.mention(reference, window, cx),
-            RightPanelEvent::FolderChosen(session, folder) => {
-                if self.state.panel_folders.set(session, folder.as_deref()) {
+            RightPanelEvent::FolderChosen(tab, session, folder) => {
+                let choices = match tab {
+                    crate::panel::Tab::Diff => &mut self.state.diff_folders,
+                    _ => &mut self.state.panel_folders,
+                };
+                if choices.set(session, folder.as_deref()) {
                     self.changed(cx);
                 }
             }
@@ -1669,10 +1665,7 @@ impl Workspace {
             return;
         }
         self.open_right_panel(cx);
-        self.right_panel.update(cx, |panel, cx| match tab {
-            crate::panel::Tab::Diff => panel.open_diff(None, cx),
-            other => panel.show_tab(other, cx),
-        });
+        self.right_panel.update(cx, |panel, cx| panel.show_tab(tab, cx));
         cx.notify();
     }
 
@@ -2366,7 +2359,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let this = cx.weak_entity();
-        crate::design::resize::handle(id, ResizeDrag(pane), false, move |_, cx| {
+        crate::design::resize::handle(id, ResizeDrag(pane), move |_, cx| {
             let _ = this.update(cx, |this, cx| this.reset_border(pane, cx));
         })
     }
@@ -2399,17 +2392,8 @@ impl Render for Workspace {
                 .id("topbar-left")
                 .flex()
                 .items_center()
-                .gap(px(8.))
                 .pl(px(10.))
                 .child(self.sidebar_toggle(cx))
-                .child(
-                    div()
-                        .id("brand")
-                        .flex()
-                        .items_center()
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child("Athena"),
-                )
                 .probe()
         });
         // With a thread open the bar's middle is its header (interactive: the title edits, a
@@ -2430,7 +2414,7 @@ impl Render for Workspace {
             composer.update(cx, |c, cx| c.set_lane_shift(0., cx));
         }
         let room = (w - frame.sidebar)
-            - if frame.sidebar == 0. { BRAND_BLOCK } else { 0. }
+            - if frame.sidebar == 0. { TOGGLE_BLOCK } else { 0. }
             - TOGGLES_WIDTH
             - if thread_open { DETAILS_TOGGLE_WIDTH } else { 0. }
             - 3. * titlebar::CAPTION_WIDTH

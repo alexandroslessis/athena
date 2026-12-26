@@ -123,6 +123,7 @@ pub(super) fn core_world(cwd: &Path, base_url: &str) -> CoreWorld {
 fn request(world: &CoreWorld, scope: Scope, base: Option<&str>, files: &[&str]) -> DiffRequest {
     DiffRequest {
         session: world.session.clone(),
+        folder: None,
         scope,
         turn: TurnContext {
             base: base.map(str::to_string),
@@ -365,14 +366,14 @@ fn a_folder_that_is_not_a_repository_or_is_gone_answers_with_a_note() {
     // Open in editor: a file that is not there is refused before anything starts.
     let error = w
         .backend
-        .open_in_editor(&w.session, "missing.txt", Some(3))
+        .open_in_editor(&w.session, None, "missing.txt", Some(3))
         .unwrap_err();
     assert!(error.contains("does not exist"), "{error}");
     // Nothing outside the repository: no absolute path, no `..`.
     for outside in [r"..\a.txt", r"C:\Windows\notepad.exe", "/etc/x", "sub/../../a.txt"] {
         let error = w
             .backend
-            .open_in_editor(&w.session, outside, None)
+            .open_in_editor(&w.session, None, outside, None)
             .unwrap_err();
         assert!(error.contains("not a file of this repository"), "{outside}: {error}");
     }
@@ -804,6 +805,17 @@ fn an_agents_edits_show_in_the_turn_footer_and_in_the_diff_tab_from_git() {
             ("b.txt".to_string(), 'M')
         ]
     );
+    // At the file asked for; the list of the three is behind it.
+    {
+        let panel = panel.clone();
+        wait(&mut cx, "agent.txt's hunks", |cx| {
+            cx.update(|cx| panel.read(cx).file_show() == Some(super::diff::FileShow::Open))
+        });
+    }
+    cx.update(|cx| {
+        assert_eq!(panel.read(cx).open_path(), Some("agent.txt"));
+        panel.update(cx, |p, cx| p.back(cx));
+    });
     let l = layout(&mut cx, window);
     assert!(l.get("diff-panel").is_ok() && l.get("diff-row:2").is_ok());
     // The working tree shows the same three and the clutter.
@@ -825,7 +837,7 @@ fn an_agents_edits_show_in_the_turn_footer_and_in_the_diff_tab_from_git() {
     {
         let panel = panel.clone();
         wait(&mut cx, "a.txt's hunks", |cx| {
-            cx.update(|cx| panel.read(cx).is_loaded("a.txt"))
+            cx.update(|cx| panel.read(cx).load_id().is_some())
         });
     }
     cx.update(|cx| panel.update(cx, |p, cx| p.confirm_revert(cx)));
@@ -978,7 +990,7 @@ fn open_in_editor_uses_the_editor_the_settings_chose() {
     // A custom editor that is not there: the file exists, so the refusal can only come from the
     // chosen editor (and nothing is started).
     w.backend.set_editor(Editor::Custom(r"C:\no\such\editor.exe {file}".into()));
-    let error = w.backend.open_in_editor(&w.session, "a.txt", Some(1)).unwrap_err();
+    let error = w.backend.open_in_editor(&w.session, None, "a.txt", Some(1)).unwrap_err();
     assert!(error.contains("does not exist") && error.contains("editor.exe"), "{error}");
     let error = w
         .backend
@@ -987,7 +999,7 @@ fn open_in_editor_uses_the_editor_the_settings_chose() {
     assert!(error.contains("editor.exe"), "{error}");
     // A bad command line is refused too.
     w.backend.set_editor(Editor::Custom("\"unclosed".into()));
-    assert!(w.backend.open_in_editor(&w.session, "a.txt", None).unwrap_err().contains("quote"));
+    assert!(w.backend.open_in_editor(&w.session, None, "a.txt", None).unwrap_err().contains("quote"));
 }
 
 /// CP8.8: the two-step read over a real repository. The list counts every kind of file without

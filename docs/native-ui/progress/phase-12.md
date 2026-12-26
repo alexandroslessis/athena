@@ -1565,3 +1565,39 @@ Flaws: 16, 17, 18, 19, 20, 47, 48, 49, 50, 51 are done, each in the images above
 **The user's answers (2026-12-26):** a folded approval keeps 8 lines; "Open whole change" opens in place, inside the approval card; a queued message's buttons stay under it, as in t3code.
 
 **Tests:** `cargo test -p athena`: 1433 passed, 6 ignored; `athena_core`, `athena_llm`, `athena-acp`: passed. `cargo build --workspace --locked`: clean. `scripts/native/check.ps1`: all ok; `a11y-check.ps1`, `native-approval-check.ps1`, `native-thread-check.ps1`, `native-subagents-check.ps1` (mock model): ok. 42 images accepted: the visual check's 38, `thread-files` (file names cut in the middle) and `settings` (the two new states).
+
+## Window 3 (v0.5.15): checklist for the user
+
+CP12.7, CP12.8 and CP12.9 together, in the real app with a real model. It replaces the three lists above.
+
+Sidebar and title bar:
+
+1. Point at a row, open a thread, pin one: the pointed row is faint, the open one stronger. Times and marks end where the folders' arrows do. Project signs have two letters; "No project" has a speech bubble, there and in the title bar.
+2. Make the sidebar as narrow as it goes: a pinned thread with subagents still shows a few letters of its title. Open more tabs than fit: the cut one fades at the edge.
+3. The title bar no longer names the model. A count of `-0` is grey. Titles, buttons and menu rows are a little heavier than the answers.
+4. **Settings ▸ General**: the chosen part of a choice stands out. Switch to Ayu Light: the yellow and grey texts are readable.
+
+The conversation:
+
+5. Point at a turn's last answer: Copy, Retry, Branch and the time show, and nothing moves. Rest on the time: the tokens. `Tab` reaches them.
+6. Stop a turn in the middle of its text: **Retry** stays in sight. Close Athena, start it, open the thread: it is still there. Press it, let the turn end, restart: it shows only on hover. (A turn stopped before this version shows it only on hover.)
+7. Make the window narrow and press the details button in the title bar: the card opens over the conversation. `Esc` or a click elsewhere closes it. Its Python row has the name and version first.
+8. Switch between two long threads: no empty page.
+9. Open a command's card: the command is there once, the folder only if it is another one. Open a read file: line numbers in a column.
+10. Edit a sent message: the text stays where it was, "Cancel" and "Send" are under it.
+11. `/compact`: one line, which says when it is done. Switch to a branch that would overwrite a change: a sentence, with git's words under **Details**.
+
+The message box:
+
+12. Open the model button and star a model: no row moves. Close and open: it is under "Favourites" with its provider's name; one you picked is under "Recent". Search by the full name. **Settings ▸ Models ▸ Default model** has the same list.
+13. Type `/`: "Commands", then "Skills"; the list fades where it goes on. Type `/in`: one list. Type `@`: each kind has its icon and a note.
+14. Attach a file: its row, your text and the paperclip start on one line, and its ✕ is over Send. Narrow the window: the hint ends in "…", the file keeps its ending and the model the end of its name.
+15. Open the permissions menu: five modes, each with a line on what it asks. Make the window as low as it goes: the menu scrolls and is not cut.
+16. Queue two messages while a turn runs: their buttons are under each, at the right.
+17. In **Manual**, ask for a new file of 100 lines: "Showing 8 of 100 lines". **Open whole change**: the box grows and scrolls to the last line; **Show less** folds it. Answer it.
+18. Double-click Send: the turn is not stopped, and you can type on.
+19. Open a subagent in the right panel at its narrowest and let it ask something: the answer field is whole and nothing is cut without an ellipsis.
+
+How it looks:
+
+20. Go through 5, 7, 12, 14 and 17 in both themes, with the window at its narrowest: nothing is cut without an ellipsis or a fade, overlaps or is out of line.

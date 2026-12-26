@@ -174,6 +174,12 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   step above 2 (`FILL_TOLERANCE` in `gallery/snapshots.rs`).
   With `SNAPSHOT_ONLY` an icon's edge may come out a pixel different from the full run
   (`thread-background-told-t3-dark`: one pixel of the ring): accept the full run's `.actual.png`.
+- **Flex shrink factors that add up to less than 1 shrink only that part of what is too much.** Once the item that
+  shrinks first is at its `min_w`, one of 0.001 beside it keeps its size and the row leaves its box (CP12.9: Send left
+  the message box). For "this one first" give it 4096 and the others 1.
+- **A scrolling box's children are clipped at its outer edge, so they are drawn over its own border.** Put the border on
+  a box around it, as the change in an approval and Settings' lists do (CP12.9). Where a list goes on past its edge,
+  `design::scroll::edges` fades it.
 - **Usage has two sources that do not add up.** The `usage` table (tokens, cost) holds only the calls stored with a
   thread (turns, delegated agents, reviews; deleted with the thread); the request ledger counts every request, by
   provider day, without prices. `input_tokens` includes the cached ones. A call's day is bucketed at the machine's

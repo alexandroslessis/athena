@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.15 (2026-12-26)
+
+- **Favourite and recent models.** The star on a model's row keeps it at the top of the model list, and the last
+  five you picked follow; the others stand under their provider's name. A model shows the readable name its
+  endpoint gives; the full name is in the tooltip and is found by the search. A subagent's model and
+  **Settings** use the same list.
+- **The message box.** `/` lists commands, then skills, the ones used last first. `@` says what each kind is. The
+  permissions menu names every mode with what it asks. Attachments, text and the paperclip start on one line; a
+  queued message has its buttons under it. In a narrow window a model's name keeps its end.
+- **A long change that waits for your approval** says how much of it is shown, and **Open whole change** opens the rest in
+  place.
+- **Under an answer:** Copy, Retry, Branch and the time come when you point at it or reach it with `Tab`, and nothing moves.
+  A turn that failed or that you stopped keeps **Retry** in sight, from this version on also after a restart.
+- **The thread details open at any window width:** where there is no room beside the conversation, over it.
+- **Tool cards** show a command once, name the folder only when it is not the thread's, put a read file's line numbers in a
+  column, and do not break a path that fits on the next line. An edited message stays where it was.
+- **Errors in words:** a branch switch that git refuses and a Python environment that will not start say what to do,
+  with the raw text under **Details**.
+- **Sidebar and title bar:** titles, buttons and menu rows are a little heavier than the answers; pointed at, open and
+  chosen rows are told apart; times and marks end on one line; project signs have two letters. The title
+  bar no longer repeats the model.
+- **Easier to read:** every text and control colour was measured. Faint greys, yellows and greens are stronger, also in the Zed themes.
+- **Fixed:** a second click on Send stopped the turn just started, and a click on it took the keyboard out of the message box; a
+  message sent while another thread was opening could go to the thread before it; `Esc` with the details over the
+  conversation answered a waiting request.
+
 ## 0.5.14 (2026-12-25)
 
 - **Fixed: a thread could lose messages.** When a subagent (or a `/bg` task) worked so long that its own

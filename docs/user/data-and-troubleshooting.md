@@ -84,8 +84,8 @@ images**. See [Providers and models](providers-and-models.md#images-and-vision).
 [Providers and models](providers-and-models.md#context-window-per-model).
 
 **The context says "over the window", or two token numbers do not match.** The card's
-**Context** is the last request's prompt against the window; the line under a reply adds up all
-the turn's requests (`6.3M sent in total over 37 requests`), so it is always larger. "Over the
+**Context** is the last request's prompt against the window; the tooltip of the time under a reply
+adds up all the turn's requests (`6.3M sent in total over 37 requests`), so it is always larger. "Over the
 window" means the last prompt was bigger than the window Athena has for the model: the window is
 too small (set it as above), or the thread was not summarized yet. A daily request limit never
 changes a model's window.

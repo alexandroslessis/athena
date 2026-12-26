@@ -657,7 +657,7 @@ impl ChildRun {
         let mut parts = vec![task.goal.trim().to_string(), task.context.clone()];
         if self.log.steps.is_empty() {
             let tools = task.tools.iter();
-            parts.extend(tools.map(|t| format!("{}  {}", t.name, t.preview).trim().to_string()));
+            parts.extend(tools.map(tools::SubTool::line));
         }
         for step in &self.log.steps {
             parts.push(match step {
@@ -884,7 +884,7 @@ mod tests {
         }];
         assert_eq!(
             ChildRun::default().plain_text(&task),
-            "Look around\n\nread_file  a.rs\n\nFound it."
+            "Look around\n\nRead a file  a.rs\n\nFound it."
         );
     }
 

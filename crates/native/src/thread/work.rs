@@ -308,6 +308,8 @@ pub struct Footer {
     pub user_message_id: Option<String>,
     /// Background work started the turn (CP11.25): there is no prompt to retry.
     pub woken: bool,
+    /// The turn failed or was stopped: its Retry stays in sight (CP12.8).
+    pub broken: bool,
     /// A Retry or Branch is being done: the buttons wait.
     pub busy: bool,
 }
@@ -331,6 +333,7 @@ impl Footer {
             last_row,
             user_message_id: None,
             woken: false,
+            broken: false,
             busy: false,
         }
     }

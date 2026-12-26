@@ -1,7 +1,7 @@
 //! The work log's rows, drawn: a run of tool calls ([`work_row`]: the call's card when there is
 //! one, else a header "Worked for 1m 12s 8 steps" that opens the list), one card per call
 //! ([`entry_view`]: command, file edit, read, search, web, delegate, memory and skill write,
-//! generic), and the turn's footer ([`footer_row`]: changed files as a tree, usage, Retry, Branch).
+//! generic), and the turn's footer ([`footer_row`]: changed files as a tree, then `turn_actions`).
 //!
 //! Costs: a card draws what its model holds. Output is parsed when it arrives (`tools::Output`),
 //! never here; a command's output is a `uniform_list` (only the visible lines are built, whatever
@@ -63,9 +63,10 @@ use super::edge::{self, ICON_BOX, ICON_GAP, NEST};
 use super::model::{Row, ThreadModel};
 use super::tools::{
     Detail, LIVE_LINES, Node, Output, Screen, Status, ToolCard, ToolKind, command_text,
+    shown_folder,
 };
 use super::work::{Footer, ToolEntry, WorkGroup};
-use super::{OpenDiffTab, OpenScreen, skill_chip, subagent_row};
+use super::{OpenDiffTab, OpenScreen, skill_chip, subagent_row, turn_actions};
 use crate::design::{
     Palette,
     button::{self, Button, Variant},
@@ -74,7 +75,6 @@ use crate::design::{
     scroll::{self, ScrollAreaExt as _},
     tokens::{radius, text},
 };
-use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::select::Block;
 use crate::theme::DesignTheme as _;
@@ -416,15 +416,33 @@ pub fn entry_view(
     } else {
         palette.icon_muted.hsla()
     };
+    // An open card says what was done: the command itself is in the card (CP12.8).
+    let open_title = card.open_title().filter(|_| open);
+    // Its language is in that title then.
+    let subtitle = match &open_title {
+        Some(_) if card.name == "run_script" && !failed => "",
+        _ => card.subtitle.as_str(),
+    };
     // "Wait for proc_…" is no command line.
-    let title: AnyElement = if card.kind == ToolKind::Command && card.name != "process_manage" {
+    let title: AnyElement = if let Some(said) = &open_title {
+        div()
+            .id(("entry-said", key))
+            .min_w_0()
+            .truncate()
+            .text_color(secondary)
+            .child(said.clone())
+            .probe_text(said.clone())
+            .into_any_element()
+    } else if card.kind == ToolKind::Command && card.name != "process_manage" {
         div()
             .flex()
             .min_w_0()
             .font_family(mono.clone())
             .text_size(text::XS.size())
             .text_color(secondary)
-            .child(div().flex_shrink_0().mr(px(6.)).text_color(muted).child("$"))
+            .when(card.shell(), |d| {
+                d.child(div().flex_shrink_0().mr(px(6.)).text_color(muted).child("$"))
+            })
             // The text itself truncates (a truncated box around the row cut it mid-letter,
             // without an ellipsis).
             .child(div().min_w_0().truncate().child(card.title.clone()))
@@ -472,20 +490,20 @@ pub fn entry_view(
                 })
                 .probe(),
         )
-        .child(
-            div()
+        .map(|d| {
+            let named = div()
                 .id(("entry-title", key))
                 .min_w_0()
+                .max_w_full()
                 .flex_shrink_1()
                 .child(title)
-                .probe(),
-        )
-        .when(!card.subtitle.is_empty(), |d| {
-            let short = card.subtitle.chars().count() <= SHORT_SUBTITLE;
-            d.child(
+                .probe();
+            let said = (!subtitle.is_empty()).then(|| {
+                let short = subtitle.chars().count() <= SHORT_SUBTITLE;
                 div()
                     .id(("entry-subtitle", key))
                     .min_w_0()
+                    .max_w_full()
                     .when(short, |d| d.flex_shrink_0())
                     .when(!short, |d| d.flex_shrink_1())
                     .truncate()
@@ -495,11 +513,26 @@ pub fn entry_view(
                     } else {
                         muted
                     })
-                    .child(card.subtitle.clone())
-                    .probe(),
-            )
+                    .child(subtitle.to_string())
+                    .probe()
+            });
+            match said {
+                // Why it failed goes under its name where the two do not fit side by side:
+                // both cut left neither readable (CP12.8).
+                Some(said) if failed => d.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x(px(6.))
+                        .child(named)
+                        .child(said),
+                ),
+                said => d.child(named).children(said).child(div().flex_1()),
+            }
         })
-        .child(div().flex_1())
         .when_some(card.process_label(), |d, label| {
             d.child(
                 div()
@@ -600,7 +633,7 @@ fn call_box(
                 .min_w_0()
                 .max_h(px(CALL_H))
                 .scroll_area(scroll)
-                .child(block.text("call", super::tools::capped(text))),
+                .child(block.code("call", &super::tools::capped(text))),
         )
         .probe()
         .into_any_element()
@@ -621,13 +654,19 @@ fn edit_counts(card: &ToolCard) -> Option<(u32, u32)> {
 
 /// t3code's `CommandBlock` copy button (`icon-xs`, ghost).
 /// The text is built on the click, not per frame (the output is shared, not copied).
-fn copy_button(id: (&'static str, usize), command: &str, output: &Output) -> AnyElement {
+fn copy_button(
+    id: (&'static str, usize),
+    command: &str,
+    output: &Output,
+    shell: bool,
+) -> AnyElement {
     let (command, output) = (command.to_string(), output.clone());
     button::icon_button(id, IconName::Copy, "Copy command and output")
         .variant(Variant::GhostMuted)
         .size(button::Size::Micro)
         .on_click(move |_, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(command_text(&command, &output)))
+            let text = command_text(&command, &output, shell);
+            cx.write_to_clipboard(ClipboardItem::new_string(text))
         })
         .into_any_element()
 }
@@ -662,6 +701,14 @@ fn body(
 ) -> AnyElement {
     let block = card_block(model, "card", e.key, cx);
     let (whole, entry) = (model.clone(), e.key);
+    // A command's folder is named only when it is not the thread's.
+    let folder = match &e.card.detail {
+        Detail::Command { cwd: Some(cwd), .. } => shown_folder(
+            cwd,
+            model.read(cx).header().map(|header| header.cwd.as_str()),
+        ),
+        _ => None,
+    };
     let body = div()
         .id(("entry-body", e.key as usize))
         .ml(px(NEST))
@@ -676,7 +723,7 @@ fn body(
             let mono = cx.theme().mono_font_family.clone();
             d.child(call_box(("call", e.key as usize), &call, &block, &e.call_scroll, palette, &mono))
         })
-        .child(body_inner(e, &block, palette, dark, cx))
+        .child(body_inner(e, &block, folder.as_deref(), palette, dark, cx))
         .when(e.card.process_running(), |d| d.child(process_actions(model, e, cx)));
     // Copy and Copy all of the whole card (CP11.10); the text is built on the press.
     crate::menu::copyable(body, move |cx| whole.read(cx).entry_text(row_key, entry))
@@ -710,6 +757,7 @@ fn process_actions(model: &Entity<ThreadModel>, e: &ToolEntry, cx: &App) -> AnyE
 fn body_inner(
     e: &ToolEntry,
     block: &Block,
+    folder: Option<&str>,
     palette: &Palette,
     dark: bool,
     cx: &App,
@@ -722,10 +770,7 @@ fn body_inner(
     let wrapper = div().min_w_0();
     match &card.detail {
         Detail::Command {
-            command,
-            cwd,
-            output,
-            ..
+            command, output, ..
         } => wrapper
             .child(
                 surface(("command", key), palette)
@@ -737,20 +782,43 @@ fn body_inner(
                                 .flex()
                                 .items_start()
                                 .gap(px(6.))
-                                .child(div().text_color(muted).child("$"))
+                                .when(card.shell(), |d| {
+                                    d.child(div().text_color(muted).child("$"))
+                                })
                                 .child(
                                     div()
                                         .id(("command-text", key))
                                         .min_w_0()
                                         .flex_1()
-                                        .child(block.text("command", command.clone()))
+                                        .child(block.code("command", command))
                                         .probe(),
                                 )
-                                .child(copy_button(("copy-output", key), command, output)),
+                                .child(copy_button(
+                                    ("copy-output", key),
+                                    command,
+                                    output,
+                                    card.shell(),
+                                )),
                         )
                     })
-                    .when_some(cwd.clone(), |d, cwd| {
-                        d.child(div().text_color(muted).child(block.text("cwd", cwd)))
+                    .when_some(folder, |d, folder| {
+                        d.child(
+                            div()
+                                .id(("command-folder", key))
+                                .flex()
+                                .items_start()
+                                .gap(px(6.))
+                                .font_family(cx.theme().font_family.clone())
+                                .text_color(muted)
+                                .child(div().flex_shrink_0().child("Folder"))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .font_family(mono.clone())
+                                        .child(block.code("cwd", folder)),
+                                )
+                                .probe(),
+                        )
                     })
                     .child(output_block(
                         ("output", key),
@@ -804,7 +872,7 @@ fn body_inner(
                                         .min_w_0()
                                         .flex_1()
                                         .font_family(mono.clone())
-                                        .child(block.text("path", path.clone()))
+                                        .child(block.code("path", path))
                                         .probe(),
                                 )
                                 .child(
@@ -891,7 +959,7 @@ fn body_inner(
                                     .min_w_0()
                                     .max_h(px(CALL_H))
                                     .scroll_area(&e.args_scroll)
-                                    .child(block.text("args", super::tools::capped(args)))
+                                    .child(block.code("args", &super::tools::capped(args)))
                                     .probe(),
                             )
                         })
@@ -919,6 +987,8 @@ fn body_inner(
 /// One line as styled text: the line's runs are highlights over its text. Row `ix` of part
 /// `part` of `block`.
 fn line_view(
+    // The line's number and how wide the longest one of its file is.
+    number: Option<(u32, Pixels)>,
     line: &ansi::Line,
     palette: &Palette,
     dark: bool,
@@ -956,17 +1026,34 @@ fn line_view(
         .collect();
     // One line each (the list is uniform): a line wider than the card ends in an ellipsis instead
     // of being cut mid-letter at the edge (CP8.5 review).
-    div()
-        .h(px(line_h()))
-        .min_w_0()
-        .truncate()
-        .text_color(base)
-        .child(
-            block
-                .row(part, ix, SharedString::from(line.text.clone()))
-                .highlights(highlights),
-        )
-        .into_any_element()
+    let text = block
+        .row(part, ix, SharedString::from(line.text.clone()))
+        .highlights(highlights);
+    let row = div().h(px(line_h())).min_w_0().text_color(base);
+    match number {
+        // Its number in a gutter, outside the text a selection takes.
+        Some((number, gutter)) => row
+            .relative()
+            .pl(gutter + px(12.))
+            .child(
+                div()
+                    .id(("line-number", ix))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(gutter)
+                    .flex()
+                    .justify_end()
+                    .text_color(base.opacity(0.7))
+                    .child(number.to_string())
+                    .probe(),
+            )
+            // Not a flex item: one is measured without its width first, and a long line then
+            // had no ellipsis.
+            .child(div().truncate().child(text))
+            .into_any_element(),
+        None => row.truncate().child(text).into_any_element(),
+    }
 }
 
 /// The lines of `output` in a virtual list at most [`MAX_LINES`] tall. `follow` is a running
@@ -1019,13 +1106,32 @@ pub(super) fn output_block(
     let shown = if follow.is_some() { LIVE_LINES } else { MAX_LINES };
     block.scrolls(part, scroll.clone());
     let palette = *palette;
+    let numbers = output.numbers().cloned();
+    // The gutter is as wide as the longest number.
+    let widest = numbers
+        .as_ref()
+        .and_then(|numbers| numbers.iter().flatten().max())
+        .map_or(0, |n| n.to_string().len());
     let rows: Arc<Vec<ansi::Line>> = lines;
     let row_block = block.clone();
     div()
         .child(
-            uniform_list(id, n, move |range, _, _| {
+            uniform_list(id, n, move |range, window, _| {
+                let style = window.text_style();
+                let size = style.font_size.to_pixels(window.rem_size());
+                let texts = window.text_system();
+                let digit = texts
+                    .ch_advance(texts.resolve_font(&style.font()), size)
+                    .unwrap_or(size * 0.6);
+                let gutter = (digit * widest as f32).ceil();
                 range
-                    .map(|ix| line_view(&rows[ix], &palette, dark, &row_block, part, ix))
+                    .map(|ix| {
+                        let number = numbers
+                            .as_ref()
+                            .and_then(|numbers| numbers.get(ix).copied().flatten())
+                            .map(|n| (n, gutter));
+                        line_view(number, &rows[ix], &palette, dark, &row_block, part, ix)
+                    })
                     .collect::<Vec<_>>()
             })
             .track_scroll(scroll)
@@ -1208,8 +1314,15 @@ fn draw_diff(
 
 // --- the turn's footer ------------------------------------------------------------------------
 
-/// The end of a turn: its changed files, its usage, Retry and Branch.
-pub fn footer_row(model: &Entity<ThreadModel>, row: &Row, footer: &Footer, cx: &App) -> AnyElement {
+/// The end of a turn: its changed files and the reply's actions ([`turn_actions`]).
+pub fn footer_row(
+    model: &Entity<ThreadModel>,
+    row: &Row,
+    footer: &Footer,
+    shown: turn_actions::Shown,
+    hover: &Entity<turn_actions::TurnHover>,
+    cx: &App,
+) -> AnyElement {
     let palette = cx.design_theme().palette;
     let dark = cx.design_theme().appearance.is_dark();
     let key = row.key;
@@ -1223,18 +1336,6 @@ pub fn footer_row(model: &Entity<ThreadModel>, row: &Row, footer: &Footer, cx: &
     let hidden = rows.len().saturating_sub(MAX_TREE);
     let toggle_all = model.clone();
     let open_all = OpenDiffTab { path: None };
-    let usage_tip: Option<SharedString> = footer.usage.map(|u| u.tooltip().into());
-    let usage = [
-        footer.usage.map(|u| u.label()),
-        footer.elapsed_ms.map(duration_label),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" \u{b7} ");
-    let (retry, branch) = (model.clone(), model.clone());
-    let busy = footer.busy;
-    let can_retry = model.read(cx).can_retry(key);
     let has_dirs = footer.has_dirs();
 
     let card = (!files.is_empty()).then(|| {
@@ -1342,68 +1443,31 @@ pub fn footer_row(model: &Entity<ThreadModel>, row: &Row, footer: &Footer, cx: &
             .probe()
     });
 
+    // The row's gap above belongs to the turn's end: the pointer keeps the actions on the way
+    // from the reply to them.
+    let gap = crate::design::tokens::scale::space(super::view::ROW_GAP);
     div()
         .id(("footer", key as usize))
+        .relative()
         .flex()
         .flex_col()
         .gap(px(6.))
         .text_size(text::SM.size())
         .line_height(text::SM.line_height())
-        .when_some(card, |d, card| d.child(card))
+        .on_hover(turn_actions::watch(hover, turn_actions::Part::Footer))
         .child(
             div()
-                .id(("footer-actions", key as usize))
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .text_size(text::XS.size())
-                .text_color(muted)
-                // The first button's glyph on the edge, its fill outside it (CP11.10).
-                // Background work started the turn: no prompt to send again.
-                .when(!footer.woken, |d| {
-                    d.child(
-                        div().ml(px(-button::Size::Xs.inset(false))).child(
-                            Button::new(("retry", key as usize), "Retry")
-                                .icon(IconName::RotateCcw)
-                                .variant(Variant::GhostMuted)
-                                .size(button::Size::Xs)
-                                .disabled(busy || footer.user_row.is_none() || !can_retry)
-                                .on_click(move |_, _, cx| {
-                                    retry.update(cx, |m, cx| m.retry(key, cx))
-                                }),
-                        ),
-                    )
-                })
-                .child(
-                    div()
-                        .when(footer.woken, |d| d.ml(px(-button::Size::Xs.inset(false))))
-                        .child(
-                            Button::new(("branch", key as usize), "Branch from here")
-                                .icon(IconName::GitBranch)
-                                .variant(Variant::GhostMuted)
-                                .size(button::Size::Xs)
-                                .disabled(busy || footer.last_row.is_none())
-                                .on_click(move |_, _, cx| {
-                                    branch.update(cx, |m, cx| m.branch(key, cx))
-                                }),
-                        ),
-                )
-                .when(!usage.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .id(("footer-usage", key as usize))
-                            .ml(px(8.))
-                            .when_some(usage_tip.clone(), |d, tip| {
-                                d.tip(move |window, cx| {
-                                    crate::design::tooltip::view(tip.clone(), None, window, cx)
-                                })
-                            })
-                            .child(usage.clone())
-                            .probe(),
-                    )
-                })
+                .id(("footer-above", key as usize))
+                .absolute()
+                .top(px(-gap))
+                .left_0()
+                .w_full()
+                .h(px(gap))
+                .on_hover(turn_actions::watch(hover, turn_actions::Part::Between))
                 .probe(),
         )
+        .when_some(card, |d, card| d.child(card))
+        .child(turn_actions::row(model, row, footer, shown, cx))
         .probe()
         .into_any_element()
 }

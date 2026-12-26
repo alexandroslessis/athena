@@ -173,9 +173,6 @@ fn every_kind_of_row_starts_on_one_left_edge() {
 
     for key in of(&all, "reply") {
         starts_at(&layout, &format!("assistant-body:{key}"), key, 0.);
-        // The button's glyph, not its box.
-        let copy = format!("copy-message:{key}");
-        starts_at(&layout, &copy, key, -ButtonSize::Xs.inset(true));
     }
     for key in of(&all, "background") {
         starts_at(&layout, &format!("job-line:{key}"), key, -BLEED);
@@ -225,10 +222,19 @@ fn every_kind_of_row_starts_on_one_left_edge() {
         if layout.get(&format!("changed-files:{key}")).is_ok() {
             starts_at(&layout, &format!("changed-files:{key}"), key, 0.);
         }
-        if layout.get(&format!("retry:{key}")).is_ok() {
-            retries += 1;
-            let retry = format!("retry:{key}");
-            starts_at(&layout, &retry, key, -ButtonSize::Xs.inset(false));
+        let retry = format!("retry:{key}");
+        retries += usize::from(layout.get(&retry).is_ok());
+        // The first of the actions stands on the edge: the glyph of the reply's copy button, or
+        // the box of the Retry a failed or stopped turn keeps in sight.
+        if let Some(answer) = rig.read(|m, _| m.answer_of(key)) {
+            let copy = format!("copy-message:{answer}");
+            let kept = layout
+                .get(&retry)
+                .is_ok_and(|r| r.bounds.left() < layout.bounds(&copy).left());
+            match kept {
+                true => starts_at(&layout, &retry, key, -ButtonSize::Xs.inset(false)),
+                false => starts_at(&layout, &copy, key, -ButtonSize::Xs.inset(true)),
+            }
         }
     }
     assert!(retries > 0, "a footer offers Retry");

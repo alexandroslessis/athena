@@ -324,7 +324,7 @@ impl ThreadNow {
                     .when_some(tail, |d, tail| d.scroll_area(&tail.command_scroll))
                     .font_family(mono.clone())
                     .text_color(palette.foreground.hsla().opacity(0.85))
-                    .child(command_text.clone())
+                    .child(crate::select::CodeText::new(&command_text))
                     // The dev probe shows one line.
                     .probe_text(command.name.clone()),
             )

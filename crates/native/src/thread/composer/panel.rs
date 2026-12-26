@@ -364,7 +364,7 @@ impl ComposerView {
                         .font_family(mono.clone())
                         .text_size(text::XS.size())
                         .line_height(px(20.))
-                        .child(block.text("command", shown)),
+                        .child(block.code("command", &shown)),
                     move |_| Some(words.clone()),
                 )
                 .probe()

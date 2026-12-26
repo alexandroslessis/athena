@@ -793,8 +793,14 @@ mod tests {
                 };
                 assert_eq!(border, Some(expected.hsla().into()), "{}", state.name);
                 check
-                    .inside("message-edit", "thread-frame")
-                    .inside("message-edit-actions", "message-edit");
+                    .inside("message-edit", "thread-frame");
+                // The question has buttons of its own.
+                match state.name {
+                    "question" => assert!(layout.get("message-edit-actions").is_err()),
+                    _ => {
+                        check.inside("message-edit-actions", "message-edit");
+                    }
+                }
                 let card = layout.bounds("message-edit");
                 let dimmed: Vec<_> = layout
                     .dump()
@@ -1195,10 +1201,37 @@ mod tests {
         });
     }
 
-    /// CP11.14: the row of a failed request that is tried again: the error on one line however long
-    /// it is, the buttons beside it, all on the row's edge.
+    /// CP12.8: a stopped turn keeps its Retry in sight, the others' actions come on hover, and a
+    /// thread that takes long to read says so.
     #[core::prelude::v1::test]
-    fn the_retry_story_keeps_the_error_on_one_line_beside_its_buttons() {
+    fn the_turn_story_keeps_retry_for_the_stopped_turn() {
+        each_state(&crate::gallery::thread::THREAD_TURN, |state, _, check, _, _| {
+            if state.name == "loading" {
+                check.inside("thread-loading-text", "thread-frame");
+                return;
+            }
+            // The stopped turn's Retry stands before the actions that wait for the pointer; the
+            // other turn's is one of them.
+            check
+                .inside("retry:3", "footer-hidden:3")
+                .apart("retry:6", "footer-hidden:6")
+                .inside("copy-message:2", "footer-hidden:3")
+                .inside("retry:6", "thread-frame");
+        });
+    }
+
+    /// CP12.8: with no room beside the text the details card lies over the conversation.
+    #[core::prelude::v1::test]
+    fn the_details_card_opens_over_a_narrow_window() {
+        each_state(&crate::gallery::frame::DETAILS_OVER, |_, _, check, _, _| {
+            check.inside("details-box", "over-frame");
+        });
+    }
+
+    /// CP11.14: the row of a failed request that is tried again: its error, however long, wraps
+    /// beside the buttons, all on the row's edge.
+    #[core::prelude::v1::test]
+    fn the_retry_story_wraps_the_error_beside_its_buttons() {
         each_state(&crate::gallery::thread::THREAD_RETRY, |state, layout, check, _, palette| {
             if state.name == "subagent" {
                 let lines = layout
@@ -1219,9 +1252,10 @@ mod tests {
                 .inside("request-retry", "thread-frame")
                 .inside("request-retry-stop", "request-retry")
                 .text_color("request-retry-progress", color(palette.muted_foreground));
+            // The reason wraps instead of being cut, clear of the buttons.
             let error = layout.bounds("request-retry-error");
-            assert!(error.size.height.as_f32() < 24., "{}: {error:?}", state.name);
-            assert!(error.right() <= layout.bounds("request-retry-stop").left());
+            check.no_overflow("request-retry");
+            assert!(error.right() <= layout.bounds("request-retry-stop").left(), "{}", state.name);
         });
     }
 
@@ -1401,12 +1435,11 @@ mod tests {
             let path = layout.bounds("path");
             assert!(path.size.width.as_f32() <= 200.5);
             if state.name == "cut" {
-                // Both parts exist, the head is the one that gave way.
-                check.inside("tail", "path");
-                let (head, tail) = (layout.bounds("head"), layout.bounds("tail"));
-                assert!(head.size.width.as_f32() > 20.);
-                assert!(tail.left() >= head.right() - gpui_kit::px(0.5));
-                assert!(tail.right() <= path.right() + gpui_kit::px(0.5));
+                // Both parts, drawn as one line that takes the room there is.
+                check.inside("cut", "path");
+                let cut = layout.bounds("cut");
+                assert!(cut.size.width.as_f32() > 150., "{cut:?}");
+                assert!(cut.right() <= path.right() + gpui_kit::px(0.5));
             } else {
                 assert!(layout.get("whole").is_ok(), "a short path is not split");
             }

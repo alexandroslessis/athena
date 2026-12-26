@@ -56,6 +56,7 @@ pub mod subagent_view;
 #[cfg(test)]
 mod tests;
 pub mod tools;
+pub mod turn_actions;
 pub mod view;
 pub mod work;
 

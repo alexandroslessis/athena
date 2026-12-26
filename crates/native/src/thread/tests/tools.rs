@@ -8,7 +8,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use athena_core::CoreEvent;
+use athena_core::{CoreEvent, Outcome};
 use serde_json::json;
 
 use super::*;
@@ -965,6 +965,176 @@ fn a_turns_end_gives_its_messages_to_the_rows_that_show_them() {
     assert_eq!(stored_user_rows(&mut rig), [("a steer".into(), None, None)]);
 }
 
+/// CP12.8: the reply's copy, retry, branch and time are hidden until the pointer is over the reply
+/// or over them, and keep their place; only a turn's last reply has them.
+#[core::prelude::v1::test]
+fn a_replys_actions_show_on_hover_and_keep_their_place() {
+    let mut rig = empty_rig();
+    rig.model(|m, cx| m.replay_turn(&Recording::fixture(), cx));
+    rig.model(|m, cx| m.show_user_now("a later prompt", cx));
+    let footer = footer_key(&mut rig);
+    let (answer, replies, prompt) = rig.read(|m, _| {
+        let replies: Vec<u64> = m
+            .rows()
+            .iter()
+            .filter(|r| matches!(r.kind, RowKind::Assistant { .. }))
+            .map(|r| r.key)
+            .collect();
+        let prompt = m.rows().last().unwrap().key;
+        (m.answer_of(footer).unwrap(), replies, prompt)
+    });
+    for reply in replies.iter().filter(|r| **r != answer) {
+        let layout = rig.layout();
+        assert!(
+            layout.get(&format!("copy-message:{reply}")).is_err(),
+            "a reply between tool calls has no actions"
+        );
+    }
+    let names = [
+        format!("copy-message:{answer}"),
+        format!("retry:{footer}"),
+        format!("branch:{footer}"),
+        format!("footer-time:{footer}"),
+    ];
+    // They are in one box that is invisible while they are hidden.
+    let seen = |rig: &mut Rig, visible: bool| -> Vec<gpui_kit::Bounds<gpui_kit::Pixels>> {
+        let layout = rig.layout();
+        let hidden = layout.get(&format!("footer-hidden:{footer}")).unwrap();
+        assert_eq!(hidden.visible, visible);
+        names
+            .iter()
+            .map(|name| {
+                layout
+                    .check()
+                    .inside(name, &format!("footer-hidden:{footer}"))
+                    .assert();
+                layout.bounds(name)
+            })
+            .collect()
+    };
+    rig.hover(&format!("user-bubble:{prompt}"));
+    let hidden = seen(&mut rig, false);
+    // Over the reply, over the gap below it and over the actions themselves.
+    rig.hover(&format!("assistant-body:{answer}"));
+    assert_eq!(seen(&mut rig, true), hidden, "nothing moves");
+    rig.hover(&format!("footer-above:{footer}"));
+    seen(&mut rig, true);
+    rig.hover(&format!("footer-actions:{footer}"));
+    seen(&mut rig, true);
+    rig.hover(&format!("user-bubble:{prompt}"));
+    seen(&mut rig, false);
+    let layout = rig.layout();
+    let mut check = layout.check();
+    check.same_row(&names[0], &names[1]);
+    check.same_row(&names[1], &names[2]);
+    check.apart(&names[2], &names[3]);
+    check.assert();
+}
+
+/// CP12.8: a reply that a prompt joining the turn cut off keeps its own actions, whatever runs.
+#[core::prelude::v1::test]
+fn a_reply_before_a_steer_keeps_its_actions_while_a_later_turn_runs() {
+    let items = vec![
+        super::timeline::user_item("one", 1),
+        HistoryItem::Assistant { text: "So far.".into(), at_ms: 0 },
+        super::timeline::user_item("a steer", 3),
+        HistoryItem::Assistant { text: "Done.".into(), at_ms: 0 },
+        HistoryItem::TurnFooter {
+            files: Vec::new(),
+            user_row: Some(3),
+            last_row: Some(4),
+            broken: false,
+        },
+    ];
+    let mut rig = rig("s", Some(items), PAGE);
+    let own = |rig: &mut Rig| rig.read(|m, _| m.reply_actions(1));
+    assert_eq!(own(&mut rig), crate::thread::model::ReplyActions::Own);
+    rig.model(|m, _| m.expect_prompt("a", "two"));
+    rig.emit(CoreEvent::TurnStarted {
+        session_id: "s".into(),
+        admission_id: "a".into(),
+    });
+    assert_eq!(own(&mut rig), crate::thread::model::ReplyActions::Own);
+}
+
+/// CP12.8: the same space over and under a tool row and the text around it: the replies between
+/// tool calls keep no room for actions of their own.
+#[core::prelude::v1::test]
+fn a_tool_row_stands_as_far_from_the_text_above_as_from_the_text_below() {
+    let reply = |text: &str| HistoryItem::Assistant {
+        text: text.into(),
+        at_ms: 0,
+    };
+    let items = vec![
+        reply("First I read the file."),
+        HistoryItem::Tool {
+            id: "c1".into(),
+            name: "read_file".into(),
+            args: json!({"path": "src/main.rs"}),
+            result: Some("1|fn main() {}".into()),
+            is_error: false,
+            at_ms: 0,
+        },
+        reply("Then I answer."),
+    ];
+    let mut rig = rig("s", Some(items), PAGE);
+    let keys: Vec<u64> = rig.read(|m, _| m.rows().iter().map(|r| r.key).collect());
+    let layout = rig.layout();
+    let above = layout.bounds(&format!("assistant-body:{}", keys[0]));
+    let tool = layout.bounds(&format!("work:{}", keys[1]));
+    let below = layout.bounds(&format!("assistant-body:{}", keys[2]));
+    let (over, under) = (tool.top() - above.bottom(), below.top() - tool.bottom());
+    assert!(
+        (over - under).abs() < gpui_kit::px(0.5),
+        "{over:?} over the tool row, {under:?} under it"
+    );
+    // Nor does one keep room when the tool call is the newest row (a command left running).
+    let items = vec![
+        reply("I start the server."),
+        HistoryItem::Tool {
+            id: "c1".into(),
+            name: "terminal".into(),
+            args: json!({"command": "npm run dev"}),
+            result: Some(json!({"output": "", "exit_code": 0}).to_string()),
+            is_error: false,
+            at_ms: 0,
+        },
+    ];
+    let mut rig = self::rig("s", Some(items), PAGE);
+    let keys: Vec<u64> = rig.read(|m, _| m.rows().iter().map(|r| r.key).collect());
+    let layout = rig.layout();
+    let above = layout.bounds(&format!("assistant-body:{}", keys[0]));
+    let tool = layout.bounds(&format!("work:{}", keys[1]));
+    assert!((tool.top() - above.bottom() - over).abs() < gpui_kit::px(0.5));
+}
+
+/// CP12.8: a turn that failed or was stopped keeps "Retry" in sight while it is the newest one.
+#[core::prelude::v1::test]
+fn a_failed_or_stopped_turn_keeps_retry_in_sight() {
+    for outcome in [Outcome::Error, Outcome::Interrupted] {
+        let mut rig = empty_rig();
+        rig.model(|m, _| m.expect_prompt("a", "the prompt"));
+        rig.emit(CoreEvent::TurnStarted {
+            session_id: "s".into(),
+            admission_id: "a".into(),
+        });
+        let mut end = turn_ended(&[5]);
+        if let CoreEvent::TurnEnded { end, .. } = &mut end {
+            end.outcome = outcome;
+            end.persisted.final_assistant_row_id = None;
+        }
+        rig.emit(end);
+        let footer = footer_key(&mut rig);
+        let layout = rig.layout();
+        let retry = layout.get(&format!("retry:{footer}")).unwrap();
+        assert!(retry.visible && !retry.disabled, "{outcome:?}");
+        // No reply to branch at.
+        assert!(layout.get(&format!("branch:{footer}")).is_err(), "{outcome:?}");
+        rig.click(&format!("retry:{footer}"));
+        assert_eq!(rig.backend.thread_ops().len(), 1, "{outcome:?}");
+    }
+}
+
 #[core::prelude::v1::test]
 fn a_turn_with_nothing_changed_has_a_footer_without_the_files_card() {
     let mut rig = empty_rig();
@@ -972,7 +1142,7 @@ fn a_turn_with_nothing_changed_has_a_footer_without_the_files_card() {
     let key = footer_key(&mut rig);
     let layout = rig.layout();
     assert!(layout.get(&format!("changed-files:{key}")).is_err());
-    layout.get(&format!("footer-usage:{key}")).expect("usage");
+    layout.get(&format!("footer-time:{key}")).expect("the time");
     let groups: Vec<WorkGroup> = Vec::new();
     assert!(groups.is_empty());
 }
@@ -1185,4 +1355,62 @@ fn retry_after_a_compaction_names_the_prompts_new_row() {
             user_row: 3
         }]
     );
+}
+
+/// A command is on screen once (in its row while closed, in its card while open), its folder is
+/// labelled and only there when it is not the thread's, and a file's line numbers are a column.
+#[core::prelude::v1::test]
+fn an_open_command_card_says_the_command_once_and_a_read_has_a_column_of_numbers() {
+    let call = |id: &str, name: &str, args: serde_json::Value, result: serde_json::Value| {
+        HistoryItem::Tool {
+            id: id.into(),
+            name: name.into(),
+            args,
+            result: Some(result.to_string()),
+            is_error: false,
+            at_ms: 0,
+        }
+    };
+    let items = vec![
+        call(
+            "c1",
+            "terminal",
+            json!({"command": "cargo test"}),
+            json!({"output": "ok\n\n\n", "exit_code": 0, "cwd": "C:/elsewhere"}),
+        ),
+        call(
+            "c2",
+            "read_file",
+            json!({"path": "src/main.rs"}),
+            json!({"content": "9|fn main() {\n10|}", "total_lines": 10}),
+        ),
+    ];
+    let mut rig = rig("s", Some(items), PAGE);
+    let (row, entries) = group_of(&mut rig);
+    let (command, read) = (entries[0], entries[1]);
+    rig.click(&format!("work-head:{row}"));
+    let layout = rig.layout();
+    assert!(layout.get(&format!("entry-title:{command}")).is_ok());
+    assert!(layout.get(&format!("entry-said:{command}")).is_err());
+
+    rig.click(&format!("entry-head:{command}"));
+    let layout = rig.layout();
+    assert_eq!(
+        layout.get(&format!("entry-said:{command}")).unwrap().text.as_deref(),
+        Some("Ran a command")
+    );
+    assert!(layout.get(&format!("command-text:{command}")).is_ok());
+    layout
+        .check()
+        .inside(&format!("command-folder:{command}"), &format!("command:{command}"));
+    // One line of output: the empty ones after it are not shown.
+    let output = layout.bounds(&format!("output:{command}"));
+    assert!(output.size.height < gpui_kit::px(24.), "{output:?}");
+
+    rig.click(&format!("entry-head:{read}"));
+    let layout = rig.layout();
+    let first = layout.bounds("line-number:0");
+    let second = layout.bounds("line-number:1");
+    assert_eq!(first.left(), second.left(), "one column");
+    assert_eq!(first.right(), second.right(), "right-aligned");
 }

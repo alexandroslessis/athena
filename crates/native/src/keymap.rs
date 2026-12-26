@@ -321,6 +321,7 @@ pub fn bind_all(cx: &mut App) {
     crate::thread::branch_menu::bind(cx);
     crate::thread::python_menu::bind(cx);
     crate::tabs::bind(cx);
+    crate::workspace::bind(cx);
 }
 
 /// The command called `id`.

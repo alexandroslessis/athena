@@ -654,6 +654,7 @@ fn a_live_compaction_shows_its_icon_then_leaves_the_divider_above_the_turn() {
     let mut rig = rig("s", Some(vec![user_item("one", 1), reply_item("first reply")]), PAGE);
     rig.model(|m, _| m.expect_prompt("a", "two"));
     rig.emit(started_as("a"));
+    let mut said = Vec::new();
     for (kind, text) in [
         ("compacting", athena_core::stream::COMPACTING_TEXT),
         ("compacted", athena_core::stream::COMPACTED_TEXT),
@@ -663,10 +664,22 @@ fn a_live_compaction_shows_its_icon_then_leaves_the_divider_above_the_turn() {
             kind: kind.into(),
             text: text.into(),
         });
+        said.push(rig.read(|m, _| match &m.rows().last().unwrap().kind {
+            RowKind::Notice { text, .. } => text.to_string(),
+            _ => String::new(),
+        }));
     }
+    // One line, which changes when the compaction is done.
+    assert_eq!(
+        said,
+        [
+            athena_core::stream::COMPACTING_TEXT,
+            athena_core::stream::COMPACTED_TEXT
+        ]
+    );
     assert_eq!(
         compaction_kinds(&mut rig),
-        ["user:one", "reply", "user:two", "notice:true", "notice:true"]
+        ["user:one", "reply", "user:two", "notice:true"]
     );
     let notice = rig.key_of(3);
     let layout = rig.layout();
@@ -679,7 +692,7 @@ fn a_live_compaction_shows_its_icon_then_leaves_the_divider_above_the_turn() {
         kind: "fallback".into(),
         text: "Switched to the fallback model.".into(),
     });
-    let plain = rig.key_of(5);
+    let plain = rig.key_of(4);
     assert!(rig.layout().get(&format!("notice-icon:{plain}")).is_err());
 
     // The store after the turn: the divider above its prompt.
@@ -884,6 +897,40 @@ fn retry_is_reached_with_the_keyboard_and_shows_its_actions() {
     assert_eq!(layout.get(&name).unwrap().focused, Some(true), "{}", layout.dump().to_text());
     assert!(layout.get(&name).unwrap().visible, "shown while it has the keyboard");
     let _ = Modifiers::default();
+}
+
+/// CP12.8: Tab reaches each action under a turn's last reply, and they show for it.
+#[core::prelude::v1::test]
+fn the_actions_under_a_reply_are_reached_with_the_keyboard_and_show() {
+    let mut items = two_turns();
+    if !matches!(items.last(), Some(HistoryItem::TurnFooter { .. })) {
+        items.push(HistoryItem::TurnFooter {
+            files: Vec::new(),
+            user_row: Some(3),
+            last_row: Some(4),
+            broken: false,
+        });
+    }
+    let mut rig = rig("s", Some(items), PAGE);
+    let footer = rig.read(|m, _| m.newest_footer()).unwrap();
+    let answer = rig.read(|m, _| m.answer_of(footer)).unwrap();
+    let hidden = format!("footer-hidden:{footer}");
+    assert!(!rig.layout().get(&hidden).unwrap().visible, "hidden at rest");
+    rig.with_window(|window, cx| {
+        window.dispatch_keystroke(gpui_kit::Keystroke::parse("shift").unwrap(), cx);
+    });
+    for name in [
+        format!("copy-message:{answer}"),
+        format!("retry:{footer}"),
+        format!("branch:{footer}"),
+    ] {
+        let reached = (0..40).any(|_| {
+            rig.with_window(|window, cx| window.focus_next(cx));
+            rig.layout().get(&name).is_ok_and(|e| e.focused == Some(true))
+        });
+        assert!(reached, "{name}");
+        assert!(rig.layout().get(&hidden).unwrap().visible, "{name}");
+    }
 }
 
 /// WCAG contrast of two opaque colours.

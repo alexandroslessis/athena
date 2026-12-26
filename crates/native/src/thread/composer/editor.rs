@@ -16,15 +16,16 @@
 use athena_core::{EditEffects, WhyStays};
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Focusable as _, InteractiveElement as _, IntoElement as _,
-    KeyContext, MouseButton, ParentElement as _, Pixels, Styled as _, Window, actions,
-    assets::IconName, canvas, div, prelude::FluentBuilder as _, px,
+    KeyContext, MouseButton, ParentElement as _, Pixels, SharedString, Styled as _, TextRun,
+    IndentAdjustment, LineFragment, Window, actions, canvas, component::ActiveTheme as _, div, font, prelude::FluentBuilder as _,
+    px,
 };
 
 use super::model::some_names;
 use super::view::ComposerView;
 use crate::design::{
     Button,
-    button::{self, Variant, icon_button},
+    button::{self, Variant},
     tokens::{Palette, radius, text},
 };
 use crate::dev::ProbeExt as _;
@@ -46,6 +47,12 @@ pub const PLACEHOLDER: &str = "Edit the message. @ files, / commands";
 pub const SEND_TIP: &str = "Editing will restart the thread from this point.";
 /// Lines the input grows to before it scrolls.
 pub const MAX_ROWS: usize = 16;
+/// The narrowest editor: its two buttons and a few words.
+const EDIT_MIN_W: f32 = 200.;
+/// The card's edges and padding around a line of text, with one for the caret after it.
+const EDIT_SIDES: f32 = 26.;
+/// The narrowest one with a question under it (its sentences and buttons).
+const ASKING_MIN_W: f32 = 440.;
 /// The room a menu over the card needs above it; with less it opens under the card.
 const MENU_ROOM: f32 = 200.;
 
@@ -224,6 +231,18 @@ impl ComposerView {
             &palette,
             cx,
         );
+        // As wide as the bubble it replaces, and wider as its text grows, as a bubble would; a
+        // question or a copy under it needs its own room.
+        let asking = question.is_some();
+        let least = match asking || copy.is_some() {
+            true => ASKING_MIN_W,
+            false => EDIT_MIN_W,
+        };
+        let width = self.edit_width(least, window, cx);
+        // In the bubble's own padding the text stays where it was: the input keeps 10 px at its
+        // sides and 8 above and below of its own, and wraps 10 px short of its box. That box
+        // reaches past the card by as much, except when it scrolls (its bar would be outside).
+        let scrolls = self.edit_rows(width, window, cx) >= MAX_ROWS;
         let card = self.card.clone();
         let mut keys = KeyContext::default();
         keys.add(CONTEXT);
@@ -244,9 +263,14 @@ impl ComposerView {
                 }),
             )
             .relative()
-            .w_full()
+            .map(|d| match width {
+                Some(width) => d.w(width).max_w_full(),
+                None => d.w_full(),
+            })
             .min_w_0()
-            .p(px(12.))
+            .px(px(1.))
+            .pt(px(3.))
+            .pb(px(6.))
             .rounded(radius::XL2)
             .border_1()
             .map(|d| match focused {
@@ -267,48 +291,111 @@ impl ComposerView {
                     .top_0()
                     .left_0(),
             )
+            // The files at the message's corner, where its thumbnails were.
+            .children(strip.map(|strip| div().pl(px(10.)).pr(px(6.)).pt(px(8.)).child(strip)))
             .child(
                 div()
-                    .flex()
-                    .items_start()
-                    .gap(px(8.))
-                    .child(div().flex_1().min_w_0().children(strip).child(input))
-                    .child(
-                        div()
-                            .id("message-edit-actions")
-                            .flex()
-                            .flex_shrink_0()
-                            .gap(px(2.))
-                            .child(
-                                icon_button("message-edit-cancel", IconName::Close, "Cancel (Esc)")
-                                    .variant(Variant::GhostMuted)
-                                    .size(button::Size::Xs)
-                                    .disabled(sending)
-                                    .on_click(cx.listener(|this, _, _, cx| this.cancel_edit(cx))),
-                            )
-                            .child(
-                                icon_button(
-                                    "message-edit-send",
-                                    IconName::CornerDownLeft,
-                                    SEND_TIP,
-                                )
+                    .id("message-edit-text")
+                    .when(!scrolls, |d| d.mr(px(-10.)))
+                    .child(input),
+            )
+            // A question has the two answers to it instead.
+            .when(!asking, |d| {
+                d.child(div().flex().justify_end().px(px(6.)).child(
+                    div()
+                        .id("message-edit-actions")
+                        .flex()
+                        .gap(px(6.))
+                        .child(
+                            Button::new("message-edit-cancel", "Cancel")
                                 .variant(Variant::GhostMuted)
                                 .size(button::Size::Xs)
+                                .disabled(sending)
+                                .tooltip("Cancel (Esc)")
+                                .on_click(cx.listener(|this, _, _, cx| this.cancel_edit(cx))),
+                        )
+                        .child(
+                            Button::new("message-edit-send", "Send")
+                                .size(button::Size::Xs)
                                 .disabled(!sendable)
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| {
-                                        this.submit(false, window, cx)
-                                    }),
-                                ),
-                            )
-                            .probe(),
-                    ),
+                                .tooltip(SEND_TIP)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.submit(false, window, cx)
+                                })),
+                        )
+                        .probe(),
+                ))
+            })
+            .children(
+                [copy, question]
+                    .into_iter()
+                    .flatten()
+                    .map(|part| div().px(px(10.)).pb(px(5.)).child(part)),
             )
-            .children(copy)
-            .children(question)
             .children(drawer)
             .probe()
             .into_any_element()
+    }
+
+    /// The editor's width: the bubble's, or its longest line's when that has grown past it (the
+    /// row holds it to a bubble's own limit). `None` before a bubble was measured.
+    fn edit_width(&self, least: f32, window: &Window, cx: &App) -> Option<Pixels> {
+        let bubble = self.bubble_width?;
+        let family = cx.theme().font_family.clone();
+        let longest = self
+            .input
+            .read(cx)
+            .value()
+            .to_string();
+        // Only its longest lines by their letters are measured: a pasted file has thousands.
+        let mut lines: Vec<&str> = longest.split('\n').collect();
+        lines.sort_unstable_by_key(|line| std::cmp::Reverse(line.len()));
+        let longest = lines
+            .into_iter()
+            .take(8)
+            .map(|line| {
+                let line = SharedString::from(line.to_string());
+                let run = TextRun {
+                    len: line.len(),
+                    font: font(family.clone()),
+                    color: gpui_kit::black(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                window
+                    .text_system()
+                    .shape_line(line, text::CHAT.size(), &[run], None)
+                    .width()
+            })
+            .fold(px(0.), Pixels::max);
+        // The bubble's padding on both sides, and one more for the caret after the last letter.
+        Some(bubble.max(longest.ceil() + px(EDIT_SIDES)).max(px(least)))
+    }
+
+    /// How many rows the text takes in an editor `width` wide, counted up to [`MAX_ROWS`].
+    fn edit_rows(&self, width: Option<Pixels>, window: &Window, cx: &App) -> usize {
+        let value = self.input.read(cx).value();
+        // Before a bubble was measured: the lines alone.
+        let Some(width) = width else {
+            return value.lines().count().min(MAX_ROWS);
+        };
+        // The row holds it to a bubble's most, whatever its longest line asks for.
+        let most = px(super::super::view::LANE * 0.8);
+        let drawn = self.card.get().map_or(most, |card| card.size.width.min(most));
+        let room = width.min(drawn) - px(EDIT_SIDES);
+        let face = font(cx.theme().font_family.clone());
+        let mut wrapper = window.text_system().line_wrapper(face, text::CHAT.size());
+        let mut rows = 0;
+        for line in value.split('\n') {
+            let line = [LineFragment::text(line)];
+            let wraps = wrapper.wrap_line(&line, room, IndentAdjustment::NoIndent);
+            rows += 1 + wraps.take(MAX_ROWS).count();
+            if rows >= MAX_ROWS {
+                break;
+            }
+        }
+        rows.min(MAX_ROWS)
     }
 
     /// The question before a send that leaves something as it is.

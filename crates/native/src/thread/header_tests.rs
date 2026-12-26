@@ -75,6 +75,7 @@ fn rig_full(
         super::header::bind(cx);
         super::branch_menu::bind(cx);
         super::python_menu::bind(cx);
+        crate::workspace::bind(cx);
     });
     let mut snapshot = fixture::snapshot();
     let backend = FixtureBackend::new(snapshot.clone());
@@ -83,6 +84,7 @@ fn rig_full(
         files: Vec::new(),
         user_row: Some(1),
         last_row: Some(2),
+        broken: false,
     });
     backend.set_history("t1", items);
     tweak(&mut snapshot, &backend);
@@ -1646,6 +1648,37 @@ mod details {
         })
     }
 
+    /// CP12.8: a refused checkout says what to do; git's own words are under "Details".
+    #[core::prelude::v1::test]
+    fn a_refused_checkout_says_what_to_do_with_gits_words_under_details() {
+        const REFUSED: &str = "error: Your local changes to the following files would be overwritten \
+             by checkout:\n    crates/a.rs\nAborting";
+        let mut rig = rig_card(LARGE, None);
+        let card = card_entity(&mut rig);
+        rig.cx
+            .update(|cx| card.update(cx, |card, cx| card.show_branch_error(REFUSED, cx)));
+        rig.settle();
+        let l = rig.layout();
+        assert!(l.get("details-branch-error-text").is_ok());
+        assert!(l.get("details-branch-error:2").is_err(), "closed at first");
+        rig.click("details-branch-error:1");
+        let l = rig.layout();
+        let mut check = l.check();
+        check
+            .inside("details-branch-error:2", "details-branch-error")
+            .inside("details-branch-error", "thread-details");
+        check.assert();
+        assert_eq!(
+            crate::thread::details::checkout_advice(REFUSED).0,
+            "Commit or stash your changes, then switch again."
+        );
+        // Athena's own sentence is shown as it is, with nothing under it.
+        assert_eq!(
+            crate::thread::details::checkout_advice("The branch x no longer exists."),
+            ("The branch x no longer exists.".to_string(), None)
+        );
+    }
+
     /// CP11.26: the card names the thread's agent (what it does and its file on hover), cut when
     /// long; a thread without one has no such row.
     #[core::prelude::v1::test]
@@ -1915,14 +1948,9 @@ mod details {
         let narrowed = main_width(&mut rig);
         assert!(narrowed < 1344., "the panel left {narrowed} px");
         assert!(!card_here(&mut rig), "no room beside the text: hidden");
-        // It leaves for good reason only: the text column is not covered, the title bar says so.
+        // The text column is not covered until the user asks for the card (CP12.8).
         let toggle = rig.layout().get("toggle-details").unwrap().clone();
-        assert!(toggle.disabled, "the toggle is disabled without room");
-        // ... and says why (its tooltip, which is also its name).
-        assert_eq!(
-            toggle.label.as_deref(),
-            Some(crate::workspace::DETAILS_NO_ROOM)
-        );
+        assert!(!toggle.disabled, "the toggle opens the card over the text");
         // The panel goes: the card is back, with no click.
         ws_call(&mut rig, |ws, cx| ws.toggle_right_panel(cx));
         assert!(main_width(&mut rig) >= 1344. && card_here(&mut rig));
@@ -1954,6 +1982,124 @@ mod details {
         rig.click("toggle-details");
         assert!(card_here(&mut rig), "shown again by the user");
         assert_eq!(rig.state(|s| s.details), None);
+    }
+
+    /// CP12.8: without room beside the text the toggle opens the card over the conversation; a
+    /// press elsewhere, `Esc` or the toggle closes it, and it goes when there is room again.
+    #[core::prelude::v1::test]
+    fn without_room_the_card_opens_over_the_conversation_and_closes() {
+        let mut rig = rig_card(MEDIUM, None);
+        let over = |rig: &mut Rig| {
+            let ws = rig.workspace.clone();
+            let over = rig.cx.update(|cx| ws.read(cx).details_over());
+            assert_eq!(rig.layout().get("thread-details").is_ok(), over);
+            over
+        };
+        assert!(!over(&mut rig));
+        // The keyboard is in the message box, as after sending a prompt.
+        rig.click("composer-input");
+        rig.click("toggle-details");
+        assert!(over(&mut rig), "opened over the conversation");
+        assert_eq!(rig.state(|s| s.details), None, "not a choice to remember");
+        let l = rig.layout();
+        let (card, main) = (l.bounds("thread-details"), l.bounds("main"));
+        let mut check = l.check();
+        check.inside("thread-details", "main");
+        check.assert();
+        assert!(((main.right() - card.right()).as_f32() - GAP).abs() < 0.5);
+        assert!(card.left().as_f32() < lane_right(&l), "over the text");
+        // A press in the card leaves it.
+        rig.click("details-context");
+        assert!(over(&mut rig));
+        // The toggle closes it, and opens it again.
+        rig.click("toggle-details");
+        assert!(!over(&mut rig));
+        rig.click("toggle-details");
+        assert!(over(&mut rig));
+        rig.press("escape");
+        assert!(!over(&mut rig), "Esc closes it");
+        // Also while a request waits, which Esc in the message box would decline.
+        rig.backend.ask(athena_core::CoreEvent::ApprovalRequested {
+            session_id: "t1".into(),
+            prompt_id: "p".into(),
+            command: "rm -r build".into(),
+            description: "recursive delete".into(),
+            choices: vec!["once", "deny"],
+            asker: None,
+        });
+        rig.settle();
+        // Past the first moments of the request, whose keys answer nothing.
+        rig.cx.background_executor().advance_clock(std::time::Duration::from_secs(5));
+        rig.click("composer-input");
+        ws_call(&mut rig, |ws, cx| ws.toggle_details(cx));
+        assert!(over(&mut rig));
+        rig.press("escape");
+        assert!(!over(&mut rig), "Esc closes the card first");
+        assert!(rig.layout().get("approval-command").is_ok(), "and declines nothing");
+        rig.press("escape");
+        rig.settle();
+        assert!(rig.layout().get("approval-command").is_err(), "the next one does");
+        rig.click("toggle-details");
+        // A press elsewhere (the message box).
+        rig.click("composer-input");
+        assert!(!over(&mut rig), "a press elsewhere closes it");
+        // A wider window shows it beside the text; narrow again, it is closed.
+        rig.click("toggle-details");
+        resize(&mut rig, LARGE);
+        assert!(details_shown(&mut rig));
+        let ws = rig.workspace.clone();
+        assert!(!rig.cx.update(|cx| ws.read(cx).details_over()));
+        resize(&mut rig, MEDIUM);
+        assert!(!over(&mut rig));
+    }
+
+    /// CP12.8: a thread being opened leaves the page that was drawn until its history is read;
+    /// one that takes long shows its page, which says it is loading.
+    #[core::prelude::v1::test]
+    fn the_old_thread_stays_until_the_new_one_can_be_drawn() {
+        let mut rig = rig_card(LARGE, None);
+        let shown = |rig: &mut Rig| {
+            let ws = rig.workspace.clone();
+            rig.cx.update(|cx| {
+                let view = ws.read(cx).thread_view().cloned().unwrap();
+                view.read(cx).model().read(cx).session().to_string()
+            })
+        };
+        let app = rig.app.clone();
+        assert_eq!(shown(&mut rig), "t1");
+        // Opened, and its history not read yet.
+        rig.cx.update(|cx| app.update(cx, |m, cx| m.open("t2", cx)));
+        draw(&mut rig.cx, rig.window);
+        assert_eq!(shown(&mut rig), "t1");
+        let l = layout(&mut rig.cx, rig.window);
+        l.get("thread-slot").expect("the old thread is drawn");
+        l.get("thread-details").expect("with its card");
+        // What is typed or sent meanwhile is for the thread that was picked.
+        let ws = rig.workspace.clone();
+        let writes_to = rig.cx.update(|cx| {
+            let view = ws.read(cx).composer_view().cloned().unwrap();
+            format!("{:?}", view.read(cx).model().read(cx).target())
+        });
+        assert!(writes_to.contains("t2"), "{writes_to}");
+        rig.settle();
+        assert_eq!(shown(&mut rig), "t2");
+        assert!(rig.layout().get("thread-loading").is_err());
+        // One that takes long: the page changes and says so.
+        rig.cx.update(|cx| app.update(cx, |m, cx| m.open("t1", cx)));
+        let ws = rig.workspace.clone();
+        rig.cx
+            .update_window(rig.window, |_, window, cx| {
+                ws.update(cx, |ws, cx| ws.stop_holding(window, cx))
+            })
+            .unwrap();
+        draw(&mut rig.cx, rig.window);
+        assert_eq!(shown(&mut rig), "t1");
+        layout(&mut rig.cx, rig.window)
+            .check()
+            .inside("thread-loading-text", "thread-slot")
+            .assert();
+        rig.settle();
+        assert!(rig.layout().get("thread-loading").is_err());
     }
 
     /// 280 px wide, 12 px from the thread area's top and right edges, over the timeline.
@@ -2065,12 +2211,11 @@ mod details {
         assert!(keymap::shortcut_label(keymap::find("details.toggle").unwrap()).is_none());
         ws_call(&mut rig, |ws, cx| ws.toggle_details(cx));
         assert!(rig.layout().get("thread-details").is_err());
-        // Without room the toggle does nothing: the card is never forced over the text.
+        // Without room the command opens it over the conversation and keeps no choice.
         let mut medium = rig_card(MEDIUM, None);
         assert!(medium.layout().get("thread-details").is_err());
-        assert!(medium.layout().get("toggle-details").unwrap().disabled);
         ws_call(&mut medium, |ws, cx| ws.toggle_details(cx));
-        assert!(medium.layout().get("thread-details").is_err());
+        assert!(medium.layout().get("thread-details").is_ok());
         assert_eq!(medium.state(|s| s.details), None);
         // No thread, no toggle.
         let app = rig.app.clone();
@@ -2536,10 +2681,12 @@ mod details {
             .inside("details-branch", "thread-details")
             .inside("details-sync", "details-branch")
             .inside("details-counts", "details-changes")
-            .inside("details-changes-base", "details-changes")
-            .inside("context-numbers", "details-context")
-            .no_overflow("details-changes-base");
+            .inside("context-numbers", "details-context");
         check.assert();
+        // With counts this large "Uncommitted" is not cut: it goes to a line under the title's
+        // one, which is not drawn (CP12.8).
+        let base = l.bounds("details-changes-base");
+        assert!(base.top() >= l.bounds("details-changes-title").bottom(), "{base:?}");
         assert!((l.bounds("thread-details").size.width.as_f32() - WIDTH).abs() < 0.5);
     }
 
@@ -3223,6 +3370,11 @@ mod details {
             python_label(&mut rig),
             "Python environment Suggested: Python 3.12.7 (athena; uv)"
         );
+        // Name and version first; the rest is the tooltip's.
+        assert_eq!(
+            rig.layout().get("details-python-name").unwrap().text.as_deref(),
+            Some("Python 3.12.7 \u{b7} suggested")
+        );
         rig.click("details-python");
         let menu = python_menu_of(&mut rig).unwrap();
         assert_eq!(rig.cx.update(|cx| menu.read(cx).highlight()), 0, "at the suggested one");
@@ -3316,5 +3468,13 @@ mod details {
         check.inside("details-python-warning", "thread-details");
         check.assert();
         assert!(l.bounds("details-python-warning").top() >= l.bounds("details-python").bottom());
+        // What to do in a sentence; what the shell said is under "Details".
+        assert!(l.get("details-python-warning/details-python-warning:2").is_err());
+        rig.click("details-python-warning:1");
+        let l = rig.layout();
+        l.get("details-python-warning:2").expect("the shell's own words");
+        let mut check = l.check();
+        check.inside("details-python-warning:2", "details-python-warning");
+        check.assert();
     }
 }

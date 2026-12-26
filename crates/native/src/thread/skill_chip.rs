@@ -14,7 +14,6 @@
 //! name in the accent ink, medium weight, no fill, in the composer and in the sent message). The
 //! "Skill loaded" line is this app's own: t3code shows no such line.
 
-use crate::design::tokens::TextWeight as _;
 use std::ops::Range;
 
 use gpui_kit::{
@@ -200,13 +199,15 @@ pub fn loaded_id(key: u64, i: usize) -> usize {
 
 /// The compact line "Skill loaded: name" (CP11.12): the skills whose text just came into the
 /// conversation, the skill icon on the conversation's edge and each name a button that opens it.
-/// Long lists wrap under the title.
+/// Long lists wrap under the title. A quiet line, in the muted colour, lit while the pointer is
+/// on it (CP12.8).
 pub fn loaded_line(key: u64, names: &[SharedString], cx: &App) -> Stateful<Div> {
     let palette = cx.design_theme().palette;
     let row = key;
     let key = key as usize;
     let ink = palette.info_foreground.hsla();
     let muted = palette.muted_foreground.hsla();
+    let lit = palette.foreground.hsla();
     let line = text::SM.line_height();
     let title = loaded_title(names.len());
     let last = names.len().saturating_sub(1);
@@ -223,8 +224,8 @@ pub fn loaded_line(key: u64, names: &[SharedString], cx: &App) -> Stateful<Div> 
             // As a sent message's chip: the fill is the name's own, and a comma stands clear of it.
             .px(px(1.))
             .rounded(radius::SM)
-            .text_color(ink)
-            .weight_medium()
+            .group_hover("loaded", move |s| s.text_color(ink))
+            .focus_visible(move |s| s.text_color(ink))
             .hover(move |s| s.bg(ink.opacity(0.12)))
             .on_click(move |_, window, cx| {
                 window.dispatch_action(
@@ -246,11 +247,13 @@ pub fn loaded_line(key: u64, names: &[SharedString], cx: &App) -> Stateful<Div> 
     });
     div()
         .id(("loaded", key))
+        .group("loaded")
         .flex()
         .gap(px(ICON_GAP))
         .text_size(text::SM.size())
         .line_height(line)
         .text_color(muted)
+        .hover(move |s| s.text_color(lit))
         .child(
             div()
                 .id(("loaded-icon", key))

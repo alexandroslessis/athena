@@ -93,11 +93,18 @@ pub enum Status {
     Failed,
 }
 
-/// Text shown as lines: kept raw, parsed into styled lines when the card is opened.
+/// Text shown as lines: kept raw, parsed into styled lines when the card is opened. Empty lines
+/// at the end are not shown (CP12.8).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Output {
     pub raw: Arc<str>,
     lines: Option<Arc<Vec<ansi::Line>>>,
+    /// The lines of a file read or a search begin with their number (`12|text`): shown in a
+    /// gutter, so they are not part of the text (nor of what is copied).
+    numbered: bool,
+    /// Copied with the numbers: a search's say where its matches are.
+    numbers_copied: bool,
+    numbers: Option<Arc<Vec<Option<u32>>>>,
 }
 
 /// The most text a card keeps (a result is already limited by its tool; this bounds a hostile
@@ -122,6 +129,25 @@ impl Output {
         Self {
             raw: raw.into(),
             lines: None,
+            numbered: false,
+            numbers_copied: false,
+            numbers: None,
+        }
+    }
+
+    /// [`Self::new`] for text whose lines carry their numbers.
+    pub fn numbered(raw: &str) -> Self {
+        Self {
+            numbered: true,
+            ..Self::new(raw)
+        }
+    }
+
+    /// [`Self::numbered`] for a search's matches, which are copied with their numbers.
+    pub fn matches(raw: &str) -> Self {
+        Self {
+            numbers_copied: true,
+            ..Self::numbered(raw)
         }
     }
 
@@ -133,8 +159,33 @@ impl Output {
     /// while it is open).
     pub fn ensure(&mut self) {
         if self.lines.is_none() {
-            self.lines = Some(Arc::new(ansi::parse(&self.raw)));
+            let (lines, numbers) = self.parsed();
+            self.lines = Some(Arc::new(lines));
+            self.numbers = self.numbered.then(|| Arc::new(numbers));
         }
+    }
+
+    /// The lines to show, and the numbers taken off them.
+    fn parsed(&self) -> (Vec<ansi::Line>, Vec<Option<u32>>) {
+        let mut lines = ansi::parse(&self.raw);
+        let numbers: Vec<Option<u32>> = match self.numbered {
+            true => lines.iter_mut().map(take_number).collect(),
+            false => Vec::new(),
+        };
+        // A numbered line stays, also when it is empty: it is a line of the file.
+        while lines.last().is_some_and(|l| l.text.trim().is_empty())
+            && numbers.get(lines.len() - 1).is_none_or(Option::is_none)
+        {
+            lines.pop();
+        }
+        let mut numbers = numbers;
+        numbers.truncate(lines.len());
+        (lines, numbers)
+    }
+
+    /// The number of each line, once [`Self::ensure`] ran, for numbered text.
+    pub fn numbers(&self) -> Option<&Arc<Vec<Option<u32>>>> {
+        self.numbers.as_ref()
     }
 
     /// The parsed lines, once [`Self::ensure`] ran.
@@ -144,16 +195,19 @@ impl Output {
 
     /// The whole text without its colours and escapes, for the clipboard.
     pub fn plain(&self) -> String {
-        let join = |lines: &[ansi::Line]| {
-            lines
-                .iter()
-                .map(|l| l.text.as_str())
-                .collect::<Vec<_>>()
-                .join("\n")
+        let join = |lines: &[ansi::Line], numbers: &[Option<u32>]| {
+            let line = |(ix, line): (usize, &ansi::Line)| match numbers.get(ix) {
+                Some(Some(number)) if self.numbers_copied => format!("{number}|{}", line.text),
+                _ => line.text.clone(),
+            };
+            lines.iter().enumerate().map(line).collect::<Vec<_>>().join("\n")
         };
         match &self.lines {
-            Some(lines) => join(lines),
-            None => join(&ansi::parse(&self.raw)),
+            Some(lines) => join(lines, self.numbers.as_ref().map_or(&[], |n| n.as_slice())),
+            None => {
+                let (lines, numbers) = self.parsed();
+                join(&lines, &numbers)
+            }
         }
     }
 
@@ -161,8 +215,24 @@ impl Output {
     pub fn line_count(&self) -> usize {
         self.lines
             .as_ref()
-            .map_or_else(|| self.raw.lines().count(), |l| l.len())
+            .map_or_else(|| self.raw.trim_end().lines().count(), |l| l.len())
     }
+}
+
+/// Takes `12|` off the start of a line, giving the number.
+fn take_number(line: &mut ansi::Line) -> Option<u32> {
+    let (digits, _) = line.text.split_once('|')?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let number = digits.parse().ok()?;
+    let cut = digits.len() + 1;
+    line.text.drain(..cut);
+    line.spans.retain_mut(|span| {
+        span.range = span.range.start.saturating_sub(cut)..span.range.end.saturating_sub(cut);
+        !span.range.is_empty()
+    });
+    Some(number)
 }
 
 /// The subtitle of a stored call that has no result.
@@ -202,6 +272,39 @@ pub struct SubTool {
     pub name: String,
     pub preview: String,
     pub failed: bool,
+}
+
+impl SubTool {
+    /// What the tool did, in words: all there is of a subagent from before the logs.
+    pub fn words(&self) -> String {
+        let words = match self.name.as_str() {
+            "terminal" => "Ran a command",
+            "run_script" => "Ran a script",
+            "process_manage" => "Checked a command",
+            "read_file" => "Read a file",
+            "search_files" => "Searched the files",
+            "patch" => "Edited a file",
+            "write_file" => "Wrote a file",
+            "web_search" => "Searched the web",
+            "web_extract" => "Fetched a page",
+            "session_search" => "Searched past threads",
+            "delegate_task" => "Delegated a task",
+            "memory" => "Used memory",
+            "skill_view" => "Read a skill",
+            "skill_manage" => "Changed a skill",
+            // Another server's or a plugin's: its own name.
+            other => return other.to_string(),
+        };
+        words.to_string()
+    }
+
+    /// Its words and what they were about, as the line reads.
+    pub fn line(&self) -> String {
+        match self.preview.is_empty() {
+            true => self.words(),
+            false => format!("{}  {}", self.words(), self.preview),
+        }
+    }
 }
 
 /// One task of a `delegate_task` call: what its subagent's line says (what the subagent did, step
@@ -393,14 +496,48 @@ pub fn capped(text: &str) -> String {
 }
 
 /// What a command card copies (its copy button, and Copy all): the command, and its whole output
-/// as plain text (the list clips long lines and scrolls; this is all of it).
-pub fn command_text(command: &str, output: &Output) -> String {
+/// as plain text (the list clips long lines and scrolls; this is all of it). A shell's command
+/// (`shell`) has its `$` before it, as on screen.
+pub fn command_text(command: &str, output: &Output, shell: bool) -> String {
     let body = output.plain();
     if body.trim().is_empty() {
         command.to_string()
-    } else {
+    } else if shell {
         format!("$ {command}\n{body}")
+    } else {
+        format!("{command}\n{body}")
     }
+}
+
+/// A command's folder as its card names it: `None` when it is the thread's (or none was given);
+/// inside the thread's folder, the part after it.
+pub fn shown_folder(cwd: &str, thread: Option<&str>) -> Option<String> {
+    let cwd = cwd.trim().trim_end_matches(['/', '\\']);
+    if cwd.is_empty() || cwd == "." {
+        return None;
+    }
+    let slash = ['/', '\\'];
+    let thread = thread.map_or("", |t| t.trim().trim_end_matches(slash));
+    if thread.is_empty() {
+        return Some(cwd.to_string());
+    }
+    // Name by name: lower case can have other lengths than the text it is of.
+    let mut rest = cwd;
+    for (n, name) in thread.split(slash).enumerate() {
+        if n > 0 {
+            match rest.strip_prefix(slash) {
+                Some(after) => rest = after,
+                None => return Some(cwd.to_string()),
+            }
+        }
+        let end = rest.find(slash).unwrap_or(rest.len());
+        if rest[..end].to_lowercase() != name.to_lowercase() {
+            return Some(cwd.to_string());
+        }
+        rest = &rest[end..];
+    }
+    let rest = rest.trim_start_matches(slash);
+    (!rest.is_empty()).then(|| rest.to_string())
 }
 
 fn str_of<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
@@ -553,6 +690,32 @@ impl ToolCard {
         self.status == Status::Failed && self.subtitle == NO_RESULT
     }
 
+    /// Whether the command is a shell's, shown after a `$` (a Python or PowerShell script is
+    /// not).
+    pub fn shell(&self) -> bool {
+        self.name != "run_script" || str_of(&self.args, "language") == Some("bash")
+    }
+
+    /// What the row of an opened command says: the command itself is in the card, once. `None`
+    /// for another card, whose row says the same open and closed.
+    pub fn open_title(&self) -> Option<String> {
+        if self.kind != ToolKind::Command || self.name == "process_manage" {
+            return None;
+        }
+        let verb = match self.status == Status::Running || self.process_running() {
+            true => "Running",
+            false => "Ran",
+        };
+        let what = match (self.name.as_str(), str_of(&self.args, "language")) {
+            ("run_script", Some("python")) => "a Python script",
+            ("run_script", Some("powershell")) => "a PowerShell script",
+            ("run_script", Some("bash")) => "a Bash script",
+            ("run_script", _) => "a script",
+            _ => "a command",
+        };
+        Some(format!("{verb} {what}"))
+    }
+
     /// Whether the card has something to open.
     pub fn expandable(&self) -> bool {
         if self.call.is_some() {
@@ -585,7 +748,7 @@ impl ToolCard {
             // Not the folder and the notes: pasted after the output they read as part of it.
             Detail::Command {
                 command, output, ..
-            } => parts.push(command_text(command, output)),
+            } => parts.push(command_text(command, output, self.shell())),
             Detail::Edit { path, diff, .. } => {
                 parts.push(path.clone());
                 parts.push(diff.plain());
@@ -594,11 +757,7 @@ impl ToolCard {
             Detail::Delegate(tasks) => {
                 for task in tasks {
                     parts.push(task.goal.trim().to_string());
-                    parts.extend(
-                        task.tools
-                            .iter()
-                            .map(|t| format!("{}  {}", t.name, t.preview)),
-                    );
+                    parts.extend(task.tools.iter().map(SubTool::line));
                     parts.push(task.summary.clone());
                 }
             }
@@ -1233,7 +1392,7 @@ impl ToolCard {
                 }
             }
         }
-        self.detail = Detail::Text(Output::new(&text));
+        self.detail = Detail::Text(Output::numbered(&text));
     }
 
     fn finish_search(&mut self, json: Option<&Value>) {
@@ -1288,7 +1447,7 @@ impl ToolCard {
                 text = pretty_result(json, "");
             }
         }
-        self.detail = Detail::Text(Output::new(&text));
+        self.detail = Detail::Text(Output::matches(&text));
     }
 
     fn finish_web(&mut self, json: Option<&Value>) {
@@ -1854,6 +2013,82 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[1].text, "FAILED");
         assert_eq!(lines[1].spans.len(), 1);
+    }
+
+    #[test]
+    fn a_reads_line_numbers_are_a_column_of_their_own_and_no_empty_lines_end_an_output() {
+        let mut read = Output::numbered("9|# Notes\n10|\n11|a|b\n\n\n");
+        read.ensure();
+        let texts: Vec<&str> = read.lines().unwrap().iter().map(|l| l.text.as_str()).collect();
+        // The file's own empty line stays; the ones after the text do not.
+        assert_eq!(texts, ["# Notes", "", "a|b"]);
+        assert_eq!(**read.numbers().unwrap(), [Some(9), Some(10), Some(11)]);
+        assert_eq!(read.plain(), "# Notes\n\na|b");
+        // A search's numbers say where its matches are: copied, opened or not.
+        let mut found = Output::matches("src/a.rs\n12|fn main()\n");
+        assert_eq!(found.plain(), "src/a.rs\n12|fn main()");
+        found.ensure();
+        assert_eq!(found.lines().unwrap()[1].text, "fn main()");
+        assert_eq!(found.plain(), "src/a.rs\n12|fn main()");
+
+        let mut page = Output::new("url\ntext\n\n  \n\n");
+        assert_eq!(page.line_count(), 2);
+        page.ensure();
+        assert_eq!(page.lines().unwrap().len(), 2);
+        assert_eq!(page.numbers(), None);
+        // Only a read's and a search's lines are numbered.
+        assert_eq!(Output::new("1|x").plain(), "1|x");
+    }
+
+    #[test]
+    fn a_commands_folder_is_named_only_when_it_is_not_the_threads() {
+        let thread = Some("C:\\work\\athena");
+        for same in ["C:\\work\\athena", "c:/work/athena/", "", "."] {
+            assert_eq!(shown_folder(same, thread), None, "{same}");
+        }
+        assert_eq!(
+            shown_folder("C:/work/athena/crates/core", thread).as_deref(),
+            Some("crates/core")
+        );
+        assert_eq!(
+            shown_folder("C:\\work\\athena-n12", thread).as_deref(),
+            Some("C:\\work\\athena-n12")
+        );
+        assert_eq!(shown_folder("C:/p", None).as_deref(), Some("C:/p"));
+        assert_eq!(shown_folder("C:/work", thread).as_deref(), Some("C:/work"));
+        // "\u{130}" is two characters in lower case.
+        assert_eq!(
+            shown_folder("C:/\u{130}/src", Some("C:/\u{130}")).as_deref(),
+            Some("src")
+        );
+    }
+
+    #[test]
+    fn only_a_shells_command_has_a_dollar_and_an_open_row_does_not_repeat_it() {
+        let python = done(
+            "run_script",
+            json!({"language": "python", "code": "print(1)"}),
+            json!({"output": "1", "exit_code": 0}),
+        );
+        assert!(!python.shell());
+        assert_eq!(python.open_title().as_deref(), Some("Ran a Python script"));
+        assert_eq!(command_text("print(1)", &Output::new("1"), false), "print(1)\n1");
+        assert!(python.plain_text().starts_with("print(1)\n"));
+
+        let shell = done(
+            "terminal",
+            json!({"command": "ls"}),
+            json!({"output": "a", "exit_code": 0}),
+        );
+        assert!(shell.shell());
+        assert_eq!(shell.open_title().as_deref(), Some("Ran a command"));
+        assert!(shell.plain_text().starts_with("$ ls\n"));
+        let running = ToolCard::started("terminal", &json!({"command": "ls"}));
+        assert_eq!(running.open_title().as_deref(), Some("Running a command"));
+        assert_eq!(
+            ToolCard::started("read_file", &json!({"path": "a"})).open_title(),
+            None
+        );
     }
 
     #[test]

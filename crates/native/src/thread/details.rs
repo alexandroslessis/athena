@@ -37,8 +37,10 @@
 //!   in" outside a repository), shown when the thread's root looks like a Python project
 //!   (`athena_core::python_env::is_python_project`): the active environment's name (one the user
 //!   picked, or added for this project); with none, the first one found in muted text as
-//!   "Suggested: …" (not active: nothing of it runs until it is picked), or "No virtual
-//!   environment"; a split row that opens [`super::python_menu`]. A pick applies to the agent's
+//!   "… · suggested" (not active: nothing of it runs until it is picked), or "No virtual
+//!   environment". The row says the name and version ([`short_python_name`]); the rest of the
+//!   name and the interpreter's path are in its tooltip. A split row that opens
+//!   [`super::python_menu`]. A pick applies to the agent's
 //!   shell before its next command (also during a turn: it does not touch the files). When the agent's shell could not activate it, a warning line under
 //!   the row gives the shell's message.
 //! - **Agent** (CP11.26), when the thread has one: "Agent: name", with what it does and the file it
@@ -118,6 +120,7 @@ use crate::design::{
     MiddleTruncate, Palette, Panel, ToastSpec, button::{self, Variant}, toast,
     tokens::{radius, text},
 };
+use crate::design::details::details_toggle;
 use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::model::AppModel;
@@ -168,9 +171,91 @@ const PYTHON_SPLIT: SplitIds = SplitIds {
 pub const NO_PYTHON: &str = "No virtual environment";
 /// The Python row's tooltip (Zed's status bar button's).
 pub const PYTHON_TIP: &str = "Select Virtual Environment";
-/// The row's words for a found environment nothing is picked over (it is not active).
-pub const PYTHON_SUGGESTED: &str = "Suggested: ";
+/// What the row says after a found environment nothing is picked over (it is not active).
+pub const PYTHON_SUGGESTED: &str = " \u{b7} suggested";
 const PYTHON_SUGGESTED_TIP: &str = "Not active: pick it to use it in the agent's shell";
+/// The warning under the Python row; what the shell said is under its "Details".
+pub const PYTHON_NOT_ACTIVE: &str =
+    "The agent's shell could not activate this environment. Pick it again, or another one.";
+
+/// What to do about a checkout git refused, and git's own words to show with it. A sentence of
+/// Athena's own ("The branch x no longer exists.") is shown as it is.
+pub fn checkout_advice(why: &str) -> (String, Option<String>) {
+    let why = why.trim();
+    let lower = why.to_lowercase();
+    if !why.contains('\n') && !lower.starts_with("error:") && !lower.starts_with("fatal:") {
+        return (why.to_string(), None);
+    }
+    let has = |words: &str| lower.contains(words);
+    let says = if has("would be overwritten") || has("commit your changes or stash") {
+        "Commit or stash your changes, then switch again."
+    } else if has("already checked out") || has("used by worktree") {
+        "That branch is open in another worktree. Pick another branch."
+    } else if has("already exists") {
+        "A branch with that name already exists. Choose another name."
+    } else if has("index.lock") {
+        "Another git command is running here. Wait for it to end, then try again."
+    } else if has("resolve your current index") || has("unmerged") {
+        "Finish or abort the merge, then switch again."
+    } else {
+        "Git did not switch branches. Fix what it says under Details, then try again."
+    };
+    (says.to_string(), Some(why.to_string()))
+}
+
+/// A sentence about an error and, under its "Details", the error as it came.
+fn advised(
+    id: &'static str,
+    says: impl IntoElement,
+    raw: Option<String>,
+    open: bool,
+    palette: &Palette,
+    toggle: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let raw = raw.filter(|raw| !raw.trim().is_empty());
+    div()
+        .id((id, 0usize))
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(2.))
+        .text_size(text::XS.size())
+        .line_height(text::XS.line_height())
+        .child(says)
+        .when_some(raw, |d, raw| {
+            d.child(
+                details_toggle((id, 1usize), open, palette)
+                    .on_click(toggle)
+                    .probe(),
+            )
+            .when(open, |d| {
+                d.child(
+                    div()
+                        .id((id, 2usize))
+                        .w_full()
+                        .min_w_0()
+                        .max_h(px(ERROR_HEIGHT))
+                        .overflow_y_scroll()
+                        .text_color(palette.muted_foreground.hsla())
+                        .child(SharedString::from(raw))
+                        // It has lines: not `probe_text`, which shapes one.
+                        .probe(),
+                )
+            })
+        })
+        .into_any_element()
+}
+
+/// The name and the version of a found environment's name (`Python 3.12.7 (athena; uv)` is
+/// `Python 3.12.7`), which is what fits the row; a name the user gave is whole.
+pub fn short_python_name(name: &str) -> &str {
+    match name.split_once(" (") {
+        Some((head, _)) if head.starts_with("Python") && name.ends_with(')') => head,
+        _ => name,
+    }
+}
 /// The most a refused checkout's message takes before it scrolls.
 const ERROR_HEIGHT: f32 = 120.;
 /// How faint the git rows are while their state is read again (CP10.8).
@@ -261,8 +346,11 @@ pub struct ThreadDetails {
     branch_subscription: Option<Subscription>,
     /// A checkout is running: the branch it goes to.
     switching: Option<String>,
-    /// Why the last checkout did not happen.
+    /// Why the last checkout did not happen, and whether git's own words about it are shown.
     branch_error: Option<String>,
+    branch_why_open: bool,
+    /// The same for the warning under the Python row.
+    python_why_open: bool,
     /// The Python row (`None` until read: hidden).
     python: Option<PythonRow>,
     /// The Python environment list, while it is open.
@@ -321,6 +409,8 @@ impl ThreadDetails {
             branch_subscription: None,
             switching: None,
             branch_error: None,
+            branch_why_open: false,
+            python_why_open: false,
             python: None,
             python_menu: None,
             python_subscription: None,
@@ -389,6 +479,11 @@ impl ThreadDetails {
             });
         })
         .detach();
+    }
+
+    /// One of the card's menus or lists is open (it may reach past the card).
+    pub fn has_menu(&self) -> bool {
+        self.menu_open || self.branch_menu.is_some() || self.python_menu.is_some()
     }
 
     /// Opens or closes the Python environment list.
@@ -462,6 +557,7 @@ impl ThreadDetails {
     /// Shows `why` as a refused checkout's message (the gallery).
     pub fn show_branch_error(&mut self, why: &str, cx: &mut Context<Self>) {
         self.branch_error = Some(why.to_string());
+        self.branch_why_open = false;
         cx.notify();
     }
 
@@ -528,7 +624,10 @@ impl ThreadDetails {
                 this.switching = None;
                 match made {
                     Ok(()) => this.thread.update(cx, |thread, cx| thread.checkout_changed(cx)),
-                    Err(why) => this.branch_error = Some(why),
+                    Err(why) => {
+                        this.branch_error = Some(why);
+                        this.branch_why_open = false;
+                    }
                 }
                 cx.notify();
             });
@@ -1250,7 +1349,7 @@ impl ThreadDetails {
     }
 
     /// Why the last checkout did not happen, under the branch row, until dismissed or the list is
-    /// opened again.
+    /// opened again: what to do in a sentence, git's own words under "Details" (CP12.8).
     fn branch_error_row(
         &self,
         why: &str,
@@ -1258,7 +1357,28 @@ impl ThreadDetails {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let this = cx.entity();
-        let why = SharedString::from(why.to_string());
+        let toggled = cx.entity();
+        let (says, raw) = checkout_advice(why);
+        let open = self.branch_why_open;
+        let words = div()
+            .id("details-branch-error-text")
+            .min_w_0()
+            .text_color(palette.error_foreground.hsla())
+            .child(says)
+            .probe();
+        let words = advised(
+            "details-branch-error",
+            words,
+            raw,
+            open,
+            palette,
+            move |_, _, cx| {
+                toggled.update(cx, |this, cx| {
+                    this.branch_why_open = !this.branch_why_open;
+                    cx.notify();
+                });
+            },
+        );
         div()
             .id("details-branch-error")
             .flex()
@@ -1266,20 +1386,7 @@ impl ThreadDetails {
             .gap(px(6.))
             .px(px(10.))
             .py(px(4.))
-            .child(
-                div()
-                    .id("details-branch-error-text")
-                    .flex_1()
-                    .min_w_0()
-                    .max_h(px(ERROR_HEIGHT))
-                    .overflow_y_scroll()
-                    .text_size(text::XS.size())
-                    .line_height(text::XS.line_height())
-                    .text_color(palette.error_foreground.hsla())
-                    .child(why)
-                    // Git's message has lines: not `probe_text`, which shapes one.
-                    .probe(),
-            )
+            .child(words)
             .child(
                 crate::design::Button::icon_only("details-branch-error-close", IconName::Close)
                     .variant(crate::design::button::Variant::GhostMuted)
@@ -1301,17 +1408,23 @@ impl ThreadDetails {
         let Some(row) = self.python.clone().filter(|row| row.visible) else {
             return Vec::new();
         };
-        let label = match (&row.active, &row.suggested) {
-            (Some(active), _) => active.name.clone(),
-            (None, Some(suggested)) => format!("{PYTHON_SUGGESTED}{}", suggested.name),
-            (None, None) => NO_PYTHON.to_string(),
+        let (label, spoken) = match (&row.active, &row.suggested) {
+            (Some(active), _) => (
+                short_python_name(&active.name).to_string(),
+                active.name.clone(),
+            ),
+            (None, Some(suggested)) => (
+                format!("{}{PYTHON_SUGGESTED}", short_python_name(&suggested.name)),
+                format!("Suggested: {}", suggested.name),
+            ),
+            (None, None) => (NO_PYTHON.to_string(), NO_PYTHON.to_string()),
         };
         let lit = self.python_menu.is_some();
         let fill = hover_fill(cx);
         let part = row_frame("details-python", palette)
             .control(
                 gpui_kit::Role::Button,
-                format!("Python environment {label}"),
+                format!("Python environment {spoken}"),
                 palette.ring.hsla(),
             )
             .flex_1()
@@ -1322,16 +1435,19 @@ impl ThreadDetails {
                 d.text_color(palette.muted_foreground.hsla())
             })
             .tip(tip(match (&row.active, &row.suggested) {
-                (Some(active), _) => format!("{PYTHON_TIP}\n{}", active.path),
-                (None, Some(suggested)) => {
-                    format!("{PYTHON_SUGGESTED_TIP}\n{}", suggested.path)
+                (Some(active), _) => {
+                    format!("{PYTHON_TIP}\n{}\n{}", active.name, active.path)
                 }
+                (None, Some(suggested)) => format!(
+                    "{PYTHON_SUGGESTED_TIP}\n{}\n{}",
+                    suggested.name, suggested.path
+                ),
                 (None, None) => PYTHON_TIP.to_string(),
             }))
             .child(icons::python_logo(16., palette.muted_foreground.hsla()))
             .child(
-                // Cut at its end: the name and the version say which it is (CP12.7: cut in the
-                // middle, a suggestion read "Suggested: P…  7 (athena; uv)" in the heavier text).
+                // Name and version first, the rest in the tooltip (CP12.8); a longer name of the
+                // user's is cut at its end.
                 div()
                     .id("details-python-name")
                     .flex_1()
@@ -1360,17 +1476,32 @@ impl ThreadDetails {
             .into_any_element(),
         ];
         if let Some(why) = row.warning {
-            let words = format!("Not active in the agent's shell: {why}");
+            let this = cx.entity();
+            let says = div()
+                .id("details-python-warning-text")
+                .min_w_0()
+                .text_color(palette.warning_foreground.hsla())
+                .child(PYTHON_NOT_ACTIVE)
+                .probe();
+            let words = advised(
+                "details-python-warning",
+                says,
+                Some(why),
+                self.python_why_open,
+                palette,
+                move |_, _, cx| {
+                    this.update(cx, |this, cx| {
+                        this.python_why_open = !this.python_why_open;
+                        cx.notify();
+                    });
+                },
+            );
             rows.push(
                 div()
                     .id("details-python-warning")
+                    .flex()
                     .px(px(10.))
                     .py(px(4.))
-                    .max_h(px(ERROR_HEIGHT))
-                    .overflow_y_scroll()
-                    .text_size(text::XS.size())
-                    .line_height(text::XS.line_height())
-                    .text_color(palette.warning_foreground.hsla())
                     .child(words)
                     .probe()
                     .into_any_element(),
@@ -1496,12 +1627,16 @@ impl ThreadDetails {
                     .min_w_0()
                     .items_baseline()
                     .gap(px(6.))
+                    // One line: with large counts beside it the second word does not fit, and
+                    // goes to a line that is not drawn rather than being cut (CP12.8).
+                    .flex_wrap()
+                    .h(text::SM.line_height())
+                    .overflow_hidden()
                     .child(div().flex_shrink_0().child("Changes"))
                     .child(
                         div()
                             .id("details-changes-base")
-                            .min_w_0()
-                            .truncate()
+                            .flex_shrink_0()
                             .font_weight(FontWeight::NORMAL)
                             .text_color(palette.muted_foreground.hsla())
                             .child(ChangesRow::LABEL)

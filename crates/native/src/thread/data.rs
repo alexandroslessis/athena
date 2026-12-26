@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use athena_core::transcript::{Entry, Speaker};
+use athena_core::transcript::{Entry, INTERRUPTED_CALL, Speaker};
 use athena_tools::background_results::FinishedJob;
 use serde_json::Value;
 
@@ -88,6 +88,8 @@ pub enum HistoryItem {
         files: Vec<ChangedFile>,
         user_row: Option<usize>,
         last_row: Option<usize>,
+        /// The turn failed or was stopped.
+        broken: bool,
     },
     /// A failed turn's boundary ("Your request was not processed...").
     Failed { text: String },
@@ -147,17 +149,20 @@ pub fn items_from_entries(
         woken: bool,
         last_row: Option<usize>,
         edits: Vec<ToolCard>,
+        /// It failed, or Stop cut a tool call short (the only trace of a stop the store keeps).
+        broken: bool,
     }
     fn close(turn: Turn, items: &mut Vec<HistoryItem>) {
         let files = changed_files(&turn.edits);
-        // A turn that answered or changed files has a footer, as every live turn does (its
-        // Branch; Retry is the newest turn's only, `ThreadModel::retry`).
+        // A turn that answered, changed files, failed or was stopped has a footer, as every
+        // live turn does (its Branch; Retry is the newest turn's only, `ThreadModel::retry`).
         let started = turn.user_row.is_some() || turn.woken;
-        if started && (!files.is_empty() || turn.last_row.is_some()) {
+        if started && (!files.is_empty() || turn.last_row.is_some() || turn.broken) {
             items.push(HistoryItem::TurnFooter {
                 files,
                 user_row: turn.user_row,
                 last_row: turn.last_row,
+                broken: turn.broken,
             });
         }
     }
@@ -166,6 +171,7 @@ pub fn items_from_entries(
     for entry in entries {
         match entry {
             Entry::Tool(tool) => {
+                turn.broken |= tool.result.as_deref() == Some(INTERRUPTED_CALL);
                 if ToolKind::of(&tool.name) == ToolKind::Edit {
                     turn.edits.push(ToolCard::from_stored(
                         &tool.name,
@@ -205,6 +211,7 @@ pub fn items_from_entries(
                     continue;
                 }
                 if message.failed_turn.is_some() {
+                    turn.broken = true;
                     items.push(HistoryItem::Failed {
                         text: message.text.clone(),
                     });
@@ -492,9 +499,45 @@ mod tests {
                     files: vec![],
                     user_row: Some(1),
                     last_row: Some(2),
+                    broken: false,
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_failed_or_stopped_turn_has_a_footer_that_says_so() {
+        let mut failed = message(Speaker::Assistant, "Your request was not processed.", 2);
+        if let Entry::Message(m) = &mut failed {
+            m.failed_turn = Some(athena_core::transcript::FailedTurn {
+                kind: athena_llm::conversation::message::MessageErrorKind::Network,
+                error: "connection refused".into(),
+            });
+        }
+        let stopped = Entry::Tool(ToolEntry {
+            name: "terminal".into(),
+            args: json!({"command": "cargo test"}),
+            call_id: "c1".into(),
+            result: Some(INTERRUPTED_CALL.into()),
+            is_error: true,
+            timestamp: 0.,
+        });
+        for (cut, what) in [(failed, "failed"), (stopped, "stopped")] {
+            let entries = [message(Speaker::User, "question", 1), cut];
+            let items = items_from_entries(&entries, |_, _| Vec::new());
+            assert!(
+                matches!(
+                    items.last(),
+                    Some(HistoryItem::TurnFooter {
+                        user_row: Some(1),
+                        last_row: None,
+                        broken: true,
+                        ..
+                    })
+                ),
+                "{what}: {items:?}"
+            );
+        }
     }
 
     #[test]
@@ -538,11 +581,11 @@ mod tests {
         );
         assert!(matches!(
             footers[1].1,
-            HistoryItem::TurnFooter { files, user_row: Some(5), last_row: Some(6) } if files.is_empty()
+            HistoryItem::TurnFooter { files, user_row: Some(5), last_row: Some(6), .. } if files.is_empty()
         ));
         assert!(matches!(
             footers[0].1,
-            HistoryItem::TurnFooter { files, user_row: Some(1), last_row: Some(4) }
+            HistoryItem::TurnFooter { files, user_row: Some(1), last_row: Some(4), .. }
                 if files.len() == 1 && files[0].path == "src/a.rs" && files[0].additions == 1
         ));
         assert_eq!(

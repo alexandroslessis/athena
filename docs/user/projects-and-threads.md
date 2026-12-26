@@ -115,7 +115,7 @@ double-click the title to rename it. The menu (also a right click there) has **R
   after this message.") and waits for **Retry anyway**. Files the agent changed stay as they are:
   Retry does not undo them.
 - **Edit message:** the pencil beside **Retry** opens the message where it stands, with its text,
-  skills and attachments. Change it and press `Enter` (or the return arrow at its top right):
+  skills and attachments. Change it and press `Enter` (or **Send** under it):
   the thread restarts from that point. See [Edit a sent message](#edit-a-sent-message).
 - **Branch from here:** the button under a reply starts a new thread with the conversation up to
   that reply. The original stays as it was.
@@ -144,7 +144,8 @@ double-click the title to rename it. The menu (also a right click there) has **R
   and leaves the thread where you are; the next `Ctrl+F` brings back the same words.
 - **When the context was compacted:** when Athena summarizes a long conversation to free up
   context (on its own near the window, or with `/compact`), the thread shows "Compacting context"
-  with a fold icon while it works, then leaves a thin line across the thread where it happened:
+  with a fold icon while it works (the same line says when it is done), then leaves a thin line across
+  the thread where it happened:
   **Context compacted: 231k to 40k tokens** with the time. The line stays when you open the
   thread again. Everything above it is still there for you; only the model reads the summary
   instead.
@@ -154,6 +155,9 @@ double-click the title to rename it. The menu (also a right click there) has **R
   File Explorer, to open the folder in another one this once (see
   [Your editor](panes.md#your-editor)). Each editor is shown with its logo; one without a logo has
   a code symbol instead.
+  Where the window has room beside the conversation, the card stands there and the button hides it
+  or shows it again. In a narrower window the button opens it over the conversation, until you
+  click somewhere else, press `Esc` or click the button again.
   The card opens in two steps: the folder and **Open in** show at once, the branch, **Push** and
   **Changes** a moment later, when git has answered (a second or two in a big repository). The
   branch rows you saw last time in that folder stay on screen, faded, until the new ones arrive;
@@ -187,7 +191,8 @@ double-click the title to rename it. The menu (also a right click there) has **R
     as it is (its own commits stay; it is not moved to the remote's), and set to follow the remote
     one only if it follows nothing yet.
     Uncommitted changes go along with you; when git refuses because they would be overwritten,
-    nothing changes and git's message shows under the row (Athena never stashes or forces).
+    nothing changes: under the row Athena says what to do, with git's own message under
+    **Details** (Athena never stashes or forces).
   - Type a name no branch has to get **Create branch** `name`, from where you are now (spaces
     become dashes). Its **from main** button (or `Ctrl+Enter`) starts it from the default branch
     instead; such a branch does not follow the default branch.
@@ -206,9 +211,10 @@ double-click the title to rename it. The menu (also a right click there) has **R
   Python environment, named as Zed names it (`Python 3.12.7 (myproj; uv)`), or **No virtual
   environment**. Click it (its name or its arrow) to pick one; your pick is kept for the project's
   folder (and the subproject, the nearest folder with a `pyproject.toml` above the thread's), so it
-  does not change when a new environment appears.
+  does not change when a new environment appears. The row says the environment's name and Python
+  version; hover it for the whole name and the interpreter's path.
   - **Nothing is activated until you pick it.** When you have picked nothing, the row shows the
-    first environment Athena found as **Suggested: …**, in grey: it is not active, and nothing of
+    first environment Athena found, in grey and marked **suggested**: it is not active, and nothing of
     it runs in the agent's terminal or its scripts. Pick it (the same row in the
     list, or `Enter` on it) to use it. An environment you added yourself for this project or
     subproject counts as your choice: the first one is active where you have picked nothing.
@@ -244,17 +250,21 @@ double-click the title to rename it. The menu (also a right click there) has **R
     `conda init powershell` is not needed). A conda environment Athena cannot name (one made by
     path, outside the install) is listed but never activated in a shell (once picked, the agent's
     Python scripts still run on its interpreter).
-    When the agent's terminal could not activate the environment, the row shows a warning with
-    the shell's message; a background command does not report an activation failure, only an
-    interpreter that is gone.
-- **What a turn used:** under the last reply of a turn Athena writes the turn's tokens. A turn of
+    When the agent's terminal could not activate the environment, a warning under the row says
+    so, with the shell's message under **Details**; a background command does not report an
+    activation failure, only an interpreter that is gone.
+- **Under an answer:** point at the last reply of a turn (or reach it with the keyboard) for
+  **Copy**, **Retry**, **Branch from here** and the time. A turn that failed or that you stopped
+  keeps its **Retry** button in sight.
+- **What a turn used:** hover the time under the turn's last reply. A turn of
   one request reads `12.3k in, 480 out` (the same number as **Context**); a longer one reads
   `6.3M sent in total over 37 requests, 76k out`, because every request sends the whole
-  conversation again, so the prompts add up far past the window (hover it: "All 37 requests,
-  added up"). That is what the turn cost in tokens,
+  conversation again, so the prompts add up far past the window (the tooltip says "All 37 requests,
+  added up" under it). That is what the turn cost in tokens,
   not how full the context is: **Context** in the card is that. When the provider's replies could
-  be timed the line ends with the turn's speed, such as `· 100 tok/s` (the turn's output tokens
-  over the time spent generating them, not waiting for tools).
+  be timed it gives the turn's speed too, such as `· 100 tok/s` (the turn's output tokens over the
+  time spent generating them, not waiting for tools). A thread read back from disk has the time
+  alone.
 
 ### When a request fails
 
@@ -390,8 +400,9 @@ right panel.
 ### Edit a sent message
 
 Point at any of your messages and press the pencil (**Edit message**). The message turns into an
-editor in place, and everything below it is dimmed: that part is **deleted** when you send. `Enter`
-sends, `Shift+Enter` makes a new line, `Esc` or the **×** leaves everything as it was. You can add
+editor where it stood, as wide as it was, and everything below it is dimmed: that part is **deleted**
+when you send. **Send** or `Enter` sends, `Shift+Enter` makes a new line, **Cancel** or `Esc` leaves
+everything as it was. You can add
 and remove attachments (files dropped anywhere on the thread go to the message you are editing), and `@`
 and `/` work as in the message box. The model, the effort and the mode
 are the ones chosen under the thread. No copy of the old conversation is kept: to keep it, use **Branch

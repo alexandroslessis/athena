@@ -30,6 +30,7 @@
 //! `sidebar-right.png` (the right panel).
 
 use std::{
+    cell::Cell,
     collections::HashMap,
     path::PathBuf,
     rc::Rc,
@@ -51,7 +52,7 @@ use crate::{
         button::{self, Variant, icon_button},
         panel::Edge,
         toast::{self, ToastId, ToastSpec},
-        tokens::{Appearance, text},
+        tokens::{Appearance, radius, text},
     },
     dev::ProbeExt as _,
     keymap::{self, *},
@@ -68,6 +69,7 @@ use crate::{
     sidebar::{Sidebar, SidebarEvent, data::Snapshot, empty},
     theme::{self, DesignTheme as _, Themes},
     thread::{
+        model::{ThreadModel, ThreadPhase},
         ComposerView, ComposerViewEvent, DetailsEvent, HeaderEvent, OpenDiffTab, OpenFileInPanel,
         OpenScreen, OpenSkillInPanel, OpenSubagent, ThreadDetails, ThreadHeader, ThreadView,
         composer::{Target, data::new_thread_key, mention::Typed},
@@ -76,6 +78,9 @@ use crate::{
     ui_state::{self, MIN_WINDOW, UiState},
 };
 
+/// Opening a thread: how long what is drawn stays while the new thread's history is read, so
+/// that there is no empty page (CP12.8). After it the page changes and says it is loading.
+pub const OPEN_HOLD: Duration = Duration::from_millis(150);
 /// The middle never gets narrower than this (docs/PITFALLS.md: the CP0.1 report).
 pub const MAIN_MIN_WIDTH: f32 = 320.;
 /// How wide the invisible band that grabs a border is.
@@ -94,9 +99,25 @@ pub(crate) const USAGE_BUTTON_WIDTH: f32 = 32.;
 /// What a thread's header needs at least: the project's monogram alone (see the header's
 /// PROJECT_NAME_ROOM), a slash and the title's 40 px with its chevron, at the default text size.
 pub(crate) const HEADER_NEEDS: f32 = 70.;
-/// The details toggle's tooltip (and accessible name) while there is no room for the card.
-pub const DETAILS_NO_ROOM: &str =
-    "Details: no room";
+gpui_kit::actions!(
+    athena_workspace,
+    [
+        /// `Esc` while the details card is over the conversation: close it.
+        CloseDetails
+    ]
+);
+
+/// The key context of the workspace while the details card is over the conversation.
+pub const DETAILS_OVER: &str = "DetailsOver";
+
+/// Binds the keys of the frame that are not commands.
+pub fn bind(cx: &mut App) {
+    cx.bind_keys([gpui_kit::KeyBinding::new(
+        "escape",
+        CloseDetails,
+        Some(DETAILS_OVER),
+    )]);
+}
 /// The title bar's left block while the sidebar is collapsed: padding, toggle, gap, "Athena" (no
 /// icon since v0.5.1): 92 px measured at the default text size (the collapse test in
 /// `workspace_tests` pins it).
@@ -214,6 +235,22 @@ pub enum Pane {
 #[derive(Clone, Copy)]
 struct ResizeDrag(Pane);
 
+/// A thread being opened: its history is being read ([`Workspace::holds`]).
+struct PendingThread {
+    thread: Entity<ThreadModel>,
+    _watch: Subscription,
+    _timeout: Task<()>,
+}
+
+/// Records where its parent is drawn, for a press that must know.
+fn where_drawn(into: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
+    gpui_kit::canvas(move |bounds, _, _| into.set(bounds), |_, _, _, _| {})
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}
+
 /// The app frame view.
 pub struct Workspace {
     state: UiState,
@@ -259,12 +296,22 @@ pub struct Workspace {
     toast_links: HashMap<ToastId, ToastLink>,
     /// The open thread's view (made when the model opens a thread).
     thread_view: Option<Entity<ThreadView>>,
+    /// The thread being opened while the old page is still drawn, and what that page is.
+    pending: Option<PendingThread>,
+    shown: Selection,
+    /// A page was drawn since the list came: until then a thread being opened has none to keep.
+    listed: bool,
     /// The open thread's header, in the title bar (made and dropped with the view).
     thread_header: Option<Entity<ThreadHeader>>,
     header_subscription: Option<Subscription>,
     /// The open thread's details card, the box at the top right of the thread (CP8.2).
     thread_details: Option<Entity<ThreadDetails>>,
     details_subscription: Option<Subscription>,
+    /// The card is open over the conversation: there is no room beside it (CP12.8).
+    details_over: bool,
+    /// Where that card and the title bar's toggle were last drawn: a press on neither closes it.
+    details_card_bounds: Rc<Cell<Bounds<Pixels>>>,
+    details_toggle_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// How wide the thread area was at the last frame (whether the card fits beside the lane).
     main_width: f32,
     /// Whether the sidebar was hidden at the last frame: the text column may then move left for
@@ -367,6 +414,7 @@ impl Workspace {
                 this.window_activated(window, cx);
             }),
         ];
+        let listed = !matches!(model.read(cx).phase(), crate::model::Phase::Starting);
         let mut this = Self {
             state,
             data_dir,
@@ -397,10 +445,16 @@ impl Workspace {
             sidebar,
             toast_links: HashMap::new(),
             thread_view: None,
+            pending: None,
+            shown: Selection::None,
+            listed,
             thread_header: None,
             header_subscription: None,
             thread_details: None,
             details_subscription: None,
+            details_over: false,
+            details_card_bounds: Rc::default(),
+            details_toggle_bounds: Rc::default(),
             main_width: 0.,
             sidebar_hidden: false,
             composer_view: None,
@@ -488,6 +542,62 @@ impl Workspace {
         composer.update(cx, |view, cx| view.mention(reference, window, cx));
     }
 
+    /// Whether the thread the model opened is waited for: its history is still being read, so
+    /// the page drawn now stays, for at most [`OPEN_HOLD`].
+    fn holds(
+        &mut self,
+        wanted: Option<&Entity<ThreadModel>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let current = self.thread_view.as_ref().map(|v| v.read(cx).model().clone());
+        let loading = wanted.filter(|thread| {
+            Some(*thread) != current.as_ref() && *thread.read(cx).phase() == ThreadPhase::Loading
+        });
+        let Some(thread) = loading else {
+            self.pending = None;
+            return false;
+        };
+        if self.pending.as_ref().is_some_and(|p| p.thread == *thread) {
+            return true;
+        }
+        let watch = cx.observe_in(thread, window, |this, thread, window, cx| {
+            if *thread.read(cx).phase() != ThreadPhase::Loading {
+                this.sync_thread_view(window, cx);
+                cx.notify();
+            }
+        });
+        let timeout = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(OPEN_HOLD).await;
+            let _ = this.update_in(cx, |this, window, cx| this.stop_holding(window, cx));
+        });
+        self.pending = Some(PendingThread {
+            thread: thread.clone(),
+            _watch: watch,
+            _timeout: timeout,
+        });
+        true
+    }
+
+    /// The history is taking long: the thread's page is made now, and says it is loading.
+    pub(crate) fn stop_holding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        self.open_thread_view(Some(pending.thread), window, cx);
+        self.listed = true;
+        self.shown = self.model.read(cx).selected().clone();
+        cx.notify();
+    }
+
+    /// What the main area is about: the selection, or what is still drawn while a thread opens.
+    fn drawn(&self, cx: &App) -> Selection {
+        match self.pending {
+            Some(_) => self.shown.clone(),
+            None => self.model.read(cx).selected().clone(),
+        }
+    }
+
     /// Makes the view of the model's open thread, or drops it when none is open.
     fn sync_thread_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings.is_some() && *self.model.read(cx).selected() != self.settings_selection {
@@ -495,15 +605,33 @@ impl Workspace {
         }
         self.prune_drafts(cx);
         self.sync_tabs(cx);
+        let thread = self.model.read(cx).thread().cloned();
+        let holds = self.holds(thread.as_ref(), window, cx);
+        // The message box changes at once, and takes the keyboard: what is typed or sent while
+        // the old page is still drawn is for the thread that was picked.
         let wanted_composer = self.model.read(cx).composer().cloned();
         let current_composer = self
             .composer_view
             .as_ref()
-            .map(|v| v.read(cx).model().clone());
+            .map(|view| view.read(cx).model().clone());
         if wanted_composer != current_composer {
             self.make_composer_view(wanted_composer, window, cx);
         }
-        let thread = self.model.read(cx).thread().cloned();
+        if holds {
+            return;
+        }
+        self.listed |= !matches!(self.model.read(cx).phase(), crate::model::Phase::Starting);
+        self.shown = self.model.read(cx).selected().clone();
+        self.open_thread_view(thread, window, cx);
+    }
+
+    /// The thread's view, header, card and the right panel's thread.
+    fn open_thread_view(
+        &mut self,
+        thread: Option<Entity<ThreadModel>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.right_panel
             .update(cx, |panel, cx| panel.set_thread(thread.clone(), cx));
         let current = self
@@ -513,6 +641,7 @@ impl Workspace {
         if thread == current {
             return;
         }
+        self.details_over = false;
         // A menu or a selection of the thread left behind is not this one's.
         crate::menu::close(window, cx);
         crate::select::clear(cx);
@@ -546,8 +675,16 @@ impl Workspace {
                 DetailsEvent::Notice(spec) => {
                     this.push_toast(spec.clone(), cx);
                 }
-                DetailsEvent::OpenDiff => this.open_diff_tab(&OpenDiffTab { path: None }, cx),
-                DetailsEvent::ListSubagents => this.list_subagents(cx),
+                // What it asked for opens in the right panel: a card over the conversation is
+                // in the way then.
+                DetailsEvent::OpenDiff => {
+                    this.details_over = false;
+                    this.open_diff_tab(&OpenDiffTab { path: None }, cx)
+                }
+                DetailsEvent::ListSubagents => {
+                    this.details_over = false;
+                    this.list_subagents(cx)
+                }
             })
         });
         self.thread_header =
@@ -665,6 +802,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A details card over the conversation is in the way of it.
+        self.details_over = false;
         self.open_right_panel(cx);
         self.right_panel
             .update(cx, |panel, cx| panel.open_skill(&skill.name, window, cx));
@@ -749,6 +888,7 @@ impl Workspace {
 
     /// A subagent's line was clicked: the right panel opens on it.
     pub fn open_subagent(&mut self, subagent: &OpenSubagent, cx: &mut Context<Self>) {
+        self.details_over = false;
         self.open_right_panel(cx);
         self.right_panel
             .update(cx, |panel, cx| panel.open_subagent(subagent, cx));
@@ -1407,21 +1547,66 @@ impl Workspace {
         self.state.details == Some(false)
     }
 
-    /// Whether the thread details card is shown: there is room for it beside the message lane
-    /// and the user has not hidden it. It never overlaps the text.
+    /// Whether the thread details card is shown beside the message lane: there is room for it
+    /// and the user has not hidden it.
     pub fn details_shown(&self) -> bool {
         self.details_fit() && !self.details_hidden()
     }
 
-    /// The card's toggle (the title bar's first button, "Toggle thread details"): hides it, or
-    /// shows it again, and remembers the choice. Without room it does nothing (the button is
-    /// disabled then): the card is not shown over the text.
+    /// Whether the card is open over the conversation, where there is no room beside it.
+    pub fn details_over(&self) -> bool {
+        self.details_over && !self.details_fit()
+    }
+
+    /// The card's toggle (the title bar's first button, "Toggle thread details"). With room
+    /// beside the text it hides the card or shows it again, and remembers the choice. Without,
+    /// it opens the card over the conversation until a press elsewhere, `Esc` or the toggle.
     pub fn toggle_details(&mut self, cx: &mut Context<Self>) {
         if !self.details_fit() {
+            // No thread, no card.
+            self.details_over = !self.details_over && self.thread_details.is_some();
+            cx.notify();
             return;
         }
         self.state.details = if self.details_hidden() { None } else { Some(false) };
         self.changed(cx);
+    }
+
+    /// A press at `at` while the card is over the conversation: elsewhere, it closes it. A menu
+    /// of the card's may reach past it, so none closes it.
+    fn press_beside_details(&mut self, at: gpui_kit::Point<Pixels>, cx: &mut Context<Self>) {
+        if !self.details_over
+            || self.details_card_bounds.get().contains(&at)
+            || self.details_toggle_bounds.get().contains(&at)
+            || self
+                .thread_details
+                .as_ref()
+                .is_some_and(|card| card.read(cx).has_menu())
+        {
+            return;
+        }
+        self.close_details(cx);
+    }
+
+    /// `Esc` anywhere under the card over the conversation closes the card, and does nothing else.
+    fn escape_details(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let above = crate::menu::is_open(window, cx)
+            || self.palette.is_some()
+            || self.finder.is_some()
+            || self.settings.is_some();
+        let menu = self
+            .thread_details
+            .as_ref()
+            .is_some_and(|card| card.read(cx).has_menu());
+        if self.details_over() && !above && !menu {
+            self.close_details(cx);
+            cx.stop_propagation();
+        }
+    }
+
+    fn close_details(&mut self, cx: &mut Context<Self>) {
+        self.details_over = false;
+        cx.notify();
     }
 
     /// `Ctrl+O`: the thread's folder in the editor the card's button names (the card exists for
@@ -1642,7 +1827,7 @@ impl Workspace {
         }
         let model = self.model.read(cx);
         let snapshot = model.snapshot();
-        match model.selected() {
+        match &self.drawn(cx) {
             Selection::Thread(id) => match snapshot.thread(id) {
                 Some(t) => format!(
                     "{}  /  {}",
@@ -1890,22 +2075,23 @@ impl Workspace {
                     .probe(),
             )
             .when(with_details, |d| {
+                let bounds = self.details_toggle_bounds.clone();
                 d.child(
-                    icon_button(
-                        "toggle-details",
-                        IconName::Info,
-                        if self.details_fit() {
-                            keymap::tooltip("details.toggle", "Toggle thread details")
-                        } else {
-                            // Disabled: say why (also its accessible name).
-                            DETAILS_NO_ROOM.to_string()
-                        },
-                    )
-                    .variant(Variant::Ghost)
-                    .size(button::Size::Sm)
-                    .selected(self.details_shown())
-                    .disabled(!self.details_fit())
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_details(cx))),
+                    div()
+                        .relative()
+                        .flex()
+                        .child(
+                            icon_button(
+                                "toggle-details",
+                                IconName::Info,
+                                keymap::tooltip("details.toggle", "Toggle thread details"),
+                            )
+                            .variant(Variant::Ghost)
+                            .size(button::Size::Sm)
+                            .selected(self.details_shown() || self.details_over())
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_details(cx))),
+                        )
+                        .child(where_drawn(bounds)),
                 )
             })
             .child(
@@ -1957,14 +2143,16 @@ impl Workspace {
             .thread_details
             .clone()
             .filter(|_| {
-                matches!(self.model.read(cx).selected(), Selection::Thread(_))
-                    && self.details_shown()
+                matches!(self.drawn(cx), Selection::Thread(_))
+                    && (self.details_shown() || self.details_over())
             });
+        let over = self.details_over();
         let palette = cx.design_theme().palette;
+        let drawn = self.drawn(cx);
         let model = self.model.read(cx);
         let snapshot = model.snapshot();
         let starting = matches!(model.phase(), crate::model::Phase::Starting);
-        let body: AnyElement = match model.selected() {
+        let body: AnyElement = match &drawn {
             Selection::Thread(_) => match &self.thread_view {
                 Some(view) => div()
                     .id("thread-slot")
@@ -2001,7 +2189,8 @@ impl Workspace {
                     self.composer_view.clone(),
                 )
             }
-            Selection::None if starting => div().into_any_element(),
+            // The thread of the last run is being read: nothing was drawn yet that could stay.
+            Selection::None if starting || !self.listed => div().into_any_element(),
             Selection::None if matches!(model.phase(), crate::model::Phase::Failed(_)) => {
                 let why = match model.phase() {
                     crate::model::Phase::Failed(why) => why.clone(),
@@ -2053,7 +2242,25 @@ impl Workspace {
                 .bottom(px(crate::thread::details::GAP))
                 .flex()
                 .flex_col()
-                .child(card)
+                .child(
+                    div()
+                        .id("details-box")
+                        .relative()
+                        .flex()
+                        .flex_col()
+                        .min_h_0()
+                        // Over the conversation: a floating box that keeps its presses and its
+                        // wheel.
+                        .when(over, |d| {
+                            d.occlude()
+                                .rounded(radius::XL2)
+                                .bg(palette.background.hsla())
+                                .shadow_lg()
+                        })
+                        .child(card)
+                        .child(where_drawn(self.details_card_bounds.clone()))
+                        .probe(),
+                )
         });
         // CP11.5: with tabs on, the bar is over the thread and the rest of the area (and the
         // details card's corner) is below it; with them off the area is as it was.
@@ -2181,9 +2388,13 @@ impl Render for Workspace {
         // With a thread open the bar's middle is its header (interactive: the title edits, a
         // menu opens), told how much room it has; otherwise the text title in the drag zone.
         let thread_open =
-            !welcome && matches!(self.model.read(cx).selected(), Selection::Thread(_));
+            !welcome && matches!(self.drawn(cx), Selection::Thread(_));
         self.main_width = (w - frame.sidebar - frame.right).max(0.);
         self.sidebar_hidden = frame.sidebar == 0.;
+        if self.details_fit() {
+            // Beside the text again: the card is shown there, or stays hidden.
+            self.details_over = false;
+        }
         if let Some(view) = &self.thread_view {
             let shift = self.lane_shift();
             view.update(cx, |view, cx| view.set_lane_shift(shift, cx));
@@ -2204,7 +2415,7 @@ impl Render for Workspace {
         let header = self
             .thread_header
             .clone()
-            .filter(|_| !welcome && matches!(self.model.read(cx).selected(), Selection::Thread(_)));
+            .filter(|_| !welcome && matches!(self.drawn(cx), Selection::Thread(_)));
         if let Some(header) = &header {
             let colors = &self.state.sidebar_list.colors;
             // The branch is in the details card while it is shown: no chip beside the title then.
@@ -2407,8 +2618,27 @@ impl Render for Workspace {
             // Right-click on selected text where nothing else answers: Copy.
             // a11y: a right click, which only opens our menu (its entries have buttons or keys of their own).
             .on_mouse_down(gpui_kit::MouseButton::Right, crate::menu::on_selection)
-            .key_context("Workspace")
+            .key_context(if self.details_over() {
+                "Workspace DetailsOver"
+            } else {
+                "Workspace"
+            })
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &CloseDetails, _, cx| this.close_details(cx)))
+            // Before the message box: its Escape declines a request or gives up an edit.
+            .capture_action(cx.listener(
+                |this, _: &gpui_kit::component::input::Escape, window, cx| {
+                    this.escape_details(window, cx)
+                },
+            ))
+            .capture_action(cx.listener(
+                |this, _: &crate::thread::composer::editor::CancelEdit, window, cx| {
+                    this.escape_details(window, cx)
+                },
+            ))
+            .capture_any_mouse_down(cx.listener(|this, down: &gpui_kit::MouseDownEvent, _, cx| {
+                this.press_beside_details(down.position, cx)
+            }))
             .relative()
             .flex()
             .size_full()

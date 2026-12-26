@@ -46,7 +46,7 @@ use crate::design::{
     Color,
     button::{self, Variant, icon_button},
     icons::icon,
-    tokens::{radius, text},
+    tokens::{Palette, radius, text},
 };
 use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
@@ -178,22 +178,29 @@ fn style(cx: &App) -> TextViewStyle {
         .rounded(radius::LG)
         .pt(px(CODE_HEADER))
         .text_color(palette.foreground.hsla());
-    code = if dark {
-        // `dark:bg-input/32 dark:border-transparent`
-        code.bg(palette
-            .input
-            .with_alpha((f32::from(palette.input.a) * 0.32).round() as u8)
-            .over(palette.background)
-            .hsla())
-            .border_color(gpui_kit::transparent_black())
+    code = code.bg(code_block_fill(&palette, dark)).border_color(if dark {
+        // `dark:border-transparent`
+        gpui_kit::transparent_black()
     } else {
-        // `bg-secondary border-border/70`
-        code.bg(palette.secondary.hsla())
-            .border_color(palette.border.fade(179).hsla())
-    };
+        // `border-border/70`
+        palette.border.fade(179).hsla()
+    });
     let mut table = StyleRefinement::default().rounded(radius::LG);
     table.overflow.x = Some(Overflow::Scroll);
     TextViewStyle::default().code_block(code).table(table)
+}
+
+/// What a code block is filled with: `dark:bg-input/32`, `bg-secondary`.
+fn code_block_fill(palette: &Palette, dark: bool) -> gpui_kit::Hsla {
+    if dark {
+        palette
+            .input
+            .with_alpha((f32::from(palette.input.a) * 0.32).round() as u8)
+            .over(palette.background)
+            .hsla()
+    } else {
+        palette.secondary.over(palette.background).hsla()
+    }
 }
 
 /// `view` set up as a message: the style, the extensions, the code header, the links.
@@ -296,7 +303,8 @@ fn join_folder(folder: &str, path: &str) -> String {
 
 /// A code block's header: the language and the copy button.
 fn code_header(block: &CodeBlock, _: &mut Window, cx: &mut App) -> AnyElement {
-    let palette = cx.design_theme().palette;
+    let theme = cx.design_theme();
+    let (palette, dark) = (theme.palette, theme.appearance.is_dark());
     let code = block.code();
     let lang = block.lang().filter(|l| !l.is_empty());
     div()
@@ -304,8 +312,10 @@ fn code_header(block: &CodeBlock, _: &mut Window, cx: &mut App) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(6.))
-        // The box behind the header (the kit's) has no padding of its own: the tag sat on its
-        // edge (finding 31).
+        // Kit puts a box of its own colour behind these: covered with the block's, else a faint
+        // pill lay around the language, which t3code does not have.
+        .bg(code_block_fill(&palette, dark))
+        // That box has no padding of its own: the tag sat on its edge (finding 31).
         .when(lang.is_some(), |d| d.pl(px(8.)))
         .children(lang.map(|lang| {
             // `font-mono text-2xs`

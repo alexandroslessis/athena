@@ -31,6 +31,7 @@ use serde_json::json;
 use super::{Interaction, State, Story, Themes};
 use crate::{
     dev::ProbeExt as _,
+    theme::DesignTheme as _,
     model::{
         FixtureBackend,
         fixture::{self, NOW_MS},
@@ -104,7 +105,7 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                                         .into(),
                                 ),
                                 text: String::new(),
-                                user_row: None,
+                                user_row: Some(1),
                                 last_row: None,
                             });
                         model.replay(&failed, cx);
@@ -193,6 +194,89 @@ fn fold_history() -> Vec<crate::thread::data::HistoryItem> {
         },
     ]
 }
+
+const TURN_STATES: [State; 3] = [
+    // A stopped turn keeps its Retry in sight; the other's actions are not there at rest.
+    at_rest("rest"),
+    // The pointer on the first reply: its actions and time under it, where nothing moves.
+    State {
+        name: "hover",
+        interaction: Interaction::Hover("assistant:2"),
+    },
+    // A thread whose history takes long to read.
+    at_rest("loading"),
+];
+
+/// Two turns: one that ended, one that was stopped.
+fn turn_history() -> Vec<crate::thread::data::HistoryItem> {
+    use crate::thread::data::HistoryItem;
+    let user = |text: &str, ago: i64, row: usize| HistoryItem::User {
+        text: text.into(),
+        images: Vec::new(),
+        files: Vec::new(),
+        at_ms: NOW_MS - ago,
+        row: Some(row),
+        skills: Vec::new(),
+    };
+    let reply = |text: &str, ago: i64| HistoryItem::Assistant {
+        text: text.into(),
+        at_ms: NOW_MS - ago,
+    };
+    let footer = |row: usize, broken: bool| HistoryItem::TurnFooter {
+        files: Vec::new(),
+        user_row: Some(row),
+        last_row: Some(row + 1),
+        broken,
+    };
+    vec![
+        user("Where does the parser read a frame?", 120_000, 1),
+        reply("In `frame()` in src/parse.rs.", 110_000),
+        footer(1, false),
+        user("Add a test for a short frame.", 60_000, 3),
+        reply("I started on the test.", 50_000),
+        footer(3, true),
+    ]
+}
+
+fn turn_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    if state.name == "loading" {
+        let palette = cx.design_theme().palette;
+        return div()
+            .id("thread-frame")
+            .relative()
+            .w(px(560.))
+            .h(px(360.))
+            .child(crate::thread::view::reading_line(&palette))
+            .probe()
+            .into_any_element();
+    }
+    let view = window.use_keyed_state("turn-story", cx, |window, cx| {
+        let backend = FixtureBackend::new(fixture::snapshot());
+        backend.set_history("turns", turn_history());
+        let model = cx.new(|cx| {
+            ThreadModel::new("turns", Arc::clone(&backend) as _, cx).with_clock(|| NOW_MS)
+        });
+        ThreadView::new(model, None, window, cx)
+    });
+    div()
+        .id("thread-frame")
+        .w(px(560.))
+        .h(px(360.))
+        .flex()
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+/// The actions under an answer (CP12.8).
+pub static THREAD_TURN: Story = Story {
+    name: "thread-turn",
+    title: "Thread: under an answer",
+    size: (600., 400.),
+    themes: Themes::T3,
+    states: &TURN_STATES,
+    render: turn_cell,
+};
 
 const TIMELINE_STATES: [State; 4] = [
     at_rest("folded"),
@@ -1364,22 +1448,26 @@ fn compacted_history() -> Vec<crate::thread::data::HistoryItem> {
     ]
 }
 
-/// A turn while its conversation is compacted: the two status lines with their icon.
-fn compacting_recording() -> Recording {
+/// A turn while its conversation is compacted: its one line with the icon, which changes when it
+/// is `done`.
+fn compacting_recording(done: bool) -> Recording {
     use athena_core::stream::{COMPACTED_TEXT, COMPACTING_TEXT};
+    let mut events = vec![
+        Recorded::TurnStarted,
+        Recorded::Status {
+            status: "compacting".into(),
+            text: COMPACTING_TEXT.into(),
+        },
+    ];
+    if done {
+        events.push(Recorded::Status {
+            status: "compacted".into(),
+            text: COMPACTED_TEXT.into(),
+        });
+    }
     Recording {
         prompt: "Now run its tests.".into(),
-        events: vec![
-            Recorded::TurnStarted,
-            Recorded::Status {
-                status: "compacting".into(),
-                text: COMPACTING_TEXT.into(),
-            },
-            Recorded::Status {
-                status: "compacted".into(),
-                text: COMPACTED_TEXT.into(),
-            },
-        ],
+        events,
     }
 }
 
@@ -1392,12 +1480,12 @@ fn compaction_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyEleme
             let backend = FixtureBackend::new(fixture::snapshot());
             backend.set_history("history", compacted_history());
             backend.set_history("rec", Vec::new());
-            let session = if name == "live" { "rec" } else { "history" };
+            let session = if name == "divider" { "history" } else { "rec" };
             let model = cx.new(|cx| {
                 let mut model =
                     ThreadModel::new(session, backend as _, cx).with_clock(|| NOW_MS);
-                if name == "live" {
-                    model.replay(&compacting_recording(), cx);
+                if name != "divider" {
+                    model.replay(&compacting_recording(name == "done"), cx);
                 }
                 model
             });
@@ -2113,6 +2201,7 @@ fn told_history(name: &str) -> (Vec<HistoryItem>, Vec<SubagentLog>) {
         files: Vec::new(),
         user_row,
         last_row: Some(last_row),
+        broken: false,
     };
     let job = |kind, name: &str, end| HistoryItem::Background {
         job: Arc::new(FinishedJob {
@@ -2312,6 +2401,7 @@ fn now_model(
         files: Vec::new(),
         user_row: Some(0),
         last_row: Some(3),
+        broken: false,
     });
     let processes = NOW_COMMANDS[..commands]
         .iter()
@@ -2529,6 +2619,6 @@ pub static THREAD_COMPACTION: Story = Story {
     title: "Thread: compaction",
     size: (760., 400.),
     themes: Themes::T3,
-    states: &[at_rest("divider"), at_rest("live")],
+    states: &[at_rest("divider"), at_rest("live"), at_rest("done")],
     render: compaction_cell,
 };

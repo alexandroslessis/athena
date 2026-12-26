@@ -1020,8 +1020,10 @@ fn the_approval_panels_command_can_be_selected_and_copied(cx: &mut TestAppContex
     });
     frame(&mut cx);
     frame(&mut cx);
-    let from = at_row(&mut cx, "rm -r build", 0);
-    let to = at_row(&mut cx, "rm -r build", 5);
+    // Painted with no place to break; what is selected and copied is the command as it is.
+    let painted = crate::select::unbroken("rm -r build");
+    let from = at_row(&mut cx, &painted, 0);
+    let to = at_row(&mut cx, &painted, crate::select::unbroken("rm -r").len());
     drag(&mut cx, from, to);
     assert_eq!(selected(&mut cx).as_deref(), Some("rm -r"));
     set_clipboard(&mut cx, "NOTHING COPIED");
@@ -1037,6 +1039,46 @@ fn the_approval_panels_command_can_be_selected_and_copied(cx: &mut TestAppContex
     right_click(&mut cx, from);
     keys(&mut cx, "down down enter");
     assert_eq!(clipboard(&mut cx), "rm -r build");
+}
+
+/// CP12.8: a path longer than a line breaks after its slashes only, and is copied as it is.
+#[gpui_kit::test]
+fn a_path_wider_than_its_line_breaks_after_slashes_and_is_copied_whole(cx: &mut TestAppContext) {
+    init(cx);
+    let (mut cx, framed) = frame_of_the_app(cx);
+    let Framed { app, backend } = framed;
+    cx.update(|_, cx| app.update(cx, |m, cx| m.open("t1", cx)));
+    frame(&mut cx);
+    let command = format!("cat C:/work/{}notes.md", "deeply/nested/".repeat(20));
+    backend.ask(CoreEvent::ApprovalRequested {
+        session_id: "t1".into(),
+        prompt_id: "p".into(),
+        command: command.clone(),
+        description: "read".into(),
+        choices: vec!["once", "deny"],
+        asker: None,
+    });
+    frame(&mut cx);
+    frame(&mut cx);
+    let painted = crate::select::unbroken(&command);
+    // Every line starts with a name (whose first letter's caret is at the end of the line above).
+    let mut lines = 1;
+    let places: Vec<(usize, char)> = painted.char_indices().collect();
+    for pair in places.windows(2) {
+        let (a, b) = (at_row(&mut cx, &painted, pair[0].0), at_row(&mut cx, &painted, pair[1].0));
+        if b.y > a.y {
+            lines += 1;
+            let before = painted[..pair[0].0].trim_end_matches('\u{2060}');
+            assert!(before.ends_with(['/', ' ']), "broken after {before:?}");
+        }
+    }
+    assert!(lines > 2, "it wraps: {lines}");
+    let (from, to) = (at_row(&mut cx, &painted, 0), at_row(&mut cx, &painted, painted.len()));
+    drag(&mut cx, from, to);
+    assert_eq!(selected(&mut cx).as_deref(), Some(command.as_str()));
+    set_clipboard(&mut cx, "NOTHING COPIED");
+    keys(&mut cx, "ctrl-c");
+    assert_eq!(clipboard(&mut cx), command);
 }
 
 #[gpui_kit::test]
@@ -1287,7 +1329,7 @@ fn every_body_of_the_thread_selects_and_has_copy_and_copy_all(cx: &mut TestAppCo
 
     // A generic card: its arguments and its result.
     let args = "{\n  \"alpha\": \"first value\"\n}";
-    let (from, to) = across(&mut cx, args, "first value");
+    let (from, to) = across(&mut cx, &crate::select::unbroken(args), "first value");
     let (picked, whole) = copies(&mut cx, from, to);
     assert_eq!(picked, "first value");
     assert!(whole.contains(args) && whole.ends_with("plain result text"), "{whole:?}");
@@ -1427,10 +1469,11 @@ fn a_subagents_timeline_selects_and_has_copy_and_copy_all(cx: &mut TestAppContex
     frame(&mut cx);
     frame(&mut cx);
     // A subagent's lines.
-    let (from, to) = across(&mut cx, "read_file  notes.md", "read_file");
+    let drawn = crate::select::unbroken("Read a file  notes.md");
+    let (from, to) = across(&mut cx, &drawn, "Read a file");
     let (picked, whole) = copies(&mut cx, from, to);
-    assert_eq!(picked, "read_file");
-    assert_eq!(whole, "Find the deltas\n\nread_file  notes.md\n\nThey land in the view.");
+    assert_eq!(picked, "Read a file");
+    assert_eq!(whole, "Find the deltas\n\nRead a file  notes.md\n\nThey land in the view.");
     // Its answer (markdown).
     let text = bounds(&mut cx, "subagent-summary");
     let (left, line) = (text.left(), text.top() + px(10.));

@@ -20,6 +20,7 @@ use std::path::Path;
 
 use athena_agent::retry::CONTINUE_NUDGE;
 use athena_llm::conversation::message::{Message, MessageContent, MessageErrorKind};
+pub use athena_runtime::agent_loop::INTERRUPTED_CALL;
 use athena_tools::background_results::{FinishedJob, JobEnd};
 use rmcp::model::Role;
 use serde_json::{Value, json};

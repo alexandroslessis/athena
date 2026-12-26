@@ -991,7 +991,8 @@ fn errors_and_statuses_become_notice_rows() {
     assert_eq!(
         notices,
         [
-            (false, "Compacting the conversation".to_string()),
+            // The turn ended in the middle of it: its line no longer says it goes on.
+            (false, "The context was not compacted.".to_string()),
             (true, "The provider failed.".to_string())
         ]
     );
@@ -1238,7 +1239,7 @@ fn the_core_backend_reads_a_stored_thread_a_page_at_a_time() {
     assert_eq!((last.total, last.start, last.items.len()), (214, 154, 60));
     assert!(matches!(&last.items[58], HistoryItem::Assistant { text, .. } if text == "a69"));
     assert!(
-        matches!(&last.items[59], HistoryItem::TurnFooter { files, user_row: Some(_), last_row: Some(_) } if files.is_empty())
+        matches!(&last.items[59], HistoryItem::TurnFooter { files, user_row: Some(_), last_row: Some(_), .. } if files.is_empty())
     );
     // A footer's prompt is known by its id though the page doesn't hold it (a turn longer than a
     // page): the footer's Retry is checked too (CP11.7).

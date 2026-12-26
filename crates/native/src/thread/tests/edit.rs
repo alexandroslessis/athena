@@ -211,6 +211,7 @@ fn every_message_has_a_pencil_beside_retry_which_opens_it_in_place() {
         check.assert();
     }
     let (first, second, third) = (rig.key_of(0), rig.key_of(2), rig.key_of(4));
+    let bubble = rig.layout().bounds(&format!("user-bubble:{second}"));
     rig.edit(2);
     assert_eq!(rig.written(), "second question");
     let layout = rig.layout();
@@ -221,10 +222,21 @@ fn every_message_has_a_pencil_beside_retry_which_opens_it_in_place() {
         (card.right() - lane.right()).abs() < px(1.),
         "at the bubble's edge"
     );
+    // In the bubble's place; a bubble narrower than the editor's least width grows to it.
+    assert!((card.top() - bubble.top()).abs() < px(1.), "{card:?} {bubble:?}");
+    assert!((card.right() - bubble.right()).abs() < px(1.), "{card:?} {bubble:?}");
+    assert!(
+        (card.size.width - bubble.size.width.max(px(200.))).abs() < px(1.),
+        "{card:?} {bubble:?}"
+    );
+    // The input keeps 10 px at its sides of its own: its text is 12 px in, as the bubble's was.
+    let input = layout.bounds("message-edit-input");
+    assert!((input.left() - card.left() - px(2.)).abs() < px(1.), "{input:?}");
+    assert!((input.right() - card.right() - px(8.)).abs() < px(1.), "{input:?}");
     let mut check = layout.check();
     check
         .inside("message-edit", &format!("lane:{second}"))
-        .inside("message-edit-input", "message-edit")
+        .inside("message-edit-actions", "message-edit")
         .same_row("message-edit-cancel", "message-edit-send")
         .apart("message-edit-input", "message-edit-actions")
         .no_overflow("message-edit");
@@ -236,10 +248,9 @@ fn every_message_has_a_pencil_beside_retry_which_opens_it_in_place() {
         }),
         "the input has a name"
     );
-    assert_eq!(
-        rig.label("message-edit-send"),
-        "Editing will restart the thread from this point."
-    );
+    // The two are words.
+    assert_eq!(rig.label("message-edit-send"), "Send");
+    assert_eq!(rig.label("message-edit-cancel"), "Cancel");
     // Only what comes after it is dimmed.
     let reply = rig.key_of(3);
     for (key, dimmed) in [
@@ -693,6 +704,7 @@ fn what_stays_as_it_is_is_asked_about_before_anything_changes() {
     rig.type_text("!");
     rig.keys("enter");
     assert!(rig.shown("message-edit-ask"));
+    assert!(!rig.shown("message-edit-send"), "one set of buttons: the question's");
     let layout = rig.layout();
     let mut check = layout.check();
     check
@@ -715,6 +727,20 @@ fn what_stays_as_it_is_is_asked_about_before_anything_changes() {
     assert_eq!(agreed, [false, false, false, true]);
     rig.edited_turn_starts();
     assert_eq!(rig.texts()[2], "user:second question!");
+}
+
+/// CP12.8: one long paragraph scrolls inside the card, its bar and all.
+#[core::prelude::v1::test]
+fn a_long_paragraph_scrolls_inside_the_card() {
+    let mut rig = edit_rig(vec![
+        user_item(&"many words in one paragraph ".repeat(120), 1),
+        reply_item("a reply"),
+    ]);
+    rig.edit(0);
+    rig.layout();
+    let layout = rig.layout();
+    let (card, input) = (layout.bounds("message-edit"), layout.bounds("message-edit-input"));
+    assert!(input.right() <= card.right(), "{input:?} in {card:?}");
 }
 
 #[core::prelude::v1::test]

@@ -1203,3 +1203,192 @@ navigator marks stay below 3:1, on the list; a cut tab keeps the fade, not "…"
 button-states images, mostly by the font). Against the renders looked at before accepting, only the models card and
 Python selector images differ (the two last fixes). `scripts/native/a11y-check.ps1` on our own instance: ok.
 
+
+## CP12.8 — The conversation and the thread details card
+
+Model: Sonnet 5.6, effort high (subagent)
+
+### What changed
+
+1. **Under an answer** (`thread/turn_actions.rs`, new; t3code's `TimelineAssistantRows.tsx`). Copy, Retry, Branch and the time of the turn's last reply come on hover and on keyboard focus and keep their place; the token line
+   is the time's tooltip. The newest failed or stopped turn keeps a "Retry" in sight.
+2. **Details at any width (flaw 12).** Beside the text where it fits, as before; else the toggle opens the card over the conversation until a press elsewhere, `Esc` or the toggle. "No room" is gone.
+3. **Python row (13).** Name and version first, " · suggested" after them; the rest is the tooltip.
+4. **Opening a thread (9).** The old one stays until the new one can be drawn; after 150 ms the page changes and says "Loading the thread…".
+5. **Quiet lines (14).** "Skill loaded" is muted and lit on hover; a tool row has one gap above and below.
+6. **Tool cards (37, 39 to 41).** The command once (the open row says "Ran a command", "Ran a Python script"); `$` only for a shell's; "Folder …" only when it is not the thread's; a read's line numbers in a
+   right-aligned gutter (a search's too); no empty lines at the end; no break inside a path or a command that fits on the next line (`select::unbroken` puts word joiners in; a selection copies without them).
+7. **Editing (38).** The editor stands where the bubble was, as wide, the text at the same place; "Cancel" and "Send" are words under it.
+8. **Notices (43 to 46).** One compaction line that changes when it is done; a retry's error wraps; a refused checkout and a Python environment that would not activate say in a sentence what to do, with the raw
+   text under "Details"; `MiddleTruncate` draws "head…tail" as one shaped line, so no gap.
+
+Left by earlier checkpoints: the pill behind a code block's language is covered; "Scroll to end" has a fade under it; a subagent from before the logs says "Read a file", not `read_file`; a failed tool row puts its reason
+under the command where both do not fit; "Uncommitted" goes whole, never "Uncommit…", when the counts are large.
+
+Shared crates: `agent_loop::INTERRUPTED_CALL` is public and re-exported by `athena_core::transcript`.
+
+### Tests
+
+- New or extended: the footer's actions (hover, place, Retry kept), the card over the conversation, the old thread held and the loading line, the tool row's gap, the open command card and the read's gutter, numbers,
+  folder and titles (`thread/tools.rs`), `unbroken`, the cut in the middle, the editor's place and width, one compaction line, the refused checkout; gallery layout tests for `thread-turn` and `app-details-over`.
+- New stories: `thread-turn` (rest, hover, loading), `app-details-over`; `thread-compaction` has the line while it runs and when it is done.
+- **Results:** `cargo test -p athena`: 1412 passed, 0 failed, 6 ignored. `cargo build --workspace --locked`: clean. `scripts/native/check.ps1`: build, names and docs ok, snapshots differ (below); its test step
+  failed three tests, fixed afterwards (two menu tests looked for the command without joiners; the gutter's test) and then the whole of `cargo test -p athena` run again. `check.ps1` as a whole was not run
+  again; `thread-tools-lookup` alone was rendered again and differs by the same pixel counts. Runtime tests, live checks and `a11y-check.ps1` were not run.
+
+### Snapshot differences (not accepted)
+
+76 changed and 4 new images, in `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\`, as `<name>-<theme>.diff.png` and `.actual.png` (new ones `.actual.png` only). I did not look at them.
+
+- Both t3 themes (`-t3-light`, `-t3-dark`): `app-frame-tabs`, `athena-skills`, `branch-selector`, `composer-asks`, `composer-subagent-asks`, `middle-truncate`, `panel-diff-divider`, `panel-diff`, `panel-subagent`,
+  `panel-subagents-narrow`, `python-selector`, `settings-import`, `thread-activity`, `thread-background-told`, `thread-background`, `thread-compaction`, `thread-details-skills`, `thread-details-subagents`,
+  `thread-details`, `thread-edge`, `thread-edit`, `thread-find`, `thread-header`, `thread-live-output`, `thread-live`, `thread-loaded`, `thread-navigator`, `thread-now`, `thread-retry`, `thread-row-status`,
+  `thread-tools-command`, `thread-tools-footer`, `thread-tools-group`, `thread-tools-long`, `thread-tools-lookup`.
+- Delta too: `thread-activity-delta`, `thread-live-output-delta`, `thread-delta`.
+- One theme: `panel-files-t3-dark`, `panel-skill-t3-dark`, `thread-t3-dark`.
+- New: `app-details-over-t3-light`, `app-details-over-t3-dark`, `thread-turn-t3-light`, `thread-turn-t3-dark`.
+
+### For the reviewer
+
+Choices the plan did not settle:
+- **Actions are on the turn's last reply only**; a reply between tool calls keeps right-click Copy.
+- **Older turns** have a Retry icon on hover, disabled where the prompt cannot be retried; only the newest broken turn has the word in sight.
+- **A turn read from disk** has no usage, so its time has no tooltip. One stopped while its text was arriving cannot be told from a finished one (nothing is stored), so it has no Retry in sight after a restart. A broken
+  turn without a reply has no Branch.
+- **The card over the conversation** closes on a press elsewhere, which still does what it was for; while a menu of the card is open it stays.
+- **The held thread** holds its header, card, message box and right panel too.
+- **The editor** is at least 200 px wide (a very short message's editor is wider than its bubble) and 440 px while it asks about files; its input reaches 8 px past the card's edge, unseen, so the text wraps as the bubble's.
+- **A compaction stopped midway** says "The context was not compacted."
+
+Not done:
+- **Flaw 37 in messages and replies**: their text is Kit's markdown view, which breaks "/tmp" after the slash where it does not fit. The current font makes the pictured story fit. Joiners in the source would break find
+  and copy; the fix is in Kit's line breaking.
+- A subagent's card still shows a retry's error on one cut line (the thread's retry row wraps).
+
+To look at:
+- The word joiners (U+2060) in code text: no box or gap in any command, path or argument.
+- `thread-tools-lookup-t3-dark` differs by 7 times as many pixels as the light one.
+- "Scroll to end": the fade over the last line, both themes.
+- The panel, settings-import, skills and tab stories: expected only from the cut in the middle and the code block's fill.
+
+### Checklist for the user
+
+1. In a thread, move the pointer over an answer: copy, retry, branch and the time show under it, nothing moves; rest on the time to see the tokens. Tab reaches them.
+2. Stop a turn: "Retry" stays under it.
+3. Make the window narrow and press the card's button in the title bar: the card opens over the conversation; click elsewhere or press `Esc`.
+4. Switch between two long threads: no empty page.
+5. Open a command's card: the command is written once, the folder only if it is another one. Open a read file: line numbers in a column.
+6. Edit a sent message: the text stays where it was; "Cancel" and "Send" are under it.
+7. `/compact`: one line, which says when it is done.
+8. Try to switch to a branch that would overwrite a change: a sentence, with git's words under "Details".
+9. Python row of the card: name and version first.
+
+### Visual check (Sonnet 5.6)
+
+80 images (76 changed, 4 new): 72 expected, 8 unexpected. Every group was looked at as baseline over actual, differing panels only. Where a group has many panels in both themes, a few panels were seen in one theme only.
+
+Unexpected:
+
+- `thread-tools-long-t3-dark`: unexpected — paths too long for one line now break inside a name, not after a slash: Folder "native/sr|c", "ne|sted", ".r|s"; Edited card "crates/na|tive", "tim|eline"; Read card "deep|ply"; MCP JSON "dee|ply". The Read card's "1  AAAA…" line also lost its "…" and is cut hard at the card's right border (bottom left panel).
+- `thread-tools-long-t3-light`: unexpected — the same breaks and the same hard cut.
+- `thread-header-t3-dark`: unexpected — the very long branch reads "…the" and its last letter is sliced, just left of "↑12 ↓345" (second group of panels, first row).
+- `thread-header-t3-light`: unexpected — the same sliced "…the".
+- `thread-edit-t3-dark`: unexpected — editor with attachments (third panel): thumbnails and the file icon start 4 px (2 logical) right of the message text below them; the file row's ✕ also ends well inside Send's right edge.
+- `thread-edit-t3-light`: unexpected — the same offset.
+- `thread-background-t3-dark`: unexpected — uneven gap above tool rows: "I start npm run dev" → "Running a command" is one gap, but "I start cargo watch -x check" → "Running a command" (the last one) is nearly twice it. Likely the hover footer's place reserved between a reply and its own tool row (flaw 14).
+- `thread-background-t3-light`: unexpected — the same double gap.
+
+Expected:
+
+- `thread-tools-lookup` (dark, light): expected — read numbers in a right-aligned gutter, no empty lines at the end of cards. Dark differs more because the removed card strip has a fill unlike the dark page, while in light fill and page are nearly the same colour.
+- `app-details-over` (dark, light; new): expected — card over the conversation, top right, button pressed.
+- `thread-turn` (dark, light; new): expected — rest, hover and loading; actions aligned under the answer; "Loading the thread…" centred.
+- `thread-tools-command`, `thread-tools-footer`, `thread-tools-group` (dark, light): expected — "Ran a command", "Folder …", footer on hover only, "Retry" on a stopped turn.
+- `thread-live-output` (dark, light, delta): expected — Python script without "$", indentation right.
+- `thread-activity` (dark, light, delta): expected — one gap between tool row and dots.
+- `thread-compaction` (dark, light): expected — one line that changes when done.
+- `thread-retry` (dark, light): expected — errors wrap, buttons centred.
+- `thread-details`, `thread-details-skills`, `thread-details-subagents` (dark, light): expected — "Uncommitted" dropped whole, cut in the middle without a gap.
+- `branch-selector`, `python-selector` (dark, light): expected — sentence with "Details"; "Python 3.12.7 · suggested".
+- `app-frame-tabs` (dark, light): expected — card button enabled where it was "no room".
+- `athena-skills`, `middle-truncate`, `panel-diff`, `panel-diff-divider`, `settings-import` (dark, light): expected — the gap at the ellipsis is gone.
+- `composer-asks`, `composer-subagent-asks` (dark, light): expected — no visible change beyond the cut path and glyph offsets.
+- `panel-files-t3-dark`, `panel-skill-t3-dark`: expected — no pill behind the code language.
+- `panel-subagent`, `panel-subagents-narrow` (dark, light): expected — "Running a command", plain names for old tool calls, a failed row's reason under its command.
+- `thread-background-told`, `thread-now` (dark, light): expected — footer gone at rest, its place kept; a long command wraps before "--test-threads=1".
+- `thread-delta`, `thread-t3-dark`: expected.
+- `thread-edge`, `thread-live` (dark, light): expected — footer on hover only, "The context was not compacted.", "Retry" kept on the broken turn.
+- `thread-find`, `thread-loaded`, `thread-navigator` (dark, light): expected — fade under "Scroll to end"; "Skill loaded" muted, lit on hover.
+- `thread-row-status` (dark, light): expected — the branch name is drawn as one line (sub-pixel shift only).
+
+No box, odd gap or missing glyph from the word joiners was seen.
+
+Flaws (CP12.8):
+
+1. Word joiners: a path longer than the line breaks inside a name (`thread-tools-long`). It should still break after a slash. Related to flaw 37.
+2. The long Read line in `thread-tools-long` is cut at the card's edge with no ellipsis.
+3. Long branch in the header: "…the" with a sliced letter.
+4. Editor: attachments 2 logical px right of the text; the ✕ column does not line up with "Send".
+5. A double gap before the newest turn's tool row (`thread-background`), against flaw 14.
+6. Judgement: while the editor asks about files, "Cancel" and "Send" stay live above "Send anyway" and "Keep editing", two sets of buttons for one action.
+7. Judgement: the kept "Retry" under "…then retry." is so faint in `thread-live` and `thread-edge` that it reads as disabled, above all in light. It was as faint before; check whether it is really disabled in that state.
+
+Outside CP12.8:
+
+- CP12.9: narrow panel approval card (`panel-subagents-narrow`): "Deny" sits on the card's padding edge and the title is cut ("Run the…").
+- CP12.10: branch selector notice: the ✕ sits below the first text line's centre (same in the baseline).
+
+### Review (Opus 5.6)
+
+**The user's answers** (passed on by the orchestrator): Retry and Branch on a turn's last reply only is right; the edit field keeps its least width (200 px, 440 while it asks about files), so it may be wider than a
+short bubble.
+
+The question said Copy and the time are on every reply. **They are not:** a reply between tool calls has none (it is copied
+from its right-click menu), as in t3code, and since a row kept for them there would open the gap step 5 closes. Copy and
+the time without Retry and Branch are only on a last reply that has no footer (one a steer cut off, say). Left as built;
+the orchestrator is told, so the user can say otherwise.
+
+**Found and fixed**
+- **Flaw 37, paths longer than a line** broke inside a name. `select::CodeText` now decides when the width is known: what
+  fits on a line is on one, a longer path breaks after its slashes ("https://" stays whole), a name too long for a line
+  after its own punctuation. Copying takes out only the joiners Athena put in, so one the text had itself stays, and
+  output is copied untouched. Find in thread reads messages, not cards, so the joiners never reach it. Tests:
+  `select.rs`; in `menu_tests.rs` a wrapped path is selected and copied whole.
+- **`Esc` with the card over the conversation** went to the message box first: it declined a waiting request or gave up
+  an edit, and the card stayed. It now closes the card and does nothing else. A skill or a subagent opened from that card
+  closes it, as Changes did. The toggle's command without a thread no longer arms it.
+- **While a thread opens** the message box was still the old thread's for up to 150 ms: a prompt typed and sent at once
+  went to the wrong thread. The box changes at once and takes the keyboard; only the page is held. At start, "No active
+  thread" no longer shows for a moment while the last thread is read.
+- **A reply cut off by a steer** lost its actions, and moved the page, whenever a later turn ran. A reply with a tool call
+  after it never keeps room for actions (visual check, flaw 5).
+- **Copying a search card** lost the line numbers of its matches: Copy all has them again. A selection inside the card
+  has the text without them, and a read file is copied without them.
+- **Editor:** a long paragraph's scrollbar was outside the card (only typed line breaks were counted); a big pasted
+  message no longer has every line measured each frame; files and the question start on the text's line and the ✕ is over
+  "Send" (flaw 4); while it asks about files the question's two buttons stand instead of "Cancel" and "Send" (flaw 6).
+- **A long numbered line** ends in an ellipsis again (flaw 2). **A cut in the middle** with less room than its tail
+  shows the end of the tail, never a sliced letter (flaw 3).
+- **Command folders** were cut at the wrong letter where lower case has another length ("İ").
+- **The faint Retry** (flaw 7) was disabled: that story's failed turn had no stored prompt, as a real one has. The story
+  has one now. `thread-edge` was not disabled.
+
+**Flaw 37 in messages and replies stays.** The named stories are right (looked at: `thread-skills`, `welcome`), because
+the app's font makes them fit. Elsewhere Kit's markdown can still break "/|tmp": joiners in its source would reach Find
+and Copy, and its line breaking is not open to a caller. It needs a change in Kit.
+
+**A turn stopped in the middle of its text** has no Retry in sight after a restart (it is there on hover). Looked for in
+what is stored: the part that had come is saved as an ordinary reply (`InferenceRunner::take_output`), the message's
+metadata has no mark, and a missing usage row proves nothing, as some providers send none. A stop during a tool call and
+a failed turn are known. No schema change is needed to know it from now on: a mark in the message's own JSON or in a side
+file, for new turns. That is more than this checkpoint: the user's to say.
+
+**Left**
+- A subagent's row in the conversation says a retry's error on one line, as the row is one line (CP12.1); its pane wraps it.
+- CP12.9, CP12.10: the two flaws the visual check lists outside this checkpoint.
+
+**Tests:** `cargo test -p athena`: 1418 passed, 6 ignored. `athena_core`, `athena_runtime`, `athena-acp`: all passed.
+`cargo build --workspace --locked`: clean. `scripts/native/check.ps1`: all ok; `a11y-check.ps1`: ok. The same 80 images as in the
+visual check, no other, are accepted. Looked at after the fixes, in one theme each: `thread-tools-long`, `thread-header`,
+`thread-edit`, `thread-background`, `thread-live`, `thread-tools-command`, `thread-tools-lookup`, `thread-edge`, `thread-now`,
+`panel-subagent`, `composer-asks`, `middle-truncate`. No live check with a model was run.

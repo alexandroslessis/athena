@@ -173,6 +173,15 @@ fn a_message_that_came_with_skills_has_one_line_naming_them_and_a_click_opens_on
         ["Open the skill release-notes", "Open the skill lint"]
     );
     let key = rig.key_of(1);
+    // A quiet line: the names in the muted colour, lit while the pointer is on the line (CP12.8).
+    let first = format!("loaded-skill:{}", crate::thread::skill_chip::loaded_id(key, 0));
+    let (muted, lit) = rig.cx.update(|cx| {
+        let palette = cx.design_theme().palette;
+        (palette.muted_foreground, palette.info_foreground)
+    });
+    assert_eq!(rig.layout().get(&first).unwrap().text_color, Some(muted.hsla().into()));
+    rig.hover(&format!("loaded-title:{key}"));
+    assert_eq!(rig.layout().get(&first).unwrap().text_color, Some(lit.hsla().into()));
     rig.click(&format!(
         "loaded-skill:{}",
         crate::thread::skill_chip::loaded_id(key, 1)

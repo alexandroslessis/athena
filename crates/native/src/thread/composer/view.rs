@@ -323,6 +323,8 @@ pub struct ComposerView {
     /// Where a sent message's editor was last drawn in the window: its menu goes where there is
     /// room.
     pub(super) card: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The width of the bubble a sent message's editor stands in for.
+    pub(super) bubble_width: Option<Pixels>,
     /// What had the keyboard in that editor when it was last drawn.
     pub(super) keyboard: Option<FocusHandle>,
     /// It writes to a subagent ([`super::child`], CP12.2): text only, in the right panel.
@@ -453,6 +455,7 @@ impl ComposerView {
             file_picker: real_file_picker(),
             lane_shift: 0.,
             card: Rc::default(),
+            bubble_width: None,
             keyboard: None,
             of_child,
             button_focus: cx.focus_handle(),
@@ -1640,6 +1643,16 @@ impl Render for ComposerView {
 }
 
 impl ComposerView {
+    /// A sent message's editor takes the width of the bubble it replaces.
+    pub(crate) fn set_bubble_width(&mut self, width: Option<Pixels>) {
+        self.bubble_width = width;
+    }
+
+    /// The width that editor was given.
+    pub(crate) fn bubble_width(&self) -> Option<Pixels> {
+        self.bubble_width
+    }
+
     /// The input with its keys: the menus' while one is open, a new line, a paste that attaches,
     /// chips on the clipboard, and Escape for whatever is open over it.
     pub(super) fn input_box(

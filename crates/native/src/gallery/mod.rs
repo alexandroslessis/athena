@@ -182,6 +182,8 @@ register_stories![
     sidebar::SIDEBAR_REMOVE,
     thread::THREAD,
     thread::THREAD_LIVE,
+    frame::DETAILS_OVER,
+    thread::THREAD_TURN,
     thread::THREAD_TIMELINE,
     thread::THREAD_FILES,
     thread::THREAD_SKILLS,

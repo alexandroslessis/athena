@@ -90,6 +90,7 @@ fn rig_made(
             .collect(),
         user_row: Some(1),
         last_row: Some(2),
+        broken: false,
     });
     backend.set_history("t1", items);
     let app = {

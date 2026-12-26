@@ -451,6 +451,10 @@ fn save(
     Ok(runtime.load())
 }
 
+/// The result a call gets when Stop ends the turn before it has one. It stays in the store: the
+/// app knows a stopped turn by it (CP12.8).
+pub const INTERRUPTED_CALL: &str = "Tool call was interrupted before completing";
+
 /// A user message answering every tool call of `messages` nothing answered, or `None`.
 pub(crate) fn interrupted_response(messages: &[Arc<Message>]) -> Option<Message> {
     let answered = messages
@@ -468,7 +472,7 @@ pub(crate) fn interrupted_response(messages: &[Arc<Message>]) -> Option<Message>
             response.add_tool_response_with_metadata(
                 request.id.clone(),
                 Ok(rmcp::model::CallToolResult::error(vec![
-                    rmcp::model::ContentBlock::text("Tool call was interrupted before completing"),
+                    rmcp::model::ContentBlock::text(INTERRUPTED_CALL),
                 ])),
                 request.metadata.as_ref(),
             );

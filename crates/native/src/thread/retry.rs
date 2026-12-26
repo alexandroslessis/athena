@@ -27,7 +27,6 @@ use crate::design::{
     motion,
     tokens::text,
 };
-use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
 
@@ -114,7 +113,6 @@ pub fn retry_row(
     let waits = retry.until_ms.is_some();
     let progress = retry.progress(model.read(cx).now_ms());
     let (now, stop) = (model.clone(), model.clone());
-    let tip = retry.error.clone();
     div()
         .id("request-retry")
         .flex()
@@ -151,14 +149,9 @@ pub fn retry_row(
                     div()
                         .id("request-retry-error")
                         .min_w_0()
-                        .truncate()
                         .text_color(palette.foreground.hsla())
+                        // The reason is never cut: it wraps (CP12.8).
                         .child(retry.error.clone())
-                        // One line: a longer error is whole in its tip (and in the notice, if
-                        // every try fails).
-                        .tip(move |window, cx| {
-                            crate::design::tooltip::view(tip.clone(), None, window, cx)
-                        })
                         .probe(),
                 )
                 .child(

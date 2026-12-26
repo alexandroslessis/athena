@@ -417,6 +417,7 @@ fn a_retry_that_drops_a_woken_turn_asks_first() {
         files: Vec::new(),
         user_row,
         last_row: Some(last_row),
+        broken: false,
     };
     let items = vec![
         HistoryItem::User {

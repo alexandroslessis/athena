@@ -118,4 +118,5 @@ With the sidebar focused (click it, or `F6` until it is):
   `Enter` opens, `Esc` closes.
 - **Settings:** `Ctrl+F` searches every page, `Esc` closes the settings.
 - **The thread's title**, while you rename it: `Esc` keeps the old title.
+- **The thread details card**, open over the conversation of a narrow window: `Esc` closes it.
 - **The permission menu** in the message box: the arrow keys move between the modes.

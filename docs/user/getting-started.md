@@ -76,7 +76,8 @@ A thread is one conversation with the agent, in one folder.
    - The paperclip (**Attach files**), pasting, or dropping a file anywhere on the
      thread attaches it.
 3. The answer streams in. What the agent does shows as cards in the conversation: the commands it
-   ran with their output, the files it changed with their diff. Click a card to open it. A command
+   ran with their output, the files it changed with their diff. Click a card to open it (an open
+   card names a command's folder only when it is not the thread's). A command
    (or script) that is still running opens by itself on its output as it prints, the last twelve
    lines with a scroll inside; the list follows the end until you scroll up in it, and the card
    closes again when the command ends, unless you opened it. Click it while it runs to close it.

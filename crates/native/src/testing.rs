@@ -217,6 +217,9 @@ impl Checks<'_> {
                                 | "subagent-area"
                                 | "subagents-rows"
                                 | "ask-body"
+                                // A sent message's input reaches 8px past its card: Kit wraps it
+                                // 10px short of its box, and the text must not move (CP12.8).
+                                | "message-edit-text"
                                 | "diff-list"
                                 | "diff-code"
                                 | "files-list"

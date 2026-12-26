@@ -1,9 +1,9 @@
 //! `MiddleTruncate`: a path or branch name that keeps its end when it does not fit
 //! (`crates/native/src/de…/theme.rs`): the head is cut with an ellipsis and the tail stays whole.
 //! [`split`] ports t3code's `splitForMiddleTruncate` (which part is the tail: the last path
-//! segment up to 16 characters, else 10, started on a word boundary); the element is a head that
-//! truncates (`min-w-0`, no wrap, text ellipsis) beside a tail that never shrinks, so GPUI's
-//! layout does the fitting and nothing is measured by hand.
+//! segment up to 16 characters, else 10, started on a word boundary); the element shrinks with its
+//! room and draws the head's beginning, "\u{2026}" and the tail as one line, so no gap follows the
+//! ellipsis (CP12.8; two boxes side by side left one).
 //!
 //! t3code: `apps/web/src/components/ui/middle-truncate.tsx` (`MiddleTruncate`,
 //! `splitForMiddleTruncate`). Reference: the branch line of a thread row,
@@ -11,8 +11,9 @@
 //! `middle-truncate`.
 
 use gpui_kit::{
-    InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, SharedString,
-    Styled as _, div, prelude::FluentBuilder as _,
+    App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, InteractiveElement as _,
+    IntoElement, LayoutId, ParentElement as _, Pixels, RenderOnce, ShapedLine, SharedString, Style,
+    Styled as _, TextAlign, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::dev::ProbeExt as _;
@@ -101,7 +102,7 @@ impl MiddleTruncate {
 }
 
 impl RenderOnce for MiddleTruncate {
-    fn render(self, _: &mut gpui_kit::Window, _: &mut gpui_kit::App) -> impl IntoElement {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let parts = split(&self.value, self.tail);
         div()
             .id(self.id)
@@ -111,25 +112,17 @@ impl RenderOnce for MiddleTruncate {
             .overflow_hidden()
             .whitespace_nowrap()
             .map(|row| match parts {
-                Some((head, tail)) => row
-                    .child(
-                        div()
-                            .id("head")
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .child(head)
-                            .probe(),
-                    )
-                    .child(
-                        div()
-                            .id("tail")
-                            .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .child(tail)
-                            .probe(),
-                    ),
+                Some((head, tail)) => row.child(
+                    div()
+                        .id("cut")
+                        .flex()
+                        .min_w_0()
+                        .child(Cut {
+                            head: head.into(),
+                            tail: tail.into(),
+                        })
+                        .probe(),
+                ),
                 None => row.child(
                     div()
                         .id("whole")
@@ -142,6 +135,112 @@ impl RenderOnce for MiddleTruncate {
                 ),
             })
             .probe()
+    }
+}
+
+/// What a `head` and a `tail` read as when `fits` says how much there is room for: both whole, or
+/// as much of the head as fits before "\u{2026}" and the tail.
+fn cut_middle(head: &str, tail: &str, fits: impl Fn(&str) -> bool) -> String {
+    let whole = format!("{head}{tail}");
+    if fits(&whole) {
+        return whole;
+    }
+    let ends: Vec<usize> = head.char_indices().map(|(at, _)| at).collect();
+    let with = |end: usize| format!("{}\u{2026}{tail}", head[..end].trim_end());
+    // The first end that no longer fits; the one before it is the longest that does.
+    let over = ends.partition_point(|end| fits(&with(*end)));
+    if over > 0 {
+        return with(ends[over - 1]);
+    }
+    // Not even the tail has room: as much of its end as has, so that no letter is cut through.
+    let starts: Vec<usize> = tail.char_indices().map(|(at, _)| at).collect();
+    let end = |start: usize| format!("\u{2026}{}", tail[start..].trim_start());
+    let first = starts.partition_point(|start| !fits(&end(*start)));
+    starts.get(first).map_or_else(|| "\u{2026}".into(), |start| end(*start))
+}
+
+/// The two parts drawn as one string. Two boxes side by side left a gap after the ellipsis: a box
+/// is as wide as the room, the text cut inside it ends at the last letter that fitted (CP12.8).
+struct Cut {
+    head: SharedString,
+    tail: SharedString,
+}
+
+fn shape(text: String, window: &Window) -> ShapedLine {
+    let style = window.text_style();
+    let size = style.font_size.to_pixels(window.rem_size());
+    let run = style.to_run(text.len());
+    window
+        .text_system()
+        .shape_line(text.into(), size, &[run], None)
+}
+
+impl IntoElement for Cut {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Cut {
+    type RequestLayoutState = ();
+    type PrepaintState = ShapedLine;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let whole = shape(format!("{}{}", self.head, self.tail), window);
+        // As wide as the whole text, and narrower when there is less room.
+        let mut style = Style::default();
+        style.size.width = whole.width().ceil().into();
+        style.size.height = window.line_height().into();
+        style.min_size.width = px(0.).into();
+        style.flex_shrink = 1.;
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        _: &mut App,
+    ) -> ShapedLine {
+        let room = bounds.size.width + px(0.5);
+        let shown = cut_middle(&self.head, &self.tail, |text| {
+            shape(text.to_string(), window).width() <= room
+        });
+        shape(shown, window)
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        line: &mut ShapedLine,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let height = window.line_height();
+        // A line that cannot be painted is left out, as GPUI's own text is.
+        let _ = line.paint(bounds.origin, height, TextAlign::Left, None, window, cx);
     }
 }
 
@@ -177,6 +276,19 @@ mod tests {
         );
         assert!(tail.starts_with("native-ui") || tail.starts_with("-ui") || tail.len() >= 4);
         assert!(tail.len() <= 16, "{tail}");
+    }
+
+    #[core::prelude::v1::test]
+    fn the_cut_keeps_the_tail_and_as_much_of_the_head_as_fits() {
+        let room = |n: usize| move |text: &str| text.chars().count() <= n;
+        assert_eq!(cut_middle("feature/a-very/", "going", room(40)), "feature/a-very/going");
+        assert_eq!(cut_middle("feature/a-very/", "going", room(11)), "featu\u{2026}going");
+        // No space before the ellipsis, and nothing of the head when nothing fits.
+        assert_eq!(cut_middle("a b c d ", "tail", room(7)), "a\u{2026}tail");
+        assert_eq!(cut_middle("αβγδε", "ωω", room(3)), "\u{2026}ωω");
+        // Room for less than the tail: its end, never a letter cut through.
+        assert_eq!(cut_middle("αβγδε", "ωψφ", room(3)), "\u{2026}ψφ");
+        assert_eq!(cut_middle("αβγδε", "ωψφ", room(1)), "\u{2026}");
     }
 
     #[core::prelude::v1::test]

@@ -30,17 +30,17 @@
 //! is around it, and Kit's selection does not start); the driver ([`driver`], mounted by the
 //! context-menu layer above the window's content) follows the drag and the release.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::{
-    App, Bounds, CursorStyle, Element, ElementId, FocusHandle, Global, GlobalElementId,
+    AnyElement, App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, FocusHandle, Global, GlobalElementId,
     HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollStrategy,
-    SharedString, Style, Styled as _, StyledText, TextLayout, UniformListScrollHandle, Window, WindowId, canvas,
+    SharedString, Style, Styled as _, StyledText, TextLayout, TextRun, UniformListScrollHandle, Window, WindowId, canvas,
     component::ActiveTheme as _, fill, point, px, relative,
 };
 
@@ -56,6 +56,8 @@ const PAST_END: f32 = 4.;
 pub enum Part {
     /// One piece of text (it may wrap, and may hold newlines).
     Text(SharedString),
+    /// The same of a path or a command, with the [`JOINER`]s of [`unbroken`] in it.
+    Code(SharedString),
     /// A command's or a tool's output, one line per row.
     Lines(Arc<Vec<ansi::Line>>),
 }
@@ -63,14 +65,14 @@ pub enum Part {
 impl Part {
     fn len(&self) -> usize {
         match self {
-            Part::Text(_) => 1,
+            Part::Text(_) | Part::Code(_) => 1,
             Part::Lines(lines) => lines.len(),
         }
     }
 
     fn line(&self, ix: usize) -> &str {
         match self {
-            Part::Text(text) => text,
+            Part::Text(text) | Part::Code(text) => text,
             Part::Lines(lines) => lines.get(ix).map_or("", |l| l.text.as_str()),
         }
     }
@@ -78,7 +80,7 @@ impl Part {
     /// Whether the two hold the same text.
     fn same(&self, other: &Part) -> bool {
         match (self, other) {
-            (Part::Text(a), Part::Text(b)) => a == b,
+            (Part::Text(a), Part::Text(b)) | (Part::Code(a), Part::Code(b)) => a == b,
             (Part::Lines(a), Part::Lines(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
         }
@@ -97,6 +99,80 @@ impl Pos {
     pub fn new(part: usize, line: usize, byte: usize) -> Self {
         Self { part, line, byte }
     }
+}
+
+/// Holds two characters together: no line break between them, and no width of its own.
+const JOINER: char = '\u{2060}';
+/// A place where a line may break, of no width either. As many bytes as [`JOINER`], so a place in
+/// the text means the same with either.
+const BREAK: char = '\u{200b}';
+/// The punctuation a line could break after.
+const AFTER: &str = "/\\:-|?!})]=&;,%.<>\"'";
+
+/// `text` as a card draws it: a path or a command goes to the next line whole where it fits there,
+/// instead of breaking after a slash or a colon (CP12.8). [`JOINER`]s are put after the
+/// punctuation a line could break at; what is copied has none ([`original`]). Drawn by
+/// [`CodeText`], which lets one that is longer than a line break after its slashes.
+pub fn unbroken(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        if AFTER.contains(c) && chars.peek().is_some_and(|next| !next.is_whitespace()) {
+            out.push(JOINER);
+        }
+    }
+    out
+}
+
+/// The part `range` of a text [`unbroken`] made, as it was before: only the joiners put in are
+/// left out, not one the text had itself.
+fn original(text: &str, range: Range<usize>) -> String {
+    let mut after = false;
+    let mut out = String::with_capacity(range.len());
+    for (at, c) in text.char_indices() {
+        let put_in = after && c == JOINER;
+        after = !put_in && AFTER.contains(c);
+        if !put_in && range.contains(&at) {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// A joined `text` for lines that hold less than its longest words: a word `wide` says is wider
+/// than a line may break after its slashes, and after any punctuation in a piece that is still
+/// too wide. `None` when every word fits.
+fn loosened(text: &str, wide: impl Fn(&str) -> bool) -> Option<String> {
+    let mut out: Option<String> = None;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let bare = word.trim_end();
+        if !bare.contains(JOINER) || !wide(bare) {
+            if let Some(out) = &mut out {
+                out.push_str(word);
+            }
+            continue;
+        }
+        let start = word.as_ptr() as usize - text.as_ptr() as usize;
+        let out = out.get_or_insert_with(|| text[..start].to_string());
+        // Its pieces: each ends after a slash (the last of several: not inside "https://").
+        let mut piece = 0;
+        let chars: Vec<(usize, char)> = word.char_indices().collect();
+        let mut add = |piece: &str| match wide(piece.trim_end()) {
+            true => out.extend(piece.chars().map(|c| if c == JOINER { BREAK } else { c })),
+            false => out.push_str(piece),
+        };
+        let slash = |c: Option<&(usize, char)>| c.is_some_and(|(_, c)| matches!(c, '/' | '\\'));
+        for (n, (at, c)) in chars.iter().enumerate() {
+            if *c == JOINER && n > 0 && slash(chars.get(n - 1)) && !slash(chars.get(n + 1)) {
+                add(&word[piece..*at]);
+                add(&BREAK.to_string());
+                piece = at + c.len_utf8();
+            }
+        }
+        add(&word[piece..]);
+    }
+    out
 }
 
 /// The text between two places of `parts`, lines joined by newlines.
@@ -127,7 +203,10 @@ fn text_between(parts: &[(SharedString, Part)], a: Pos, b: Pos) -> String {
                 out.push('\n');
             }
             first = false;
-            out.push_str(&line[s.min(e)..e]);
+            match part {
+                Part::Code(_) => out.push_str(&original(line, s.min(e)..e)),
+                _ => out.push_str(&line[s.min(e)..e]),
+            }
         }
     }
     out
@@ -430,10 +509,23 @@ impl Block {
     pub fn text(&self, key: impl Into<SharedString>, text: impl Into<SharedString>) -> Line {
         let (part, shown) = self.add(key.into(), Part::Text(text.into()));
         let text = match shown {
-            Part::Text(text) => text,
+            Part::Text(text) | Part::Code(text) => text,
             Part::Lines(_) => SharedString::default(),
         };
         Line::new(self.clone(), part, 0, text)
+    }
+
+    /// One piece of text that is a path or a command, or holds some: they are not broken where
+    /// they fit on a line ([`unbroken`]). Ranges for [`Line::highlights`] are of the joined text.
+    pub fn code(&self, key: impl Into<SharedString>, text: &str) -> Line {
+        let (part, shown) = self.add(key.into(), Part::Code(unbroken(text).into()));
+        let text = match shown {
+            Part::Text(text) | Part::Code(text) => text,
+            Part::Lines(_) => SharedString::default(),
+        };
+        let mut line = Line::new(self.clone(), part, 0, text.clone());
+        line.styled = Styled::Code(CodeText::joined(text));
+        line
     }
 
     /// Output lines: returns their part and the lines to show, and whether those are held back
@@ -448,7 +540,7 @@ impl Block {
         let held = !shown.same(&incoming);
         let shown = match shown {
             Part::Lines(shown) => shown,
-            Part::Text(_) => lines,
+            Part::Text(_) | Part::Code(_) => lines,
         };
         (part, shown, held)
     }
@@ -475,7 +567,162 @@ pub struct Line {
     part: usize,
     line: usize,
     text: SharedString,
-    styled: StyledText,
+    styled: Styled,
+}
+
+enum Styled {
+    Plain(StyledText),
+    Code(CodeText),
+}
+
+/// A path or a command ([`unbroken`]) as an element. A word that fits on a line is on one; one
+/// wider than a line breaks after its slashes, not inside a name. How wide a line is, is known
+/// only when the element is measured, so the text is made then.
+pub struct CodeText {
+    text: SharedString,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+    /// The width the text was last measured for.
+    measured: Rc<Cell<Option<Pixels>>>,
+    /// What is drawn, once its place is known.
+    drawn: Option<(SharedString, TextLayout, AnyElement)>,
+}
+
+impl CodeText {
+    pub fn new(text: &str) -> Self {
+        Self::joined(unbroken(text).into())
+    }
+
+    fn joined(text: SharedString) -> Self {
+        Self {
+            text,
+            highlights: Vec::new(),
+            measured: Rc::default(),
+            drawn: None,
+        }
+    }
+
+    /// The text for lines `width` wide, in the font of `run`.
+    fn fitted(
+        text: &SharedString,
+        width: Pixels,
+        size: Pixels,
+        run: &TextRun,
+        window: &Window,
+    ) -> SharedString {
+        let wide = |word: &str| {
+            // Most words are far from the edge either way: only the others are shaped.
+            let em = size * word.chars().filter(|c| *c != JOINER && *c != BREAK).count() as f32;
+            if em <= width {
+                return false;
+            }
+            if em * 0.2 > width {
+                return true;
+            }
+            let run = TextRun { len: word.len(), ..run.clone() };
+            let word = SharedString::from(word.to_string());
+            window.text_system().shape_line(word, size, &[run], None).width() > width
+        };
+        loosened(text, wide).map_or_else(|| text.clone(), SharedString::from)
+    }
+}
+
+impl IntoElement for CodeText {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for CodeText {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        _: &mut App,
+    ) -> (LayoutId, ()) {
+        let style = window.text_style();
+        let size = style.font_size.to_pixels(window.rem_size());
+        let line = window.line_height();
+        let (text, measured) = (self.text.clone(), self.measured.clone());
+        let run = style.to_run(text.len());
+        let id = window.request_measured_layout(Style::default(), move |known, room, window, _| {
+            let width = known.width.or(match room.width {
+                AvailableSpace::Definite(width) => Some(width),
+                _ => None,
+            });
+            measured.set(width);
+            let shown = match width {
+                Some(width) => Self::fitted(&text, width, size, &run, window),
+                None => text.clone(),
+            };
+            let lines = window
+                .text_system()
+                .shape_text(shown, size, std::slice::from_ref(&run), width, None)
+                .unwrap_or_default();
+            lines.iter().fold(gpui_kit::Size::default(), |all, one| {
+                let one = one.size(line);
+                gpui_kit::size(all.width.max(one.width).ceil(), all.height + one.height)
+            })
+        });
+        (id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        // The place is rounded to whole pixels: the lines are those that were measured.
+        let width = match self.measured.get() {
+            Some(width) if (width - bounds.size.width).abs() < px(1.) => width,
+            _ => bounds.size.width,
+        };
+        let style = window.text_style();
+        let size = style.font_size.to_pixels(window.rem_size());
+        let shown = Self::fitted(&self.text, width, size, &style.to_run(self.text.len()), window);
+        let mut styled = StyledText::new(shown.clone());
+        if !self.highlights.is_empty() {
+            styled = styled.with_highlights(std::mem::take(&mut self.highlights));
+        }
+        let layout = styled.layout().clone();
+        let mut element = styled.into_any_element();
+        let room = gpui_kit::size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
+        element.layout_as_root(room, window, cx);
+        element.prepaint_at(bounds.origin, window, cx);
+        self.drawn = Some((shown, layout, element));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some((_, _, element)) = &mut self.drawn {
+            element.paint(window, cx);
+        }
+    }
 }
 
 impl Line {
@@ -484,7 +731,7 @@ impl Line {
             block,
             part,
             line,
-            styled: StyledText::new(text.clone()),
+            styled: Styled::Plain(StyledText::new(text.clone())),
             text,
         }
     }
@@ -498,7 +745,10 @@ impl Line {
                 && self.text.is_char_boundary(r.end)
         });
         if fits {
-            self.styled = self.styled.with_highlights(highlights);
+            self.styled = match self.styled {
+                Styled::Plain(styled) => Styled::Plain(styled.with_highlights(highlights)),
+                Styled::Code(code) => Styled::Code(CodeText { highlights, ..code }),
+            };
         }
         self
     }
@@ -888,7 +1138,10 @@ impl Element for Line {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, LayoutId) {
-        let (text, ()) = self.styled.request_layout(id, inspector, window, cx);
+        let (text, ()) = match &mut self.styled {
+            Styled::Plain(styled) => styled.request_layout(id, inspector, window, cx),
+            Styled::Code(code) => code.request_layout(id, inspector, window, cx),
+        };
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         style.flex_direction = gpui_kit::FlexDirection::Column;
@@ -905,8 +1158,16 @@ impl Element for Line {
         cx: &mut App,
     ) -> Hitbox {
         let inner = window.layout_bounds(*text);
-        self.styled
-            .prepaint(id, inspector, inner, &mut (), window, cx);
+        match &mut self.styled {
+            Styled::Plain(styled) => styled.prepaint(id, inspector, inner, &mut (), window, cx),
+            Styled::Code(code) => {
+                code.prepaint(id, inspector, inner, &mut (), window, cx);
+                // The same places as in the block's text, whose breaks it may have.
+                if let Some((shown, ..)) = &code.drawn {
+                    self.text = shown.clone();
+                }
+            }
+        }
         window.insert_hitbox(bounds, HitboxBehavior::Normal)
     }
 
@@ -921,7 +1182,13 @@ impl Element for Line {
         cx: &mut App,
     ) {
         let store = store_or_new(cx);
-        let layout = self.styled.layout().clone();
+        let layout = match &self.styled {
+            Styled::Plain(styled) => styled.layout().clone(),
+            Styled::Code(code) => match &code.drawn {
+                Some((_, layout, _)) => layout.clone(),
+                None => return,
+            },
+        };
         let window_id = window.window_handle().window_id();
         let clip = window.content_mask().bounds;
         store.0.borrow_mut().rows.push(Painted {
@@ -981,8 +1248,15 @@ impl Element for Line {
                 window.prevent_default();
             }
         });
-        self.styled
-            .paint(id, inspector, self.styled.layout().bounds(), &mut (), &mut (), window, cx);
+        match &mut self.styled {
+            Styled::Plain(styled) => {
+                let at = styled.layout().bounds();
+                styled.paint(id, inspector, at, &mut (), &mut (), window, cx)
+            }
+            Styled::Code(code) => {
+                code.paint(id, inspector, bounds, &mut (), &mut (), window, cx)
+            }
+        }
     }
 }
 
@@ -992,7 +1266,9 @@ impl Element for Line {
 pub(crate) fn point_of(text: &str, byte: usize, cx: &App) -> Option<Point<Pixels>> {
     let store = store(cx)?;
     let state = store.0.borrow();
-    let row = state.rows.iter().rev().find(|r| r.text == text)?;
+    // A path wider than its line is drawn with breaks where it has joiners.
+    let joined = |row: &Painted| row.text.replace(BREAK, "\u{2060}");
+    let row = state.rows.iter().rev().find(|r| r.text == text || joined(r) == text)?;
     let at = row.layout.position_for_index(byte)?;
     Some(point(at.x, at.y + row.layout.line_height() / 2.))
 }
@@ -1010,6 +1286,54 @@ mod tests {
             ("command".into(), Part::Text("cargo test".into())),
             ("output".into(), lines(&["running 2 tests", "ok one", "ok two"])),
         ]
+    }
+
+    #[test]
+    fn a_path_or_a_command_has_no_place_to_break_and_is_copied_as_it_is() {
+        let command = r"rg -n / C:\Users\me/tmp --max-depth=2";
+        let drawn = unbroken(command);
+        // Only after punctuation inside a word, so a line still breaks at its spaces.
+        assert!(drawn.contains("C:\u{2060}\\\u{2060}Users"), "{drawn:?}");
+        assert!(drawn.contains(" / "), "{drawn:?}");
+        assert_eq!(drawn.replace('\u{2060}', ""), command);
+        let parts = vec![("command".into(), Part::Code(drawn.clone().into()))];
+        let whole = text_between(&parts, Pos::new(0, 0, 0), Pos::new(0, 0, drawn.len()));
+        assert_eq!(whole, command);
+        // A part of it that begins at a joiner.
+        let from = drawn.find("Users").unwrap() - JOINER.len_utf8();
+        let some = text_between(&parts, Pos::new(0, 0, from), Pos::new(0, 0, drawn.len()));
+        assert_eq!(some, r"Users\me/tmp --max-depth=2");
+    }
+
+    #[test]
+    fn a_joiner_the_text_had_itself_is_copied() {
+        for text in ["a/\u{2060}b\u{2060}c", "\u{2060}x", "a/\u{2060}/b"] {
+            let drawn = unbroken(text);
+            assert_eq!(original(&drawn, 0..drawn.len()), text, "{text:?}");
+        }
+        // Output has none put in: all of it is copied.
+        let out = vec![("output".into(), lines(&["a/\u{2060}b"]))];
+        assert_eq!(text_between(&out, Pos::new(0, 0, 0), Pos::new(0, 0, 99)), "a/\u{2060}b");
+    }
+
+    #[test]
+    fn a_word_wider_than_a_line_breaks_after_its_slashes() {
+        let bare = |s: &str| s.chars().filter(|c| *c != JOINER && *c != BREAK).count();
+        let shown = |text: &str, room: usize| {
+            let joined = unbroken(text);
+            let shown = loosened(&joined, |w| bare(w) > room);
+            // Every place in the text means the same in both.
+            assert!(shown.as_ref().is_none_or(|s| s.len() == joined.len()), "{text}");
+            shown.map(|s| s.replace(JOINER, "").replace(BREAK, "|"))
+        };
+        assert_eq!(shown("cat src/main.rs", 11), None, "it fits on the next line");
+        assert_eq!(
+            shown("cat src/main.rs deep/nested/main.rs -n", 11).as_deref(),
+            Some("cat src/main.rs deep/|nested/|main.rs -n")
+        );
+        assert_eq!(shown("https://a.example/b", 12).as_deref(), Some("https://|a.example/|b"));
+        // A name still too wide breaks after its own punctuation.
+        assert_eq!(shown("a/one-two.three", 9).as_deref(), Some("a/|one-|two.|three"));
     }
 
     #[test]

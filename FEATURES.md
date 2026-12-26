@@ -95,6 +95,14 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   `description` argument of `terminal` and `run_script`, and "Flagged: ..." with the reason) and a
   "Details" toggle for the rest, whatever the mode (CP10.5).
 - **Interface (native, GPUI):** threads and projects in a sidebar (a thread stays in the project it was started in, even when two projects share a folder; removing a project, after a question, archives its threads so nothing rebuilds it, and a restored one is under No project; the automatic group of a repository's folder has the same menu, and renaming it or changing its icon makes it a project of yours, CP11.8; thread ages read `now`, `5m`, `3h`, `2d`, `2mo`, `1y`; the sidebar has no bottom bar: Settings and Usage are two buttons at the top right of the title bar, before a thin divider and the panel toggles, with or without a thread; the open thread's title there is one button with its actions menu, a chevron on hover and double click to rename, and the project's name starts a new thread in it, CP11.9; the highlighted row is round at all four corners; the app icon is the alpha on a dark gradient in Zed's icon colours, CP10.9, steeper on the small frames so the taskbar shows it, CP11.2), the thread view with tool cards
+  (CP12.8: under a turn's last reply Copy, Retry, Branch and the time come on hover and on keyboard
+  focus without moving anything, the turn's tokens in the time's tooltip, and a failed or stopped turn
+  keeps its Retry in sight; a command is shown once, in its row while closed and in its card while
+  open, its folder labelled and only when it is not the thread's, a read file's line numbers in a
+  column, no empty lines at the end, and paths not broken at a slash; a sent message's editor stands
+  where its bubble was, as wide, with **Cancel** and **Send**; a thread that opens keeps the old one
+  on screen until it can be drawn; the thread details card opens over the conversation where there is
+  no room beside it)
   (its message navigator has a mark for every message of the thread from the start and loads the
   older part a jump needs; a context compaction leaves a lasting "Context compacted: 231k to 40k
   tokens" line where it happened, CP10.4; `Ctrl+F` finds in the whole thread, typed messages

@@ -45,8 +45,12 @@
 //! 46rem`). References: `app-thread-dark.png` (the thread), `app-hover_reply_closeup-dark.png`
 //! (the reply's hover footer: copy, time), `app-codeblock_closeup-dark.png` (code).
 
-use crate::design::tokens::TextWeight as _;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use crate::design::a11y::AccessibleExt as _;
+use crate::design::tokens::TextWeight as _;
 use gpui_kit::{
     MouseDownEvent,
     MouseButton,
@@ -67,11 +71,14 @@ use super::edge::{self, ICON_BOX, ICON_GAP};
 use super::find::{self, FindBar, FindBarEvent};
 use super::markdown;
 use super::model::editing::UnsentEdit;
-use super::model::{Body, FOLD_LINES, Row, RowKind, ThreadModel, ThreadPhase, Thumb, folds};
+use super::model::{
+    Body, FOLD_LINES, ReplyActions, Row, RowKind, ThreadModel, ThreadPhase, Thumb, folds,
+};
 use super::navigator as nav;
 use super::now::ThreadNow;
 use super::scroller::Timeline;
 use super::skill_chip;
+use super::turn_actions;
 use crate::design::{
     Button, EmptyState,
     button::{self, Variant, icon_button},
@@ -84,16 +91,20 @@ use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
 
+/// What a thread's page says while its history is still being read.
+pub const LOADING: &str = "Loading the thread\u{2026}";
 /// t3code's `--chat-content-max-width` (46rem).
 pub const LANE: f32 = 736.;
 /// The space left and right of a row of the timeline (and so of the lane when the area is narrow).
 pub const ROW_PAD: f32 = 16.;
 /// The space above the first row of the timeline.
 pub const TOP_INSET: f32 = 20.;
+/// How far up from the timeline's foot the text fades while "Scroll to end" is over it.
+const JUMP_FADE: f32 = 64.;
 /// An older page loads when the list's top row is this close to the first loaded row.
 pub const LOAD_MARGIN: usize = 8;
 /// The space between two rows.
-const ROW_GAP: f32 = 12.;
+pub(super) const ROW_GAP: f32 = 12.;
 
 /// The timeline's list in a view of its own (CP8.10): while something moves it is reused from the
 /// last frame (`motion::embed`) and the rings and dots of its rows are painted by the thread
@@ -106,6 +117,8 @@ pub struct TimelinePane {
     shift: f32,
     /// The editor of the sent message being edited: drawn in the place of its row.
     editor: Option<Entity<ComposerView>>,
+    /// The width each user message's bubble was last drawn with, by row: its editor takes it.
+    widths: BubbleWidths,
     /// What the thread is doing now, drawn under the newest row (CP12.4).
     now: Entity<ThreadNow>,
     _subscriptions: Vec<Subscription>,
@@ -124,6 +137,7 @@ impl TimelinePane {
             model,
             shift: 0.,
             editor: None,
+            widths: BubbleWidths::default(),
             now,
             _subscriptions: subscriptions,
         }
@@ -142,6 +156,7 @@ impl Render for TimelinePane {
         let rows = self.model.clone();
         let shift = self.shift;
         let editor = self.editor.clone();
+        let widths = self.widths.clone();
         let now = self.now.clone();
         // With no row to stand under (the only turn was undone) the lines stand alone at the top.
         let alone = {
@@ -163,7 +178,7 @@ impl Render for TimelinePane {
                 .child(now_lane(&now, shift))
         });
         let list = Timeline::new("timeline-list", scroller, move |ix, window, cx| {
-            render_row(&rows, ix, shift, editor.as_ref(), &now, window, cx)
+            render_row(&rows, ix, shift, editor.as_ref(), &widths, &now, window, cx)
         })
         .rows(ROW_PAD, crate::design::tokens::scale::space(ROW_GAP))
         .insets(TOP_INSET, 24.);
@@ -296,6 +311,9 @@ impl ThreadView {
         if editing.as_ref().map(|e| e.id) == self.editor.as_ref().map(|e| e.id) {
             return;
         }
+        let model = self.model.read(cx);
+        let edited = model.editing_ix().and_then(|ix| model.rows().get(ix));
+        let width = edited.and_then(|row| self.pane.read(cx).widths.borrow().get(&row.key).copied());
         self.editor = editing.map(|editing| {
             let (thread, backend) = (self.model.clone(), self.model.read(cx).backend());
             let key = editing.sent.session.clone();
@@ -303,7 +321,9 @@ impl ThreadView {
                 ComposerModel::new(Target::Edit(editing.sent), backend, Some(thread), cx)
             });
             let view = gpui_kit::AppContext::new(cx, |cx| {
-                ComposerView::new(model, key, Some(editing.typed), window, cx)
+                let mut view = ComposerView::new(model, key, Some(editing.typed), window, cx);
+                view.set_bubble_width(width);
+                view
             });
             let subscriptions = [
                 // Its row grows and shrinks with it.
@@ -511,7 +531,23 @@ impl ThreadView {
         let palette = cx.design_theme().palette;
         let model = self.model.clone();
         let hover_border = palette.muted_foreground.hsla().opacity(0.6);
-        div()
+        let surface = palette.background.hsla();
+        // The text under it fades out, so the pill lies on no line that reads (CP12.8).
+        let fade = div()
+            .id("jump-fade")
+            .absolute()
+            .left_0()
+            // Clear of the scrollbar.
+            .right(px(16.))
+            .bottom_0()
+            .h(px(JUMP_FADE))
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(surface.opacity(0.), 0.),
+                linear_color_stop(surface, 0.75),
+            ))
+            .probe();
+        let pill = div()
             .absolute()
             .left_0()
             .right_0()
@@ -552,7 +588,15 @@ impl ThreadView {
                         model.update(cx, |m, cx| m.scroll_to_end(cx));
                     })
                     .probe(),
-            )
+            );
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(px(JUMP_FADE))
+            .child(fade)
+            .child(pill)
             .into_any_element()
     }
 
@@ -803,6 +847,9 @@ impl Render for ThreadView {
         let scroller = model.scroller().clone();
         let scrolled_up = scroller.read(cx).is_scrolled_up();
         let finding = model.find_state().is_open();
+        // The frame keeps the last page while a thread's history is read (CP12.8): a view that is
+        // still reading has been waited for, and says so.
+        let reading = phase == ThreadPhase::Loading && model.rows().is_empty();
 
         let timeline = match phase {
             ThreadPhase::Failed(why) => {
@@ -811,7 +858,6 @@ impl Render for ThreadView {
                     .description(why)
                     .into_any_element()
             }
-            // Local data: no spinner while the first page is read (it takes a frame or two).
             ThreadPhase::Loading | ThreadPhase::Ready => {
                 let pane = self.pane.clone();
                 let pane_id = pane.entity_id();
@@ -863,6 +909,7 @@ impl Render for ThreadView {
                     // The rows' rings and dots, over the rows and under the navigator, the
                     // scroll button and the composer (CP8.10).
                     .child(motion::painter(pane_id))
+                    .when(reading, |d| d.child(reading_line(&palette)))
                     .children(navigator)
                     .when(scrolled_up, |d| d.child(self.scroll_to_end_button(cx)))
                     .when_some(self.find_overlay(cx), |d, bar| d.child(bar))
@@ -909,6 +956,32 @@ impl Render for ThreadView {
     }
 }
 
+/// In the middle of a thread's page while its history is still being read.
+pub(crate) fn reading_line(palette: &Palette) -> impl IntoElement + use<> {
+    div()
+        .id("thread-loading")
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .text_size(text::SM.size())
+        .line_height(text::SM.line_height())
+        .text_color(palette.muted_foreground.hsla())
+        .child(motion::spinner("thread-loading-ring", 14.))
+        .child(
+            div()
+                .id("thread-loading-text")
+                .named(Role::Status, LOADING)
+                .child(LOADING)
+                .probe_text(LOADING),
+        )
+        .probe()
+}
+
 /// The find highlights' fills: every match, and the current one (the warning accent, as an
 /// editor's find marks matches in amber; the text stays readable over both in either theme).
 pub fn find_colors(cx: &App) -> (gpui_kit::Hsla, gpui_kit::Hsla) {
@@ -940,6 +1013,8 @@ pub fn day_time_label(at_ms: i64, now_ms: i64) -> String {
     }
 }
 
+type BubbleWidths = Rc<RefCell<HashMap<u64, Pixels>>>;
+
 /// One row, in the content lane. The row is read in place (a card's output and diff are not
 /// copied per frame). The lane is centred in the row, or `shift` px left of the centre (CP8.10).
 fn render_row(
@@ -947,6 +1022,7 @@ fn render_row(
     ix: usize,
     shift: f32,
     editor: Option<&Entity<ComposerView>>,
+    widths: &BubbleWidths,
     now: &Entity<ThreadNow>,
     window: &mut Window,
     cx: &mut App,
@@ -979,6 +1055,18 @@ fn render_row(
     let actions_shown = actions_focus
         .as_ref()
         .is_some_and(|h| h.contains_focused(window, cx) && window.last_input_was_keyboard());
+    // Who draws a reply's actions, and the hover state the reply and its footer share (CP12.8).
+    let turn = model.read(cx).rows().get(ix).and_then(|row| match row.kind {
+        RowKind::Assistant { .. } => Some(model.read(cx).reply_actions(ix)),
+        RowKind::Footer(_) => Some(ReplyActions::Footer(row.key)),
+        _ => None,
+    });
+    let turn_hover = match turn {
+        Some(ReplyActions::Footer(footer)) => {
+            Some(turn_actions::hover_state(footer, window, cx))
+        }
+        _ => None,
+    };
     let cx: &App = cx;
     let Some(row) = model.read(cx).rows().get(ix) else {
         return div().into_any_element();
@@ -1002,21 +1090,35 @@ fn render_row(
     let editor = edited.filter(|(_, at)| *at == ix).map(|(view, _)| view);
     let dimmed_by = edited.filter(|(_, at)| *at < ix).map(|(view, _)| view);
     let content = match &row.kind {
-        RowKind::User { .. } if editor.is_some() => div()
-            .id(("user-edit", key))
-            .flex()
-            .justify_end()
-            .child(div().w(relative(0.8)).min_w_0().children(editor.cloned()))
-            .probe()
-            .into_any_element(),
+        RowKind::User { .. } if editor.is_some() => {
+            // The editor has its bubble's width; a message never drawn as one, a bubble's most.
+            let measured = editor.is_some_and(|e| e.read(cx).bubble_width().is_some());
+            div()
+                .id(("user-edit", key))
+                .flex()
+                .justify_end()
+                .child(
+                    div()
+                        .map(|d| match measured {
+                            true => d.max_w(relative(0.8)),
+                            false => d.w(relative(0.8)),
+                        })
+                        .min_w_0()
+                        .children(editor.cloned()),
+                )
+                .probe()
+                .into_any_element()
+        }
         RowKind::User {
             text,
             images,
             files,
             expanded,
             ..
-        } => user_row(model, row, text, images, files, *expanded, held, actions, cx),
-        RowKind::Assistant { body } => assistant_row(model, row, body, held, actions, cx),
+        } => user_row(model, row, text, images, files, *expanded, held, actions, widths, cx),
+        RowKind::Assistant { body } => {
+            assistant_row(model, row, body, held, actions, turn, turn_hover, cx)
+        }
         RowKind::Reasoning {
             body,
             duration_ms,
@@ -1040,7 +1142,14 @@ fn render_row(
             )
         }
         RowKind::Work(group) => cards::work_row(model, row, group, cx),
-        RowKind::Footer(footer) => cards::footer_row(model, row, footer, cx),
+        RowKind::Footer(footer) => {
+            let hover = turn_hover.unwrap_or_else(|| unreachable!("made for every footer"));
+            let shown = turn_actions::Shown {
+                shown: actions.shown || hover.read(cx).any(),
+                focus: actions.focus,
+            };
+            cards::footer_row(model, row, footer, shown, &hover, cx)
+        }
         RowKind::Notice {
             error,
             text,
@@ -1394,10 +1503,12 @@ fn user_row(
     expanded: bool,
     held: Option<Entity<TextViewState>>,
     actions: Actions,
+    widths: &BubbleWidths,
     cx: &App,
 ) -> AnyElement {
     let palette = cx.design_theme().palette;
     let key = row.key as usize;
+    let measured = (widths.clone(), row.key);
     let long = folds(text);
     let folded = long && !expanded;
     let asked = model.read(cx).retry_asked() == Some(row.key);
@@ -1450,10 +1561,23 @@ fn user_row(
                 .on_mouse_down(MouseButton::Right, message_menu(model, row.key))
                 .max_w(relative(0.8))
                 .min_w_0()
+                .relative()
                 .p(px(12.))
                 .rounded(px(16.))
                 .bg(palette.message_surface.hsla())
                 .text_color(palette.message_foreground.hsla())
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            measured.0.borrow_mut().insert(measured.1, bounds.size.width);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
                 .when_some(thumbs, |d, thumbs| d.child(thumbs))
                 .when_some(chips, |d, chips| d.child(chips))
                 .when(!text.is_empty(), |d| {
@@ -1541,18 +1665,28 @@ pub(crate) fn fold_toggle(
         .probe()
 }
 
+/// A reply. Its turn's last one has its actions in the turn's footer row (`turn_actions`), shown
+/// while the pointer is here too; one between tool calls has none.
+#[allow(clippy::too_many_arguments)]
 fn assistant_row(
     model: &Entity<ThreadModel>,
     row: &Row,
     body: &Body,
     held: Option<Entity<TextViewState>>,
     actions: Actions,
+    turn: Option<ReplyActions>,
+    turn_hover: Option<Entity<turn_actions::TurnHover>>,
     cx: &App,
 ) -> AnyElement {
     let key = row.key as usize;
+    let own = (turn == Some(ReplyActions::Own))
+        .then(|| message_actions(model, row, "assistant-row", false, actions, cx));
     div()
         .id(("assistant", key))
         .group("assistant-row")
+        .when_some(turn_hover, |d, hover| {
+            d.on_hover(turn_actions::watch(&hover, turn_actions::Part::Reply))
+        })
         .flex()
         .flex_col()
         .gap(px(6.))
@@ -1565,14 +1699,7 @@ fn assistant_row(
                 .child(body_view(body, held.as_ref(), ("message", key), cx))
                 .probe(),
         )
-        .child(message_actions(
-            model,
-            row,
-            "assistant-row",
-            false,
-            actions,
-            cx,
-        ))
+        .children(own)
         .probe()
         .into_any_element()
 }
@@ -1760,7 +1887,7 @@ fn command_row(
                 .child(
                     div()
                         .font_family(mono.clone())
-                        .child(block.text("command", command.clone())),
+                        .child(block.code("command", &command)),
                 )
                 .probe(),
         )

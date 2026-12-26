@@ -343,14 +343,15 @@ fn tool_line(
         }),
         ..Default::default()
     };
-    let line = format!("{}  {}", tool.name, tool.preview);
+    // A path or a command in it goes to the next line whole (CP12.8).
+    let name_len = crate::select::unbroken(&tool.words()).len();
     div()
         .min_w_0()
         .font_family(cx.theme().mono_font_family.clone())
         .child(
             block
-                .text(format!("tool:{j}"), line)
-                .highlights(vec![(0..tool.name.len(), name)]),
+                .code(format!("tool:{j}"), &tool.line())
+                .highlights(vec![(0..name_len, name)]),
         )
         .into_any_element()
 }

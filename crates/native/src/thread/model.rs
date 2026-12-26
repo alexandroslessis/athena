@@ -266,6 +266,17 @@ pub enum RowKind {
     Background(Arc<FinishedJob>),
 }
 
+/// Who draws the actions of a reply ([`ThreadModel::reply_actions`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplyActions {
+    /// The footer with this key: the reply is its turn's last.
+    Footer(u64),
+    /// The reply's own row (no footer comes: a turn the store kept none for).
+    Own,
+    /// Nobody: a reply between tool calls, or one still being written.
+    None,
+}
+
 /// One row of the timeline. `key` is stable for the row's life (element ids, toggles).
 pub struct Row {
     pub key: u64,
@@ -357,6 +368,9 @@ pub enum ThreadPhase {
     Failed(String),
 }
 
+/// What a compaction's line says when its turn ended before it was done.
+const NOT_COMPACTED: &str = "The context was not compacted.";
+
 /// The streaming turn's rows.
 #[derive(Default)]
 struct LiveTurn {
@@ -371,6 +385,8 @@ struct LiveTurn {
     /// A queued prompt joined the turn while the history was being read: its row may be missing,
     /// so "the last user row" is not the last stored one, and every row is read again at the end.
     missed_steer: bool,
+    /// The line of the compaction under way: it says when it is done (CP12.8).
+    compacting: Option<u64>,
     /// The reasoning row being streamed into and when it started.
     reasoning: Option<(u64, i64)>,
     /// The reply row being streamed into.
@@ -1436,9 +1452,11 @@ impl ThreadModel {
                 files,
                 user_row,
                 last_row,
+                broken,
             } => {
                 let mut footer = Footer::new(files.clone(), None, None, *user_row, *last_row);
                 footer.woken = user_row.is_none();
+                footer.broken = *broken;
                 (RowKind::Footer(footer), None)
             }
             HistoryItem::Background { job } => (RowKind::Background(job.clone()), None),
@@ -1494,6 +1512,15 @@ impl ThreadModel {
         if let Some(ix) = sign.and_then(|key| self.index_of(key)) {
             self.remeasure(ix, cx);
         }
+        // A prompt that joined the turn ends the reply above it, which then has its own actions.
+        if matches!(kind, RowKind::User { .. })
+            && let Some(ix) = self
+                .rows
+                .iter()
+                .rposition(|r| matches!(r.kind, RowKind::Assistant { .. } | RowKind::Footer(_)))
+        {
+            self.remeasure(ix, cx);
+        }
         let key = self.key();
         self.rows.push(Row::new(key, kind, at_ms));
         self.scroller.update(cx, |list, cx| {
@@ -1508,6 +1535,22 @@ impl ThreadModel {
         if let Some(ix) = self.rows.len().checked_sub(1) {
             self.remeasure(ix, cx);
         }
+    }
+
+    /// Says `text` on the line of the compaction under way; `false` when there is none.
+    fn compaction_done(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
+        let Some(key) = self.live.as_mut().and_then(|live| live.compacting.take()) else {
+            return false;
+        };
+        let Some(ix) = self.index_of(key) else {
+            return false;
+        };
+        if let RowKind::Notice { text: line, .. } = &mut self.rows[ix].kind {
+            *line = text.to_string().into();
+        }
+        self.remeasure(ix, cx);
+        cx.notify();
+        true
     }
 
     /// Marks row `ix` for measuring again (its height may have changed).
@@ -2884,6 +2927,48 @@ impl ThreadModel {
                 .is_some_and(|r| r.key == key)
     }
 
+    /// The footer of the newest turn that has one.
+    pub fn newest_footer(&self) -> Option<u64> {
+        self.rows
+            .iter()
+            .rev()
+            .find(|r| matches!(r.kind, RowKind::Footer(_)))
+            .map(|r| r.key)
+    }
+
+    /// The reply the footer `footer` is about: the last one of its turn, if the turn said
+    /// anything.
+    pub fn answer_of(&self, footer: u64) -> Option<u64> {
+        let ix = self.index_of(footer)?;
+        self.rows[..ix]
+            .iter()
+            .rev()
+            .take_while(|r| !matches!(r.kind, RowKind::User { .. } | RowKind::Footer(_)))
+            .find(|r| matches!(r.kind, RowKind::Assistant { .. }))
+            .map(|r| r.key)
+    }
+
+    /// Who draws the actions of the reply in row `ix` (see [`super::turn_actions`]).
+    pub fn reply_actions(&self, ix: usize) -> ReplyActions {
+        // One a tool call follows is not its turn's last word, whatever comes of the turn.
+        let said = |goes_on: bool| match goes_on {
+            true => ReplyActions::None,
+            false => ReplyActions::Own,
+        };
+        let mut worked = false;
+        for row in self.rows.iter().skip(ix + 1) {
+            match row.kind {
+                RowKind::Footer(_) => return ReplyActions::Footer(row.key),
+                RowKind::Assistant { .. } => return ReplyActions::None,
+                // A turn that runs is the newest one's, not this reply's.
+                RowKind::User { .. } => return said(worked),
+                RowKind::Work(_) => worked = true,
+                _ => {}
+            }
+        }
+        said(self.live.is_some() || worked)
+    }
+
     fn set_busy(&mut self, key: u64, busy: bool, cx: &mut Context<Self>) {
         if let Some((_, row)) = self.row_mut(key)
             && let RowKind::Footer(footer) = &mut row.kind
@@ -3350,15 +3435,23 @@ impl ThreadModel {
                     if kind == "compacted" {
                         self.read_skills(cx);
                     }
-                    self.push(
-                        RowKind::Notice {
-                            error: false,
-                            text: text.clone().into(),
-                            compaction: kind == "compacting" || kind == "compacted",
-                        },
-                        None,
-                        cx,
-                    );
+                    // One line for a compaction: it changes when it is done.
+                    if !(kind == "compacted" && self.compaction_done(text, cx)) {
+                        let key = self.push(
+                            RowKind::Notice {
+                                error: false,
+                                text: text.clone().into(),
+                                compaction: kind == "compacting" || kind == "compacted",
+                            },
+                            None,
+                            cx,
+                        );
+                        if kind == "compacting"
+                            && let Some(live) = &mut self.live
+                        {
+                            live.compacting = Some(key);
+                        }
+                    }
                 }
                 if let Some(live) = &mut self.live {
                     live.text = None;
@@ -3376,6 +3469,8 @@ impl ThreadModel {
                 }
                 self.sync_wait(now_ms);
                 self.end_reasoning(now_ms, cx);
+                // A turn stopped in the middle of a compaction leaves no line saying it goes on.
+                self.compaction_done(NOT_COMPACTED, cx);
                 let streamed = self.live.as_ref().is_some_and(|live| live.text.is_some());
                 // A turn not seen whole (or not seen at all: its end alone) is read back from
                 // the store; the notice pushed below stays after it.
@@ -3383,6 +3478,7 @@ impl ThreadModel {
                 let rewritten = self.live.as_ref().is_some_and(|live| live.rewritten);
                 let whole = self.live.as_ref().is_some_and(|live| live.missed_steer);
                 let keep_from = self.rows.len();
+                let broken = !matches!(end.outcome, Outcome::Complete);
                 match end.outcome {
                     Outcome::Error => {
                         // The account of the error: the runtime's text, else the turn's text
@@ -3437,8 +3533,9 @@ impl ThreadModel {
                 // The turn's footer (a turn read back from the store has its own; a `/compact`
                 // has nothing to report: no reply, no files).
                 if !partial && !end.compaction {
-                    let footer = self.footer_of(end, now_ms);
-                    let key = self.push(RowKind::Footer(footer), None, cx);
+                    let mut footer = self.footer_of(end, now_ms);
+                    footer.broken = broken;
+                    let key = self.push(RowKind::Footer(footer), Some(now_ms), cx);
                     if !self.replaying {
                         self.refine_footer(key, cx);
                     }

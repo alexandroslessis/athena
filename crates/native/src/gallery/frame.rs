@@ -143,6 +143,41 @@ pub static APP_FRAME: Story = Story {
     },
 };
 
+/// The details card in a window with no room beside the text: opened over the conversation
+/// (CP12.8).
+pub static DETAILS_OVER: Story = Story {
+    name: "app-details-over",
+    title: "App frame: details over the conversation",
+    size: (864., 624.),
+    themes: Themes::T3,
+    states: &[at_rest("over")],
+    render: |_, window, cx| {
+        let frame = window.use_keyed_state("details-over-story", cx, |window, cx| {
+            let frame = cx.new(|cx| Workspace::new(UiState::default(), None, window, cx));
+            frame.update(cx, |ws, cx| {
+                ws.set_frame_size(Some(gpui_kit::size(px(840.), px(600.))));
+                let app = ws.model().clone();
+                app.update(cx, |app, cx| app.open("t1", cx));
+            });
+            frame
+        });
+        // The card is the open thread's: the toggle is pressed once it is there.
+        let done = window.use_keyed_state("details-over-story-done", cx, |_, _| false);
+        let workspace = frame.read(cx).clone();
+        if !*done.read(cx) && workspace.read(cx).thread_view().is_some() {
+            done.update(cx, |done, _| *done = true);
+            workspace.update(cx, |ws, cx| ws.toggle_details(cx));
+        }
+        div()
+            .id("over-frame")
+            .w(px(840.))
+            .h(px(600.))
+            .child(frame.read(cx).clone())
+            .probe()
+            .into_any_element()
+    },
+};
+
 const MODAL_STATES: [State; 3] = [at_rest("appearance"), at_rest("small-text"), at_rest("large-text")];
 
 /// The settings as t3code's large modal (CP8.9) over the frame: the Appearance page, and with

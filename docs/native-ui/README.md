@@ -25,7 +25,7 @@ its sixth and last (CP11.24 to CP11.26) came out as v0.5.12 on 2026-12-24.
 Phase 12 (subagents in the right panel, and a polished interface) is under way: its first window
 (CP12.6, CP12.1, CP12.2) came out as v0.5.13 on 2026-12-25; its second (CP12.3, CP12.4, CP12.5) came
 out as v0.5.14 on 2026-12-25; its third (CP12.7, CP12.8, CP12.9) came
-out as v0.5.15 on 2026-12-26. v0.5.16 is six fixes outside the checkpoints (PHASES.md, "Fixes in
+out as v0.5.15 on 2026-12-26. v0.5.16 (2026-12-26) is six fixes outside the checkpoints (PHASES.md, "Fixes in
 v0.5.16"); its fourth and fifth windows ship as v0.5.17
 and v0.5.18.
 

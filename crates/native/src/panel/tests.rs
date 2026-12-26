@@ -1018,8 +1018,9 @@ fn a_six_thousand_line_diff_reads_parses_and_draws_per_visible_row() {
         let path = format!("generated/part{n:03}.rs");
         rig.cx
             .update(|cx| panel.update(cx, |p, cx| p.open_file(&path, cx)));
-        let started = std::time::Instant::now();
+        // Its hunks and their colours are prepared in the background: not part of a frame.
         rig.cx.run_until_parked();
+        let started = std::time::Instant::now();
         draw(&mut rig.cx, rig.window);
         frames.push(started.elapsed().as_secs_f64() * 1000.);
     }

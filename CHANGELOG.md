@@ -14,6 +14,7 @@
 - **The Diff tab has the Files tab's folder menu.** In a project with more than one folder, the arrow beside **Diff**
   picks the folder whose changes are listed. Each thread keeps its choice, apart from the Files tab's.
 - **"Athena" is gone from the top left** of the window.
+- **The app icon's gradient is quieter:** its top is darker.
 
 ## 0.5.15 (2026-12-26)
 

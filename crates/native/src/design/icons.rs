@@ -452,10 +452,11 @@ mod tests {
     }
 
     /// CP11.2: the app icon's gradient is there to see at every size: its two ends differ, and on
-    /// the small frames (the taskbar's) the change happens over the middle half.
+    /// the small frames (the taskbar's) the change happens over the middle half. The ends are 20
+    /// levels of grey apart since v0.5.16 (the user's pick; 34 before).
     #[test]
     fn every_frame_of_the_app_icon_has_the_gradient() {
-        const LEAST: i32 = 30;
+        const LEAST: i32 = 18;
         let frames = icon_frames();
         assert_eq!(
             frames.iter().map(|f| f.0).collect::<Vec<_>>(),

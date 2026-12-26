@@ -1852,6 +1852,8 @@ a user's own words.
 4. **The Diff tab has the Files tab's folder menu,** with a choice of its own per thread (`diff_folders` in
    `native-ui.json`), starting at the agent's folder. Another folder's list holds only what changed in it.
 5. **No "Athena" at the top left,** in the sidebar and in the title bar.
+6. **A quieter icon gradient:** the top goes from `#2d2d2e` (Zed's, Q2) to `#1f1f20`; the user picked it
+   from two darker variants and a lighter one.
 
 **The rule from it:** any row of the thread details with things under it is such a row (`thread/selector.rs`)
 with such a list; nothing unfolds inside the card. It holds for window 5 too: the to-do list (CP12.12, step 1).

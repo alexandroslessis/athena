@@ -16,12 +16,11 @@ app icons are (v0.5.1, the user's request): this script rounds the ground's corn
 each size, with a radius of about 21% of the side, a whole number of pixels at that size (so the
 small sizes stay crisp), and transparent outside the corners. The SVGs stay as they are.
 
-Since v0.5.5 (CP10.9, decision Q2) the ground is a gradient in the colours of Zed's app icon, and
-the glyph is a little smaller and optically centred, both done here as the SVGs are rendered, so
+Since v0.5.5 (CP10.9, decision Q2) the ground is a gradient, and the glyph is a little smaller and optically centred, both done here as the SVGs are rendered, so
 the SVGs and the welcome page's one-colour mark (mark.svg, from the master) stay as they are.
-The colours are the only thing taken from Zed's icon (see TOP and BOTTOM below), none of its art.
-CP11.2: across the whole side the two colours (30 levels of grey apart) read as a flat black square
-at the taskbar's sizes, so the frames up to SMALL px make the same change over the middle half.
+Its colours came from Zed's app icon; since v0.5.16 the top is darker (see TOP and BOTTOM below).
+CP11.2: across the whole side the change of colour reads as a flat black square at the taskbar's
+sizes, so the frames up to SMALL px make the same change over the middle half.
 """
 
 import io
@@ -47,13 +46,12 @@ GROUND = re.compile(r'<rect width="64" height="64" fill="#000000"/>')
 # The glyph every SVG of the pack has: its transform, and the white of its fill.
 GLYPH = re.compile(r'transform="translate\(([\d.]+) ([\d.]+)\) scale\(([\d.]+) -([\d.]+)\)"')
 
-# The ground's gradient, top to bottom: the colours of Zed's stable app icon, read on 2026-12-16
-# from the pixels of crates/zed/resources/app-icon@2x.png of a local checkout of Zed (the ground
-# of its rounded square, away from the glyph: five samples across the top edge run #222325,
-# #2a2929, #333232, #2f2d2c, #303032 (mean about #2d2d2e), five across the bottom edge all about
-# #0b0b0c, and the columns at the left and right run between the two). Only these colours are
-# used; none of Zed's artwork. The glyph's white is the Z's white (#fefefe).
-TOP = "#2d2d2e"
+# The ground's gradient, top to bottom. BOTTOM is the bottom of Zed's stable app icon, read on
+# 2026-12-16 from the pixels of crates/zed/resources/app-icon@2x.png of a local checkout of Zed;
+# its top is about #2d2d2e, and was TOP until v0.5.16, when the user found the change of colour too
+# strong and picked this darker top. None of Zed's artwork is used. The glyph's white is the Z's
+# white (#fefefe).
+TOP = "#1f1f20"
 BOTTOM = "#0b0b0c"
 GLYPH_WHITE = "#fefefe"
 # The frames the taskbar and Alt+Tab draw (16 to 64 px) go from TOP to BOTTOM between these two

@@ -23,6 +23,7 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 10 | The backlog from real use (after v0.5.3) | done 2026-12-16 (CP10.1 to CP10.12 built and reviewed; CP10.1 to CP10.7 released as v0.5.4, CP10.8 to CP10.12 as v0.5.5) |
 | 11 | The second backlog (after v0.5.5) | done 2026-12-24 (CP11.1 to CP11.26 built and reviewed; v0.5.12 released 2026-12-24): window 1 done 2026-12-16 (CP11.1 to CP11.5, released as v0.5.6 on 2026-12-17); window 2 done 2026-12-22 (CP11.6 to CP11.10, released as v0.5.8 on 2026-12-22); window 3 done 2026-12-23 (CP11.11 to CP11.16, released as v0.5.9 on 2026-12-23); window 4 done 2026-12-23 (CP11.17 to CP11.20, released as v0.5.10 on 2026-12-23); window 5 done 2026-12-24 (CP11.21 to CP11.23, released as v0.5.11 on 2026-12-24); window 6 done 2026-12-24 (CP11.24 to CP11.26, released as v0.5.12 on 2026-12-24); replanned 2026-12-22 with the user's new list; every question decided |
 | 12 | Subagents in the right panel, and a polished interface (after v0.5.12) | planned 2026-12-24; five release windows, v0.5.13 to v0.5.15, then v0.5.17 and v0.5.18 (v0.5.16, released on 2026-12-26, is six fixes the user asked for): window 1 done 2026-12-25 (CP12.6, CP12.1 and CP12.2 built and reviewed; released as v0.5.13 on 2026-12-25); window 2 done 2026-12-25 (CP12.3, CP12.4 and CP12.5 built and reviewed; released as v0.5.14 on 2026-12-25); window 3 done 2026-12-26 (CP12.7, CP12.8 and CP12.9 built and reviewed; released as v0.5.15 on 2026-12-26); window 4 done 2026-12-29 (CP12.10 and CP12.11 built and reviewed; v0.5.17, not released yet) |
+| 13 | Visuals, context and control (v0.6.0) | planned 2026-12-30; 16 checkpoints in four windows, one release at the end; starts when Phase 12 is merged |
 
 The finished app ships as **v0.5**.
 
@@ -2005,6 +2006,415 @@ Done when a second fresh reviewer finds nothing new. The user guide and its shor
 - The first improvements to drop, if window 5 is too much: the start page, the file tree's marks, the
   usage chart.
 
+## Phase 13: Visuals, context and control (v0.6.0)
+
+**Planned 2026-12-30.** The user's list of 18 points, all for **one release, v0.6.0**. The windows below are places
+to stop, try the app and merge into `main`; nothing is released before the last checkpoint. It starts from `main` once
+Phase 12 is merged (CP12.14 and v0.5.18): several points change what CP12.10 to CP12.14 built. Read against
+t3code `b96074c89`, Zed `a83ce671` and OpenCode `7c9f1257`, all of 2026-12-29. No schema change (rule 4).
+
+### The user's list, and where each point went
+
+| # | Point | CP |
+|---|---|---|
+| 1 | File tree coloured by git status, as in Zed | 13.6 |
+| 2 | Live Markdown in the message box, as in Zed | 13.7 |
+| 3 | Thicker `Esc` and Enter hints on the approval buttons | 13.1 |
+| 4 | Tokens of one turn under its answer, adding up to the context meter; an honest tok/s | 13.2 |
+| 5 | SVG and HTML in the conversation, and a `visualize` tool | 13.12, 13.13 |
+| 6 | The agent reads and changes Athena; MCP | 13.14, 13.15 |
+| 7 | Preview of attached files in the right panel | 13.6 |
+| 8 | A click on a turn's file or "Open diff" opens the right diff | 13.3 |
+| 9 | Subagents and Skills rows as single buttons | 13.1 |
+| 10 | Files and Diff buttons show their two halves when selected too | 13.1 |
+| 11 | Remove a skill from a thread | 13.11 |
+| 12 | "Open in editor" opens the folder chosen in the Files tab | 13.1 |
+| 13 | Git actions under Push | 13.8 |
+| 14 | Questions numbered, answered with Send | 13.4 |
+| 15 | The right panel reaches the top, in the conversation's colour | 13.5 |
+| 16 | A project's name from its folder; own monograms | 13.1 |
+| 17 | See everything the model is given; edit the system prompt | 13.9, 13.10 |
+| 18 | Agent and permissions under the message box | 13.5 |
+
+### What the look at the code found
+
+- **Tokens (4).** `Usage` in `crates/native/src/thread/work.rs` adds up the whole prompt of every request of a turn, so
+  one turn with ten tool calls counts the conversation ten times. The numbers live only while the turn is on
+  screen: a reopened thread has none. So the sum could never be the meter, whatever the label said. Leaving
+  out cached tokens does not repair it: providers report caching differently, or not at all, and drop caches.
+- **tok/s (4).** `seconds` in `CoreEvent::Usage` runs from the start of the request (`crates/core/src/turns.rs`): the
+  connection and the wait for the first token are in it.
+- **Diffs (8).** `turn_context` in `crates/native/src/thread/model.rs` always takes the newest turn, whichever block was
+  clicked. "Open diff" sends no path, and no path means the agent's own folder (`crates/native/src/panel/folders.rs`). In
+  another repository the turn's starting commit is dropped, so the diff shows all uncommitted work there.
+- **Questions (14).** `CoreBridge::clarify` asks a call's questions one by one as separate requests; the interface is
+  never told how many there are.
+- **Message box (2).** GPUI Kit colours text only in its code editor, not in the text area that carries our skill and file
+  chips. 1.2.0 is the same, so upgrading from 0.10.0 does not help.
+- **HTML (5).** A WebView2 window lies above everything GPUI draws: menus and dialogs would open behind it.
+- **MCP (6).** The runtime has a client (`crates/runtime/src/mcp.rs`); nothing in the app configures it (GAPS 3.1).
+- **System prompt (17).** The user's `SOUL.md` already replaces the identity (`crates/prompts/src/system.rs`), and no
+  screen says so. `/context` prints estimates by group, without the text.
+
+### Checkpoints
+
+| CP | Window | What | Size | Implement (effort) | Review (effort) |
+|---|---|---|---|---|---|
+| 13.1 | 1 | Small interface fixes | M | Sonnet 5.6 (medium) | Sonnet 5.6 (high) |
+| 13.2 | 1 | The tokens of a turn, and tok/s | M-L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 13.3 | 1 | A turn's files open the right diff | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+| 13.4 | 1 | Questions: how many, and Send | S-M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+| 13.5 | 2 | The right panel to the top; agent and permissions under the message box | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+| 13.6 | 2 | Attached files in the panel; the file tree's colours | M | Sonnet 5.6 (high) | Sonnet 5.6 (high) |
+| 13.7 | 2 | Live Markdown in the message box | L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 13.8 | 2 | Git actions | M-L | Sonnet 5.6 (high) | Opus 5.6 (high) |
+| 13.9 | 3 | The context window: everything the model is given | M-L | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+| 13.10 | 3 | Editing the system prompt | M | Sonnet 5.6 (high) | Opus 5.6 (high) |
+| 13.11 | 3 | Removing a skill from a thread | M | Opus 5.6 (high) | Opus 5.6 (high) |
+| 13.12 | 4 | `visualize`, and SVG in the conversation | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+| 13.13 | 4 | HTML in the conversation | L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 13.14 | 4 | The agent reads and changes Athena | L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 13.15 | 4 | Settings for MCP servers | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+| 13.16 | 4 | Everything together; release v0.6.0 | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+
+In number order, with these ties: 13.10 and 13.11 build on 13.9, 13.11 also on 13.2, 13.13 on 13.12. **The proof
+in 13.13 (its step 1) is done first of all**, in a throwaway worktree, since it is the one thing here that may not
+work. A second lane is possible for 13.8 and 13.15, which share few files with the others.
+
+### CP13.1: Small interface fixes (M) — window 1
+
+1. **Key hints (3).** The approval buttons draw `Esc` and `↵` as 60% text in the smallest size (`Button::hint`). They
+   become key caps with medium weight, and Enter an icon with the stroke of the other icons. Every button with a
+   hint gets it: approvals, questions, dialogs. Contrast at least 4.5:1 on the primary button as well.
+2. **Subagents and Skills rows (9)** in the thread details: one button, one highlight; the chevron stays as a sign. To-dos the
+   same, being the same row. Rows whose halves do different things (branch, Python, Open in, Push) stay split.
+3. **Files and Diff buttons (10).** On a selected button the half under the pointer gets a third, stronger fill, a token of
+   its own. Same rule for every split button that can be selected.
+4. **"Open in editor" (12)** opens the folder chosen in the Files tab's menu, for all entries of that menu, the shortcut and
+   the palette. With no choice made: the primary folder. The tooltip names the folder.
+5. **New project (16).** With an empty name, the primary folder's name is used, and shown as the field's placeholder as soon as
+   there is a folder. Without either, the dialog still asks for a name.
+6. **Monogram (16).** The icon choices get "Letters": one or two characters (letters, digits or one emoji), kept with
+   the project's icon. Empty is today's automatic one.
+
+Tests: layout and snapshots of each in both themes; a project with no name and two folders; letters in Greek and an
+emoji. **Review focus:** the third fill can be told apart in both themes; names that are only a drive (`C:\`).
+
+### CP13.2: The tokens of a turn, and tok/s (M-L)
+
+The rule, in one sentence: **a turn's number is what it added to the context: the meter after it minus the meter before
+it.** So the numbers add up to the meter by definition, with any provider and any cache.
+
+1. **One meter.** Its value is the last main request's input plus its output, without reasoning that is not sent back.
+   Thread details, the ring, `/context` and the turn numbers all read it from one function in `athena_core`. Subagents,
+   titles, reviews and other side calls never move it.
+2. **A list of steps per thread,** in a side file (`turn-usage.json`): turn, compaction, removed skill (13.11) or changed
+   prompt (13.10), each with the meter after it. A turn's number is the difference to the step before. Written when a turn ends in
+   any way (finished, stopped, failed), so a restart changes nothing.
+3. **What is shown.** Under the answer: `3.1k tokens · 48 tok/s`, always readable and nothing else about tokens. The
+   tooltip has the exact number, tokens written, time, and for the first turn how much of it is system prompt and tools. "N sent in
+   total over K requests" goes everywhere.
+4. **When the context shrinks,** the notice says so: "Context compacted · −60k". The sum still holds.
+5. **Special cases:** editing a sent message (CP11.17) removes the steps of the turns it removes. Threads from before v0.6.0 start
+   with one step, "earlier turns", and old answers show no number. A provider that reports no usage gets an estimate, marked "about". After
+   a change of model the next number may be off or negative, since models count differently; the tooltip says so.
+6. **tok/s:** for each request the time from its first token to its last, measured where the stream is read
+   (`crates/llm`, `InferenceStats`), reasoning and tool calls included. A turn's rate is all its written tokens over the
+   sum of those times. Waiting, retries, tools and approvals are not in it. An answer that came in one piece has no rate and counts
+   on neither side. The Usage page and `generation-stats.json` use the same measure.
+
+Tests: a property test over random turns, compactions, edits and failures: **sum of steps = meter**, also after a reload; a
+mock provider that waits 3 s and then streams 100 tokens in 2 s gives 50 tok/s, also with a tool call of 5 s; providers that
+report cached tokens inside, beside and not at all. A live check script with the mock (`scripts/perf/`). **Review
+focus:** find a path that moves the meter without a step. This has been "fixed" several times: the review tries it on a
+real thread of ten turns or more and writes both columns into the note.
+
+### CP13.3: A turn's files open the right diff (M)
+
+1. `OpenDiffTab` carries the turn that was clicked, its files, and the folder. `turn_context` no longer guesses the newest.
+2. **A click on a file** opens its folder in the Diff tab, on that turn, scrolled to the file.
+3. **"Open diff"** opens the folder that holds the turn's files. When they lie in several folders, the block lists them
+   under each folder's name, and each has its own "Open diff".
+4. **The starting commit per repository** is kept for each folder a turn changed, so another repository shows the turn's
+   changes and not all uncommitted work. A turn without one says "Showing all uncommitted changes".
+5. A file outside every folder of the project opens in the Files tab. A file changed again by a later turn says so.
+
+Tests: three turns, a click on each; two repositories; a worktree; a folder inside another; a deleted and a renamed file; a
+reload in between. **Review focus:** no click may show another turn's changes without saying it.
+
+### CP13.4: Questions: how many, and Send (S-M)
+
+1. The questions of one call reach the interface together. The title reads "Question 2 of 3"; a single question has no number.
+2. **Choosing only selects.** Click, digit and Space mark an answer; Send, or Enter, confirms it and goes to the next. On the last
+   question Send sends them all. Back returns to an earlier one with its answer kept.
+3. Skip answers one question with nothing. `Esc` keeps its meaning (`Escape` twice from the text field).
+4. Answers go to the agent as a list, not as text split at commas: today a choice with a comma in it becomes two.
+5. The same in the subagent's pane. The editor agent still gets one question at a time.
+
+Tests: five questions with keyboard only; back and change; choices with commas; the panel closed and the thread switched
+halfway; the time limit. **Review focus:** no answer lost, none sent twice.
+
+### CP13.5: The right panel to the top; agent and permissions under the message box (M) — window 2
+
+1. **The panel (15)** starts at the window's top edge, as the sidebar does, with its left border over the whole height and the
+   conversation's background colour. Its tabs are in the title bar's row (40 px, as now); the free part of that row moves
+   the window.
+2. **The buttons,** as in t3code (`ChatView.tsx`, `PanelLayoutControls.tsx`): with the panel open, thread details, Usage and Settings
+   stand at the right end of the conversation's header, left of the panel. The panel's own toggle stays at the far right, beside
+   the caption buttons, so it is in the same place open and closed. The move follows the panel's animation.
+3. The session tabs and the title end where the panel begins. In a narrow window the header's buttons stay and the
+   title is cut.
+4. **Under the message box (18)** is a row without a frame: agent at the left, permissions at the right, in small muted text as
+   t3code's `ComposerContextPermissions.tsx`. On the new-thread screen it is the row of CP12.10: folder, branch and agent
+   left, permissions right. In the box remain attach, context ring, model and Send.
+5. The menus open upwards; shortcuts are unchanged. The subagent's pane shows its model there and has no permissions.
+
+Tests: layout at three widths, panel open, closed and at its limits, sidebar open and closed; text size 18. **Review
+focus:** dragging, snapping and double click on the title bar; no button inside a drag area (see the header of
+`crates/native/src/titlebar.rs`). Checklist for the user: Windows' snap layouts with the panel open.
+
+### CP13.6: Attached files in the panel; the file tree's colours (M)
+
+1. **A click on an attachment (7)** opens it in the right panel, in the message box and in sent messages: text and code,
+   Markdown, SVG, and pictures (PNG, JPEG, GIF, WebP, BMP, ICO). It is the Files tab's view with the file's name and "Attached",
+   without a place in the tree. A pasted picture and a file from outside the project work too.
+2. **Any other kind** (PDF, Office, archives, sound, video) asks: "Athena cannot show this file. Open it in the default app?" with
+   Open and Cancel. For programs and scripts that Windows would run, the button is "Show in folder" and nothing is started.
+3. Chips get hover, focus and Enter; the x stays its own button. A file that has gone says so.
+4. **Names in the file tree (1)** take the colour of their state, as in Zed (`entry_git_aware_label_color` in
+   Zed's `editor` crate, `items.rs`): conflict, deleted, modified, new or untracked, ignored (dimmed). A folder has the strongest state inside it.
+   CP12.13's letters and dots stay. The selected row keeps the colour. Colours come from the theme's tokens, also for imported Zed
+   themes, with the contrast check.
+
+Tests: each kind of file; a file of 50 MB; a `.lnk`, `.bat` and `.exe`; a repository in the middle of a merge. **Review
+focus:** the read of an attachment only opens files the user attached, not any path in a message.
+
+### CP13.7: Live Markdown in the message box (L)
+
+As in Zed's agent message editor: **the marks stay and the text is styled while typing.** What is seen is what is sent.
+
+1. **Styled:** headings (weight, not size), bold, italic, strikethrough, inline code, links, quotes, list marks, and fenced code with
+   the colours of its language. Marks are muted.
+2. **How:** GPUI Kit's text area gets a list of styled ranges from us. The first step decides between a small change to a copy of
+   `gpui-base` 0.10.0 (recorded in `vendor/SOURCES.md`, rule 1) and drawing in our own element, and writes the reason in
+   the note. An upgrade of the Kit is not part of this.
+3. **Unchanged:** skill and file chips, `/` and `@`, ghost text, undo, IME, screen reader, copy and paste, drafts. Line height does not
+   move while typing.
+4. **Continue a list:** `Shift+Enter` in a list starts the next item; on an empty item it ends the list.
+5. The same in the editor of a sent message and in the subagent's pane. Settings gets a switch, on by default.
+6. Parsing is incremental or off the thread; with 100,000 characters pasted, a key press stays within a frame (a frame
+   test like the big diff's).
+
+Tests: chips inside bold and code; half-typed marks; Greek with IME; undo over a chip; a paste of 100,000 characters. **Review
+focus:** the text sent is byte for byte the text typed; caret and selection beside chips.
+
+### CP13.8: Git actions (M-L) — window 2's last
+
+1. **The Push row** becomes a split row: the left half does the most useful thing now, the chevron opens the list **Commit…, Push,
+   Pull, Fetch**. The main action follows t3code's order (`GitActionsControl.logic.ts`): changes: Commit; ahead: Push; behind:
+   Pull; else Fetch. An action that is not possible is greyed and its tooltip says why.
+2. **Commit…** opens a dialog: branch, files with check boxes and line counts, a message, "Commit" and "Commit and push".
+   "Write a message" fills the field from the changes with the title model; nothing is generated without the click. Hooks run; their
+   output is shown when they fail.
+3. **Pull** only fast-forwards. If the branches have parted it says so and offers "Ask Athena", which puts a request in the message
+   box. No merge, rebase, force push or stash by itself.
+4. **Fetch** is new in `athena_core`, like pull: off the UI thread, with a time limit, Cancel, and no hidden password prompt
+   (`GIT_TERMINAL_PROMPT=0`; Git Credential Manager's window may open). Credentials are masked in errors.
+5. **Folders:** the actions are for the folder the thread details show; a project with several repositories names it in the dialog
+   and the toast.
+6. A push asks once more only on the default branch. The two-click "Click again to push" goes. While a turn runs in the folder, Commit
+   warns and Pull waits.
+
+Pull requests are not in the list. Tests against local bare repositories: every state, a rejected push, a failing hook, a
+detached head, no remote, a new branch. **Review focus:** nothing uncommitted can be lost; only ticked files are committed, with
+what was staged before left as it was. GAPS D2 is closed.
+
+### CP13.9: The context window: everything the model is given (M-L) — window 3
+
+OpenCode's **Raw** window, without the overview tab before it
+([reference/opencode](reference/opencode/README.md)).
+
+1. **Opening it:** a click on the Context row in the thread details or on the ring by the message box, "Show context" in the
+   palette, and `/context`. "Compact now", which the ring opened since CP12.13, is a button in the window and on the row.
+2. **At the top:** filters All, System, Tools, Messages; "25 parts · 20k of 200k"; a bar with every part by its share, in the
+   colour of its kind. Hover names a part, a click selects it.
+3. **The list:** groups with count and sum.
+   - *System:* identity, each guidance, each context file (`AGENTS.md`…), skills list, memory, environment.
+   - *Tools:* one row per tool, not OpenCode's single block; MCP tools under their server.
+   - *Messages:* each message, thought and tool call. One row holds a call's input and output and counts both.
+     A loaded skill's text is a row of its own.
+4. **The right side:** name, where it comes from ("from `AGENTS.md`", "loaded by the agent"), tokens, previous and next, Copy;
+   then the exact text. Tool calls have All, Input, Output. Pictures are shown. A switch between plain text and rendered Markdown.
+5. **Search** over names and text, with the arrow keys walking the list.
+6. **True to the request:** the parts come from the code that builds the request, not from a second copy of it. What a compaction
+   removed is not there. Before the first message it shows what the thread would start with.
+7. Tokens of a part are estimates ("about"); the total is the meter's (13.2). The difference is shown as "not assigned", never
+   spread over the parts.
+8. Texts are fetched when selected; the list is virtual. A running turn updates it without moving the selection.
+
+A new typed call in `athena_core` gives the list, a second one a part's text. Tests: **the parts put together are the
+request the mock provider received**, for a thread with skills, pictures, a compaction and a subagent; 3,000 messages. **Review
+focus:** that test, and that no provider key can appear.
+
+### CP13.10: Editing the system prompt (M)
+
+1. **Where:** Edit on a part in the context window, and a page "System prompt" in the settings (group Agent). The page lists the parts
+   in their order with tokens and "Changed".
+2. **What:** the identity and Athena's guidance texts, each on its own, and a field "Your own instructions" that is added after them. That
+   field comes first on the page: it is enough for most wishes and survives updates.
+3. **Not editable, with the reason beside it:** texts the app itself depends on (the marks for steering and background results, the
+   rules of plan mode), and what is made anew each time (tools, skills, memory, environment). These link to the place where they are
+   changed. Approvals and the sandbox are code, not prompt: no edit weakens them, and the page says so.
+4. **Kept** as Markdown files in the data folder; the existing `SOUL.md` is the identity's. Each part has "Reset to Athena's text" and shows the
+   difference. When an update changes the original of an edited part, the page says so and shows both.
+5. **Which threads:** new ones. An open thread whose prompt is older says so in the context window, with **"Use in this
+   thread"**. It asks first: "The next reply reads the conversation (about 84k tokens) once without the cache." It waits
+   for the turn to end and is a step of 13.2.
+6. The agent cannot change these files or this page (13.14).
+
+This is the second exception to rule 6, on the user's click only; `AGENTS.md` is changed with it. Tests: an old thread's prompt
+stays byte for byte until the click; an empty identity; a reset; the file changed outside the app. **Review focus:** the cache of
+threads that did not ask for the change; prompts of subagents.
+
+### CP13.11: Removing a skill from a thread (M) — window 3's last
+
+1. **An x** on each row of the Skills list in the thread details, on hover and keyboard focus, with its own highlight. Also "Remove"
+   on a skill's row in the context window.
+2. **It asks:** "Remove the skill *release-checklist* from this thread? Its text (about 2.9k tokens) is taken out of the
+   conversation. The next reply reads the conversation once without the cache." Cancel, Remove. The skill itself is not deleted, and the
+   dialog says so.
+3. **The text goes at once** (user, 2026-12-30): wherever it stands in the conversation (attached by the index, named by the user, read
+   with `skill_view`) a line takes its place: "The user removed this skill from the thread. It was not needed: do not
+   follow it or load it again unless asked." Tool calls keep their results, or providers refuse the conversation.
+4. **It stays away:** the index does not attach it again in this thread and `skill_view` answers with that line. When the user names it
+   (`/name`), it is back. Kept per thread in a side file.
+5. **In the conversation** a notice like the compaction's: "Skill release-checklist removed · −2.9k". The meter falls
+   at once by the estimate and is exact after the next reply (a step of 13.2).
+6. **While a turn runs** it is removed when the turn ends, and the row says so.
+7. **Learning:** the removal is a signal for the review and the curator (`crates/runtime/src/signals.rs`): this skill did not fit this
+   request. One removal changes no skill by itself.
+
+This is the third exception to rule 6, on the user's click only. Tests: all three ways in, twice in one thread, a skill in a
+`/plan`, after a compaction, after editing an earlier message, reload, a failed save. **Review focus:** `replace_messages`
+must not lose or reorder anything; the thread as the user reads it is unchanged but for the notice.
+
+### CP13.12: `visualize`, and SVG in the conversation (M) — window 4
+
+1. **The tool** `visualize`: `title`, `kind` (`svg` or `html`), and `content` or `path`. New threads only (rule 6). Not for
+   subagents or the editor agent. Allowed in plan mode, since it changes nothing; a path follows the path policy.
+2. **In the conversation** it is shown at full text width above the reply, without a tool card around it: the title, and on hover
+   Copy, Save as…, Source, and Open in the panel.
+3. **SVG** is drawn by Athena itself (`resvg`, already in `Cargo.lock`), without scripts and outside references as in the file view
+   (`svg_without_references`), sharp at every scale and theme.
+4. **Theme:** the tool's description gives the model names for the colours (background, text, muted, border, six chart
+   colours), as t3code does (`packages/shared/src/htmlRender.ts`). The picture follows a change of theme.
+5. **Its answer to the model** has the size drawn and any error, so it can repair a broken drawing, and says not to describe what the
+   user already sees.
+6. **The nudge:** a short guidance in the system prompt, only when the tool is there: use it unasked when a picture says it better
+   (structure, flow, comparison, numbers over time, a layout), not for what two sentences or a table say.
+7. **Fenced blocks in a reply:** a complete `svg` block is shown as a picture with a switch to its source. An `html` block stays
+   code, with "Show".
+8. Until 13.13, `html` is offered only as "Open in browser".
+
+Tests: a broken and a huge SVG, one with a script and an outside picture; both themes; a reload; a thread with 50 of them. **Review
+focus:** limits on size and memory. A check with a real model on ten prompts: how often it draws, and whether it should have.
+
+### CP13.13: HTML in the conversation (L)
+
+A sharp **picture in the conversation, live on a click** (user, 2026-12-30). The engine is WebView2, which Windows 11 has, through
+the crate `webview2-com`.
+
+1. **The proof, before anything else in this phase** (two days at most): a hidden WebView2 draws a page in Athena's process and gives a
+   picture at 100% and 150%, 728 px wide and up to 4,000 px high; a live one sits over the timeline, follows its place and closes. The
+   note says what it costs in memory and time. If the live view in the conversation does not hold up, live is in the right panel only; if
+   the picture fails, the user decides.
+2. **The picture:** drawn off screen, one page at a time, kept in the data folder by content, width, scale and theme, with a limit on
+   the folder's size. While it is made, a placeholder of the right height, so the conversation does not jump.
+3. **Live:** a click makes it interactive in place; `Esc`, a click elsewhere, scrolling it out of view, or any menu or dialog that
+   would open over it turns it back into a picture. "Open in the panel" shows it large and live. One live view at a time.
+4. **Closed in:** no network, no file access, no navigation, no downloads, no permissions, no new windows, no bridge to Athena, and a
+   profile of its own that keeps nothing. A link opens in the browser under the thread's link rules, on a real click. The
+   tool's description says that everything has to be inside the page.
+5. **A page that hangs** is stopped after a time limit without holding up Athena; errors in its console go into the tool's answer.
+6. **Without WebView2:** the source, with "Open in browser".
+
+Tests: the closed doors one by one with a hostile page (fetch, form, `window.open`, `file://`, endless loop, endless
+height); live view with scrolling, resizing, theme change, two screens with different scales. **Review focus:** the closed doors, and
+that no process is left behind.
+
+### CP13.14: The agent reads and changes Athena (L)
+
+Built-in tools over `athena_core`, not an MCP server: same process, typed, and approvals as for any tool. They
+are found through `tool_search`, so they cost no context until used.
+
+1. **Read, without asking:** the threads (title, project, state, date), one thread's messages in pages, the projects, the settings.
+   `session_search` stays for searching.
+2. **Change, with a question:** a new thread (project, model, first message), a message to a thread, stop, rename, archive and bring
+   back, move to a project; a setting. The question shows what changes, "Default model: A → B", in words from the settings page.
+   Yolo does not ask, plan mode refuses, the others ask.
+3. **Settings the agent may touch are a list of permitted ones.** Each setting in the schema says "change", "read" or "never", and a new
+   one is "never" until someone decides; a test checks that each has a value. **Never, in any mode:** provider keys and addresses,
+   MCP servers, permissions, sandbox, allowed commands, trusted folders, the system prompt, and the review's own switches.
+4. **No runaways:** a thread made by the agent cannot make or message threads itself, never has more permissions than its maker, and is
+   marked "Started by …". At most five in a turn. Deleting is not offered.
+5. **Text from another thread is data:** if that thread had read outside content, this one counts as having read it too (taint).
+6. **On screen:** a row in the conversation, "Renamed thread …", with a link; the sidebar and settings follow at once.
+7. The seam is a trait in the runtime that the core implements, as `UserBridge` is. The bundled `athena` skill describes the tools.
+
+Tests: a turn test for each tool and mode; every "never" setting tried; a message to a running, archived and removed thread. **Review
+focus:** ways around the list (a file edit of the config, a second thread, an imported setting).
+
+### CP13.15: Settings for MCP servers (M)
+
+1. **A page "MCP servers"** (group Agent): each server with its state (connected, connecting, off, failed with the reason) and number of
+   tools; Add, Edit, on and off, Reconnect, Remove.
+2. **Add:** a command with arguments, folder and variables, or an address with headers; or paste the usual JSON (`parse_servers`).
+   "Test" connects and lists the tools before saving. Before a command runs the first time, the dialog shows it whole.
+3. **Tools** can be switched off one by one. "Trust results" explains what it does and is off.
+4. **Secrets** in variables and headers are masked, never logged and not in the agent's reach.
+5. New tools reach new threads (rule 6); the page says so. A server that fails does not hold up a turn.
+
+Tests with a small server in the test folder, over stdio and HTTP: crash, slow start, two servers with the same tool
+name. **Review focus:** child processes end with the app. GAPS 3.1 is closed.
+
+### CP13.16: Everything together; release v0.6.0 (M) — the phase's last
+
+1. Every new screen in every state, as in CP12.14: both themes, three widths, text sizes 12, 14 and 18, at 100% and 150%, by a
+   fresh reviewer beside the t3code, Zed and OpenCode references.
+2. **One long thread by hand** with the live build and a real model: a visual, a question with three parts, a removed skill, a
+   changed prompt, a compaction, a restart; after each step the turn numbers are added up and compared with the meter.
+3. The user guide (a new page for visuals and one for the context window and system prompt; modes, settings, shortcuts, panes),
+   `FEATURES.md`, `GAPS.md`, `docs/ARCHITECTURE.md`, `docs/PITFALLS.md`, the module table, the `athena` skill, `AGENTS.md` (rule 6 and
+   the status), `THIRD_PARTY_NOTICES.md`.
+4. The size of the installer, and a start on a machine without WebView2.
+
+**Then release v0.6.0**, when the user says so.
+
+### Decisions for Phase 13 (user, 2026-12-30)
+
+- Everything ships in one release, v0.6.0.
+- The context viewer is OpenCode's Raw window, opened directly; no overview tab.
+- Edits of the system prompt reach new threads; an open thread has a button for it that says what it costs.
+- A turn's tokens are what it added to the context, first turn with system prompt and tools; compaction has its own line.
+- HTML is a picture in the conversation and live on a click.
+- The agent reads threads and settings freely and asks before changes; keys, permissions and the sandbox are out of its reach.
+- MCP: a settings page for outside servers. Athena is not an MCP server itself.
+- Markdown in the message box as in Zed, with the marks visible.
+- Removing a skill takes its text out at once, after a question.
+- Subagents and Skills in the thread details are single buttons. This changes the decision of 2026-12-26 for them.
+
+### Planner's choices, open to the user's change
+
+- To-dos follow Subagents and Skills as a single button.
+- The token line is always readable under an answer; CP12.8 had moved it into a tooltip.
+- With files in several folders, a turn's block has one "Open diff" for each folder.
+- Pull only fast-forwards; no pull requests in the menu, though t3code has them.
+- Send confirms one question at a time, and the last Send sends them all.
+- No network for HTML visuals: a page that loads a chart library from the web will not work, and the model is told so.
+- `html` blocks in a reply stay code until "Show" is clicked; only `visualize` shows a page by itself.
+- Deleting threads is not offered to the agent, not even with a question.
+- If the release gets too large, the first to leave: 13.15, then the live view in the conversation (keeping the panel's).
+
 ---
 
 ## Decisions (user)
@@ -2026,3 +2436,4 @@ Done when a second fresh reviewer finds nothing new. The user guide and its shor
   environments (Phase 11's decisions).
 - 2026-12-22: Phase 11's unstarted checkpoints replanned with the user's new list: five more windows,
   v0.5.8 to v0.5.12 (CP11.6 to CP11.26). v0.5.7 had shipped "Open in default app" on its own.
+- 2026-12-30: Phase 13 planned from the user's list of 18 points, all for v0.6.0 (Phase 13's decisions).

@@ -16,6 +16,8 @@
 //! fields have menus of their own, `crate::menu::FieldMenu`); and (CP11.2) an item can draw an
 //! editor's logo where its icon goes (`PopupMenuItem::picture`: Kit's `Icon` is a one-colour SVG
 //! mask and several logos have their own colours), in the thread details' menu.
+//! CP12.10: the gap between a row's sign and its words is `design::menu::ICON_GAP` (Kit's is 4 px),
+//! and a label row is one row high.
 
 mod context_menu;
 mod dropdown_menu;

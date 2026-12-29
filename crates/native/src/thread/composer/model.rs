@@ -142,6 +142,16 @@ pub enum ComposerEvent {
     },
 }
 
+/// What a new thread's composer hands to the one of another project ([`ComposerModel::hand_over`]).
+/// The typed text is the draft's and goes its own way.
+pub struct Carried {
+    attachments: Vec<Attachment>,
+    picks: Picks,
+    model: Option<(String, String)>,
+    agent: Option<String>,
+    agent_model_wanted: bool,
+}
+
 /// The composer of a thread or of the new-thread screen.
 pub struct ComposerModel {
     target: Target,
@@ -155,6 +165,8 @@ pub struct ComposerModel {
     /// The generation a read in flight started at.
     reading: Option<u64>,
     sending: bool,
+    /// Send waits: the new-thread screen is checking out a branch.
+    held: bool,
     /// Picks of a new thread, applied with its first send.
     picks: Picks,
     /// The model picked on the new-thread screen.
@@ -240,6 +252,7 @@ impl ComposerModel {
             generation: 0,
             reading: None,
             sending: false,
+            held: false,
             picks: Picks::default(),
             draft_model: None,
             agents: Vec::new(),
@@ -821,7 +834,7 @@ impl ComposerModel {
 
     fn send_now(&mut self, original: Typed, steer: bool, cx: &mut Context<Self>) {
         let empty = !sendable(&original.text) && self.attachments.is_empty();
-        if self.sending || self.preparing > 0 || empty {
+        if self.sending || self.held || self.preparing > 0 || empty {
             return;
         }
         let mut typed = Typed::new(original.text.trim(), &original.skills);
@@ -1391,6 +1404,49 @@ impl ComposerModel {
         format!("native-{}-{}", crate::model::system_now_ms(), self.counter)
     }
 
+    /// What was put on a new thread beside its text: taken along when its folder is picked on
+    /// the new-thread screen (CP12.10), where the composer is made anew for the other project.
+    pub fn hand_over(&self) -> Carried {
+        Carried {
+            attachments: self.attachments.clone(),
+            picks: self.picks.clone(),
+            model: self.draft_model.clone(),
+            agent: self.agent.clone(),
+            agent_model_wanted: self.agent_model_wanted,
+        }
+    }
+
+    /// Takes over what [`Self::hand_over`] gave, in a composer just made. An agent the other
+    /// project does not have is dropped when its agents are read.
+    pub fn take_over(&mut self, carried: Carried, cx: &mut Context<Self>) {
+        for attachment in &carried.attachments {
+            self.keep_thumb(attachment);
+            self.next_attachment = self.next_attachment.max(attachment.id);
+        }
+        self.attachments = carried.attachments;
+        self.picks = carried.picks;
+        self.draft_model = carried.model;
+        self.agent = carried.agent;
+        self.agent_model_wanted = carried.agent_model_wanted;
+        // The controls are read again, with the picks over them.
+        self.invalidate(cx);
+        cx.notify();
+    }
+
+    /// Holds Send while the new-thread screen checks out a branch (CP12.10): the thread's first
+    /// message must not run in a folder that is changing.
+    pub fn hold_send(&mut self, held: bool, cx: &mut Context<Self>) {
+        if self.held != held {
+            self.held = held;
+            cx.notify();
+        }
+    }
+
+    /// Whether Send is held.
+    pub fn held(&self) -> bool {
+        self.held
+    }
+
     /// The first prompt of a thread made from the new-thread screen: sent once the app model has
     /// opened the thread, with the picks made there.
     pub fn send_first(&mut self, request: SendRequest, picks: Picks, cx: &mut Context<Self>) {
@@ -1868,7 +1924,8 @@ impl ComposerModel {
     }
 
     fn take_agents(&mut self, agents: Vec<AgentChoice>, cx: &mut Context<Self>) {
-        if agents == self.agents {
+        // (An agent carried from another project may be missing from an equal, empty list.)
+        if agents == self.agents && (self.agent.is_none() || self.agent().is_some()) {
             return;
         }
         self.agents = agents;

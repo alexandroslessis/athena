@@ -43,7 +43,7 @@ use crate::{
     thread::{
         ThreadDetails,
         data::HistoryItem,
-        branch_menu::BranchMenu,
+        branch_menu::{BranchMenu, Place},
         python_menu::PythonPicker,
         change_kinds::Breakdown,
         details_tip,
@@ -578,7 +578,7 @@ fn menu_alone(state: &str, window: &mut Window, cx: &mut App) -> Entity<BranchMe
         backend.set_branches(athena_core::git::Branches::default());
     }
     let menu = cx.new(|cx| {
-        BranchMenu::new(Arc::clone(&backend) as _, "t1".to_string(), NOW_MS, window, cx)
+        BranchMenu::new(Arc::clone(&backend) as _, Place::Thread("t1".into()), NOW_MS, window, cx)
     });
     match state {
         "create" => {

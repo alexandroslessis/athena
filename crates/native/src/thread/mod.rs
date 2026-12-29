@@ -45,6 +45,7 @@ mod header_tests;
 pub mod markdown;
 pub mod model;
 pub mod navigator;
+pub mod new_thread;
 pub mod now;
 mod now_details;
 pub mod recording;

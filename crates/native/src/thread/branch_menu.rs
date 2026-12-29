@@ -104,6 +104,14 @@ struct LastFilter(Filter);
 
 impl gpui_kit::Global for LastFilter {}
 
+/// Whose repository a list is about: a thread's folder, or, on the new-thread screen (CP12.10),
+/// the folder of the project the thread will be in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    Thread(String),
+    Project(String),
+}
+
 /// One row of the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
@@ -167,7 +175,7 @@ enum Load {
 /// The open list.
 pub struct BranchMenu {
     backend: Arc<dyn Backend>,
-    session: String,
+    place: Place,
     now_ms: i64,
     search: Entity<InputState>,
     load: Load,
@@ -185,10 +193,10 @@ pub struct BranchMenu {
 }
 
 impl BranchMenu {
-    /// The list of the thread `session`'s repository, read in the background.
+    /// The list of `place`'s repository, read in the background.
     pub fn new(
         backend: Arc<dyn Backend>,
-        session: String,
+        place: Place,
         now_ms: i64,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -214,7 +222,7 @@ impl BranchMenu {
         let filter = cx.default_global::<LastFilter>().0;
         let mut menu = Self {
             backend,
-            session,
+            place,
             now_ms,
             search,
             load: Load::Loading,
@@ -232,10 +240,15 @@ impl BranchMenu {
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
-        let (backend, session) = (self.backend.clone(), self.session.clone());
+        let (backend, place) = (self.backend.clone(), self.place.clone());
         cx.spawn(async move |this, cx| {
             let read = cx
-                .background_spawn(async move { backend.branches(&session) })
+                .background_spawn(async move {
+                    match &place {
+                        Place::Thread(session) => backend.branches(session),
+                        Place::Project(project) => backend.project_branches(project),
+                    }
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.load = match read {
@@ -355,11 +368,18 @@ impl BranchMenu {
         self.confirm = None;
         self.error = None;
         cx.notify();
-        let (backend, session) = (self.backend.clone(), self.session.clone());
+        let (backend, place) = (self.backend.clone(), self.place.clone());
         cx.spawn(async move |this, cx| {
             let branch = name.clone();
             let made = cx
-                .background_spawn(async move { backend.delete_branch(&session, &branch, force) })
+                .background_spawn(async move {
+                    match &place {
+                        Place::Thread(session) => backend.delete_branch(session, &branch, force),
+                        Place::Project(project) => {
+                            backend.delete_project_branch(project, &branch, force)
+                        }
+                    }
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.deleting = false;

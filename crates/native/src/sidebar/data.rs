@@ -267,6 +267,15 @@ impl Snapshot {
         self.ensure_no_project_group();
     }
 
+    /// Where "New thread" opens one: `here` (the open thread's or draft's project), else the
+    /// newest thread's project, else the first project, else "No project".
+    pub fn new_thread_project(&self, here: Option<&str>) -> String {
+        here.map(str::to_string)
+            .or_else(|| self.latest_thread().map(|t| t.project.clone()))
+            .or_else(|| self.projects.first().map(|p| p.id.clone()))
+            .unwrap_or_else(|| NO_PROJECT.to_string())
+    }
+
     /// Adds a user project after the others, before the automatic ones and "No project".
     fn insert_user_project(&mut self, item: ProjectItem) {
         let at = self

@@ -39,7 +39,7 @@ use crate::{
     thread::{
         ThreadModel, ThreadView,
         data::HistoryItem,
-        model::RowKind,
+        model::{RowKind, ThreadPhase},
         recording::{Recorded, Recording},
     },
 };
@@ -1549,6 +1549,16 @@ fn find_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                     _ => ("parser", false),
                 };
                 model.set_find_query(query, case, cx);
+                // Asked again once the history is in: an answer that came first had no loaded
+                // match to start from and chose the last one ("6 of 6" in some runs).
+                let mut again = true;
+                cx.observe_self(move |model: &mut ThreadModel, cx| {
+                    if *model.phase() != ThreadPhase::Loading && std::mem::take(&mut again) {
+                        model.set_find_query("", case, cx);
+                        model.set_find_query(query, case, cx);
+                    }
+                })
+                .detach();
                 model
             });
             ThreadView::new(model, None, window, cx)

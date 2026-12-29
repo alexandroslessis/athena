@@ -1345,12 +1345,12 @@ impl PopupMenu {
                 .border_b(px(2.))
                 .border_color(cx.theme().border)
                 .disabled(true),
-            PopupMenuItem::Label(label) => this.disabled(true).cursor_default().child(
+            PopupMenuItem::Label(label) => this.disabled(true).cursor_default().h(item_height).child(
                 h_flex()
                     .flex_row_dir(cx)
                     .cursor_default()
                     .items_center()
-                    .gap_x_1()
+                    .gap(crate::design::menu::ICON_GAP)
                     .children(Self::render_icon(has_left_icon, false, None, window, cx))
                     .child(div().flex_1().child(label.clone())),
             ),
@@ -1372,7 +1372,7 @@ impl PopupMenu {
                         .flex_1()
                         .min_h(item_height)
                         .items_center()
-                        .gap_x_1()
+                        .gap(crate::design::menu::ICON_GAP)
                         .children(Self::render_icon(
                             has_left_icon,
                             is_left_check,
@@ -1403,7 +1403,7 @@ impl PopupMenu {
                 })
                 .disabled(*disabled)
                 .h(item_height)
-                .gap_x_1()
+                .gap(crate::design::menu::ICON_GAP)
                 .children(match picture {
                     Some(logo) => Some(Self::render_picture(*logo).into_any_element()),
                     None => Self::render_icon(
@@ -1462,7 +1462,7 @@ impl PopupMenu {
                         .min_h(item_height)
                         .size_full()
                         .items_center()
-                        .gap_x_1()
+                        .gap(crate::design::menu::ICON_GAP)
                         .children(Self::render_icon(
                             has_left_icon,
                             false,

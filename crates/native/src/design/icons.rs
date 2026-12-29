@@ -115,6 +115,14 @@ icon_assets!(
         // Agents from other folders (CP11.26): the settings page, the composer's chip, the card's row.
         Users,
         Workflow,
+        // The palette's actions (CP12.10, `keymap::COMMANDS`).
+        AArrowDown,
+        AArrowUp,
+        ArrowLeftToLine,
+        ArrowRightToLine,
+        FolderTree,
+        SunMoon,
+        TextSearch,
     ]
 );
 
@@ -364,6 +372,14 @@ mod tests {
             }
         }
         assert!(blank.is_empty(), "not in `ExtraIcons`, so drawn as nothing: {blank:#?}");
+        // The command table names its icons without `IconName::` (CP12.10: seven rows of the
+        // palette had a blank), so they are looked for by value.
+        let blank: Vec<&str> = crate::keymap::COMMANDS
+            .iter()
+            .filter(|c| !AppAssets.load(&c.icon.path()).is_ok_and(|i| i.is_some()))
+            .map(|c| c.title)
+            .collect();
+        assert!(blank.is_empty(), "palette actions without a bundled icon: {blank:#?}");
         assert!(seen.len() > 100, "the source was not read: {}", seen.len());
         let two = "IconName::X, IconName::ALL, IconName::Undo2.path()";
         assert_eq!(icon_names(two).collect::<Vec<_>>(), ["X", "Undo2"]);

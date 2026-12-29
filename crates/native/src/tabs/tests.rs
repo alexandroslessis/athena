@@ -265,13 +265,13 @@ fn with_tabs_off_the_frame_the_keys_and_the_sidebar_are_as_they_were() {
     );
     assert!(rig.tabs().is_empty());
     // The palette lists the tab commands only while tabs are on.
-    let items = Workspace::palette_items_with(&fixture::snapshot(), false, false);
+    let items = Workspace::palette_items_with(&fixture::snapshot(), false, false, None);
     assert!(!items.iter().any(|i| crate::keymap::is_tab_command(&i.id)));
     assert_eq!(
         Workspace::palette_items_for(&fixture::snapshot()).len(),
         items.len()
     );
-    let items = Workspace::palette_items_with(&fixture::snapshot(), true, false);
+    let items = Workspace::palette_items_with(&fixture::snapshot(), true, false, None);
     let tab_commands = items
         .iter()
         .filter(|i| crate::keymap::is_tab_command(&i.id))
@@ -279,7 +279,7 @@ fn with_tabs_off_the_frame_the_keys_and_the_sidebar_are_as_they_were() {
     assert_eq!(tab_commands, 4);
     // So is "Show subagents" only in a thread that has had one (CP12.1).
     assert!(!items.iter().any(|i| i.id == "subagents.show"));
-    let items = Workspace::palette_items_with(&fixture::snapshot(), false, true);
+    let items = Workspace::palette_items_with(&fixture::snapshot(), false, true, None);
     assert_eq!(items.iter().filter(|i| i.id == "subagents.show").count(), 1);
 }
 

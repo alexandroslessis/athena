@@ -72,6 +72,7 @@ use crate::{
         model::{ThreadModel, ThreadPhase},
         ComposerView, ComposerViewEvent, DetailsEvent, HeaderEvent, OpenDiffTab, OpenFileInPanel,
         OpenScreen, OpenSkillInPanel, OpenSubagent, ThreadDetails, ThreadHeader, ThreadView,
+        new_thread::{DraftCard, NewThreadEvent, NewThreadRow},
         composer::{Target, data::new_thread_key, mention::Typed},
     },
     titlebar::{self, TitleBar},
@@ -308,6 +309,10 @@ pub struct Workspace {
     header_subscription: Option<Subscription>,
     /// The open thread's details card, the box at the top right of the thread (CP8.2).
     thread_details: Option<Entity<ThreadDetails>>,
+    /// The new-thread screen's folder and branch row, and the card its button opens (CP12.10).
+    new_thread: Option<Entity<NewThreadRow>>,
+    draft_card: Option<Entity<DraftCard>>,
+    new_thread_subscription: Option<Subscription>,
     details_subscription: Option<Subscription>,
     /// The card is open over the conversation: there is no room beside it (CP12.8).
     details_over: bool,
@@ -452,6 +457,9 @@ impl Workspace {
             thread_header: None,
             header_subscription: None,
             thread_details: None,
+            new_thread: None,
+            draft_card: None,
+            new_thread_subscription: None,
             details_subscription: None,
             details_over: false,
             details_card_bounds: Rc::default(),
@@ -746,6 +754,7 @@ impl Workspace {
             let draft = self.state.drafts.typed(&key).cloned();
             cx.new(|cx| ComposerView::new(model, key, draft, window, cx))
         });
+        self.make_new_thread_row(window, cx);
         self.composer_subscription = self.composer_view.as_ref().map(|view| {
             cx.subscribe_in(view, window, |this, _, event: &ComposerViewEvent, window, cx| {
                 match event {
@@ -761,6 +770,86 @@ impl Workspace {
                 }
             })
         });
+    }
+
+    /// The folder and branch under the message box of the new-thread screen (CP12.10), made anew
+    /// for each project; none under a thread's.
+    fn make_new_thread_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self.composer_view.as_ref().and_then(|view| {
+            match view.read(cx).model().read(cx).target() {
+                Target::Draft(project) => Some(project.clone()),
+                _ => None,
+            }
+        });
+        self.details_over = false;
+        self.new_thread = None;
+        self.draft_card = None;
+        self.new_thread_subscription = None;
+        let (Some(project), Some(view)) = (project, self.composer_view.clone()) else {
+            return;
+        };
+        let app = self.model.clone();
+        let row = cx.new(|cx| NewThreadRow::new(app, project, window, cx));
+        view.update(cx, |view, cx| view.set_under(row.clone().into(), cx));
+        self.draft_card = Some(cx.new(|cx| DraftCard::new(row.clone(), cx)));
+        self.new_thread_subscription = Some(cx.subscribe(
+            &row,
+            |this, _, event: &NewThreadEvent, cx| match event {
+                NewThreadEvent::Pick(project) => this.move_new_thread(project, cx),
+                NewThreadEvent::CheckingOut(on) => {
+                    if let Some(composer) = this.model.read(cx).composer().cloned() {
+                        composer.update(cx, |c, cx| c.hold_send(*on, cx));
+                    }
+                }
+                NewThreadEvent::Notice(spec) => {
+                    this.push_toast(spec.clone(), cx);
+                }
+            },
+        ));
+        self.new_thread = Some(row);
+    }
+
+    /// The folder was picked on the new-thread screen: what was typed goes with the thread to
+    /// `project`, unless something is already waiting there. The attachments, mode, effort, model
+    /// and agent are part of the same message and always go (they are kept nowhere else).
+    fn move_new_thread(&mut self, project: &str, cx: &mut Context<Self>) {
+        let composer = self.model.read(cx).composer().cloned();
+        // A first message on its way belongs to the folder it was sent in, and a file still
+        // being read would land in the composer left behind.
+        if composer.as_ref().is_some_and(|c| c.read(cx).sending() || c.read(cx).preparing() > 0) {
+            return;
+        }
+        let carried = composer.map(|c| c.read(cx).hand_over());
+        if let Some(row) = &self.new_thread {
+            let from = new_thread_key(row.read(cx).project());
+            let to = new_thread_key(project);
+            if let Some(typed) = self.state.drafts.typed(&from).cloned()
+                && self.state.drafts.typed(&to).is_none()
+            {
+                self.set_draft(&to, typed, cx);
+                self.set_draft(&from, Typed::default(), cx);
+            }
+        }
+        self.model.update(cx, |m, cx| m.new_thread(project, cx));
+        if let (Some(carried), Some(composer)) = (carried, self.model.read(cx).composer().cloned()) {
+            composer.update(cx, |c, cx| c.take_over(carried, cx));
+        }
+    }
+
+    /// The new-thread screen's row.
+    pub fn new_thread_row(&self) -> Option<&Entity<NewThreadRow>> {
+        self.new_thread.as_ref()
+    }
+
+    /// Whether the main area shows the new-thread screen of a project with a folder, whose
+    /// details card the title bar's button opens.
+    fn draft_has_card(&self, cx: &App) -> bool {
+        match self.drawn(cx) {
+            Selection::Draft(project) => {
+                self.model.read(cx).snapshot().project(&project).is_some_and(|p| p.has_folder())
+            }
+            _ => false,
+        }
     }
 
     /// Keeps `draft` as the draft of `key` and writes `native-ui.json` after a pause.
@@ -1578,13 +1667,19 @@ impl Workspace {
 
     /// Whether the card is open over the conversation, where there is no room beside it.
     pub fn details_over(&self) -> bool {
-        self.details_over && !self.details_fit()
+        // The new-thread screen's card is only ever over the screen (CP12.10).
+        self.details_over && (self.new_thread.is_some() || !self.details_fit())
     }
 
     /// The card's toggle (the title bar's first button, "Toggle thread details"). With room
     /// beside the text it hides the card or shows it again, and remembers the choice. Without,
     /// it opens the card over the conversation until a press elsewhere, `Esc` or the toggle.
     pub fn toggle_details(&mut self, cx: &mut Context<Self>) {
+        if self.new_thread.is_some() {
+            self.details_over = !self.details_over && self.draft_has_card(cx);
+            cx.notify();
+            return;
+        }
         if !self.details_fit() {
             // No thread, no card.
             self.details_over = !self.details_over && self.thread_details.is_some();
@@ -1601,10 +1696,7 @@ impl Workspace {
         if !self.details_over
             || self.details_card_bounds.get().contains(&at)
             || self.details_toggle_bounds.get().contains(&at)
-            || self
-                .thread_details
-                .as_ref()
-                .is_some_and(|card| card.read(cx).has_menu())
+            || self.details_menu_open(cx)
         {
             return;
         }
@@ -1617,13 +1709,21 @@ impl Workspace {
             || self.palette.is_some()
             || self.finder.is_some()
             || self.settings.is_some();
-        let menu = self
-            .thread_details
-            .as_ref()
-            .is_some_and(|card| card.read(cx).has_menu());
+        let menu = self.details_menu_open(cx);
         if self.details_over() && !above && !menu {
             self.close_details(cx);
             cx.stop_propagation();
+        }
+    }
+
+    /// A menu or a list of the card's (or of the new-thread screen's row) is open.
+    fn details_menu_open(&self, cx: &App) -> bool {
+        match &self.new_thread {
+            Some(row) => row.read(cx).has_menu(),
+            None => self
+                .thread_details
+                .as_ref()
+                .is_some_and(|card| card.read(cx).has_menu()),
         }
     }
 
@@ -1635,6 +1735,12 @@ impl Workspace {
     /// `Ctrl+O`: the thread's folder in the editor the card's button names (the card exists for
     /// any open thread, shown or not).
     pub fn open_in_editor(&mut self, cx: &mut Context<Self>) {
+        if let Some(row) = &self.new_thread
+            && self.draft_has_card(cx)
+        {
+            row.clone().update(cx, |row, cx| row.open_with(None, cx));
+            return;
+        }
         if !matches!(self.model.read(cx).selected(), Selection::Thread(_)) {
             return;
         }
@@ -1906,13 +2012,27 @@ impl Workspace {
     /// The palette's entries: every action, then the threads (newest first) and the projects of
     /// `snapshot`.
     pub fn palette_items_for(snapshot: &Snapshot) -> Vec<Item> {
-        Self::palette_items_with(snapshot, false, false)
+        Self::palette_items_with(snapshot, false, false, None)
     }
 
     /// [`Self::palette_items_for`], with the session tabs' commands when `tabs` (CP11.5: they do
     /// something only while tabs are on), and "Show subagents" when the open thread has had some.
-    pub fn palette_items_with(snapshot: &Snapshot, tabs: bool, subagents: bool) -> Vec<Item> {
+    /// "New thread" is named after where it opens one: `here` (the open thread's or draft's
+    /// project), else where [`Snapshot::new_thread_project`] says.
+    pub fn palette_items_with(
+        snapshot: &Snapshot,
+        tabs: bool,
+        subagents: bool,
+        here: Option<&str>,
+    ) -> Vec<Item> {
         let mut items = palette::action_items();
+        let place = snapshot.new_thread_project(here);
+        let name = snapshot
+            .project(&place)
+            .map_or(crate::sidebar::data::NO_PROJECT_LABEL, |p| p.name.as_str());
+        for item in items.iter_mut().filter(|i| i.id == palette::NEW_THREAD) {
+            item.title = format!("New thread in {name}");
+        }
         items.retain(|item| tabs || !keymap::is_tab_command(&item.id));
         items.retain(|item| subagents || item.id != "subagents.show");
         let mut threads: Vec<_> = snapshot.threads.iter().collect();
@@ -1958,6 +2078,7 @@ impl Workspace {
             self.model.read(cx).snapshot(),
             self.state.thread_tabs,
             self.right_panel.read(cx).has_subagents(),
+            self.model.read(cx).current_project(),
         );
         let palette = cx.new(|cx| Palette::new(mode, items, window, cx));
         self.palette_subscription = Some(cx.subscribe_in(
@@ -2108,7 +2229,10 @@ impl Workspace {
                             )
                             .variant(Variant::Ghost)
                             .size(button::Size::Sm)
-                            .selected(self.details_shown() || self.details_over())
+                            .selected(match self.new_thread {
+                                Some(_) => self.details_over(),
+                                None => self.details_shown() || self.details_over(),
+                            })
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_details(cx))),
                         )
                         .child(where_drawn(bounds)),
@@ -2159,13 +2283,15 @@ impl Workspace {
 
     /// What the main area is about: the sidebar's empty states, or the open thread.
     fn main_area(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let details = self
-            .thread_details
-            .clone()
-            .filter(|_| {
-                matches!(self.drawn(cx), Selection::Thread(_))
-                    && (self.details_shown() || self.details_over())
-            });
+        let details: Option<gpui_kit::AnyView> = match self.drawn(cx) {
+            Selection::Thread(_) if self.details_shown() || self.details_over() => {
+                self.thread_details.clone().map(Into::into)
+            }
+            Selection::Draft(_) if self.details_over() && self.draft_has_card(cx) => {
+                self.draft_card.clone().map(Into::into)
+            }
+            _ => None,
+        };
         let over = self.details_over();
         let palette = cx.design_theme().palette;
         let drawn = self.drawn(cx);
@@ -2400,9 +2526,10 @@ impl Render for Workspace {
         // menu opens), told how much room it has; otherwise the text title in the drag zone.
         let thread_open =
             !welcome && matches!(self.drawn(cx), Selection::Thread(_));
+        let with_details = thread_open || (!welcome && self.draft_has_card(cx));
         self.main_width = (w - frame.sidebar - frame.right).max(0.);
         self.sidebar_hidden = frame.sidebar == 0.;
-        if self.details_fit() {
+        if self.details_fit() && self.new_thread.is_none() {
             // Beside the text again: the card is shown there, or stays hidden.
             self.details_over = false;
         }
@@ -2416,7 +2543,7 @@ impl Render for Workspace {
         let room = (w - frame.sidebar)
             - if frame.sidebar == 0. { TOGGLE_BLOCK } else { 0. }
             - TOGGLES_WIDTH
-            - if thread_open { DETAILS_TOGGLE_WIDTH } else { 0. }
+            - if with_details { DETAILS_TOGGLE_WIDTH } else { 0. }
             - 3. * titlebar::CAPTION_WIDTH
             - titlebar::DRAG_MIN;
         // A header left with too little drops the Usage button, so the title is cut, and the
@@ -2445,7 +2572,7 @@ impl Render for Workspace {
         let settings_layer = self.settings.clone().filter(|_| !welcome).map(|view| self.settings_modal(view, w, h, cx));
         let topbar = TitleBar::new()
             .maximized(maximized)
-            .right(self.panel_toggles(thread_open, with_usage, cx))
+            .right(self.panel_toggles(with_details, with_usage, cx))
             .when_some(sidebar_toggle, |bar, left| bar.left(left))
             .map(|bar| match header {
                 Some(header) => bar.header(header),

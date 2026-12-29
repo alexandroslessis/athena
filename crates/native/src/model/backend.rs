@@ -98,7 +98,9 @@ use athena_core::python_env::api::{PythonMenu, PythonResolved, PythonRow};
 use athena_core::python_env::{Scope as PythonScope, Toolchain};
 use athena_core::wake::Rest;
 
-use crate::thread::header_data::{Exported, GitState, GitSummary, HeaderInfo, ThreadAgent};
+use crate::thread::header_data::{
+    DraftPlace, Exported, GitState, GitSummary, HeaderInfo, ThreadAgent,
+};
 use crate::thread::recording::Recording;
 
 /// The sidebar's view of the backend. Methods block; see the module docs.
@@ -261,6 +263,46 @@ pub trait Backend: Send + Sync + 'static {
         Err(DeleteError::Failed(
             "Deleting a branch is not available here.".to_string(),
         ))
+    }
+    /// The new-thread screen's folder and its git state (CP12.10): the project's primary folder,
+    /// where its first message will run. Runs `git`: blocking.
+    fn draft_place(&self, _project: &str) -> DraftPlace {
+        DraftPlace::default()
+    }
+    /// [`Backend::branches`] and its kin for the folder of a project whose thread does not exist
+    /// yet. A switch or a create is refused while a thread runs in that folder. All blocking.
+    fn project_branches(&self, _project: &str) -> Result<Branches, String> {
+        Err("Branches are not available here.".to_string())
+    }
+    fn switch_project_branch(
+        &self,
+        _project: &str,
+        _name: &str,
+        _remote: bool,
+    ) -> Result<(), String> {
+        Err("Switching branches is not available here.".to_string())
+    }
+    fn create_project_branch(
+        &self,
+        _project: &str,
+        _name: &str,
+        _base: Option<&str>,
+    ) -> Result<(), String> {
+        Err("Creating a branch is not available here.".to_string())
+    }
+    fn delete_project_branch(
+        &self,
+        _project: &str,
+        _name: &str,
+        _force: bool,
+    ) -> Result<(), DeleteError> {
+        Err(DeleteError::Failed(
+            "Deleting a branch is not available here.".to_string(),
+        ))
+    }
+    /// Opens that folder in `editor`, as [`Backend::open_folder`]. Starts a program: blocking.
+    fn open_draft_folder(&self, _project: &str, _editor: Option<Editor>) -> Result<String, String> {
+        Err("Opening the folder is not available here.".to_string())
     }
     /// The thread details' Python row (CP11.4, `athena_core::python_env`): whether it shows, the
     /// chosen environment (the default is picked and kept the first time), and the agent shell's
@@ -1358,6 +1400,13 @@ impl CoreBackend {
     }
 }
 
+impl CoreBackend {
+    fn project_folder(&self, project: &str) -> Result<PathBuf, String> {
+        self.folder_of(project)
+            .ok_or_else(|| "This project has no folder.".to_string())
+    }
+}
+
 impl Backend for CoreBackend {
     fn running_copies(&self) -> Option<&crate::thread::composer::data::RunningCopies> {
         Some(&self.copies)
@@ -2399,6 +2448,41 @@ impl Backend for CoreBackend {
         athena_core::git::delete_branch(&folder, name, force)
     }
 
+    fn draft_place(&self, project: &str) -> DraftPlace {
+        let folder = self.folder_of(project).map(|f| f.display().to_string());
+        let git = folder.as_deref().map_or(GitState::NoFolder, git_state);
+        DraftPlace { folder, git }
+    }
+
+    fn project_branches(&self, project: &str) -> Result<Branches, String> {
+        athena_core::git::branches(&self.project_folder(project)?)
+    }
+
+    fn switch_project_branch(&self, project: &str, name: &str, remote: bool) -> Result<(), String> {
+        self.core.switch_folder_branch(&self.project_folder(project)?, name, remote)
+    }
+
+    fn create_project_branch(
+        &self,
+        project: &str,
+        name: &str,
+        base: Option<&str>,
+    ) -> Result<(), String> {
+        self.core.create_folder_branch(&self.project_folder(project)?, name, base)
+    }
+
+    fn delete_project_branch(&self, project: &str, name: &str, force: bool) -> Result<(), DeleteError> {
+        let folder = self.project_folder(project).map_err(DeleteError::Failed)?;
+        athena_core::git::delete_branch(&folder, name, force)
+    }
+
+    fn open_draft_folder(&self, project: &str, editor: Option<Editor>) -> Result<String, String> {
+        let folder = self.project_folder(project)?;
+        let editor = editor
+            .unwrap_or_else(|| self.editor.lock().unwrap_or_else(|e| e.into_inner()).clone());
+        panel_backend::open_project_folder(&self.core, &folder, &editor)
+    }
+
     fn python_row(&self, session: &str) -> Result<PythonRow, String> {
         self.core.python_row(session).map_err(|e| format!("{e:#}"))
     }
@@ -2519,6 +2603,8 @@ pub struct FixtureBackend {
     /// The git states the record stage held back, by folder, for the git stage to answer (CP10.8),
     /// and how many git reads were asked.
     held_git: Mutex<HashMap<String, GitState>>,
+    /// The new-thread screen's folders that were set (CP12.10), by project.
+    draft_places: Mutex<HashMap<String, DraftPlace>>,
     git_reads: Mutex<usize>,
     /// How many times each thread's controls were read.
     control_reads: Mutex<std::collections::HashMap<String, usize>>,
@@ -2701,6 +2787,7 @@ impl FixtureBackend {
             headers: Mutex::default(),
             header_reads: Mutex::default(),
             held_git: Mutex::default(),
+            draft_places: Mutex::default(),
             git_reads: Mutex::default(),
             control_reads: Mutex::default(),
             exports: Mutex::default(),
@@ -2914,6 +3001,30 @@ impl FixtureBackend {
             self.set_header(session, info);
         }
         Ok(())
+    }
+
+    /// The checkout of a new thread's folder: the refusal once, else its branch changes.
+    fn check_out_draft(&self, project: &str, name: &str) -> Result<(), String> {
+        let why = self.branches.lock().unwrap_or_else(|e| e.into_inner()).failure.take();
+        if let Some(why) = why {
+            return Err(why);
+        }
+        for b in &mut self.branches.lock().unwrap_or_else(|e| e.into_inner()).list.branches {
+            b.current = b.name == name;
+        }
+        let mut places = self.draft_places.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(DraftPlace { git: GitState::Repo(git), .. }) = places.get_mut(project) {
+            git.branch = Some(name.to_string());
+        }
+        Ok(())
+    }
+
+    /// Gives a project's new-thread screen this folder and git state.
+    pub fn set_draft_place(&self, project: &str, place: DraftPlace) {
+        self.draft_places
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(project.to_string(), place);
     }
 
     fn log_branch(&self, op: String) {
@@ -4403,6 +4514,51 @@ impl Backend for FixtureBackend {
         let editor = self.editor();
         self.editors_used.lock().unwrap_or_else(|e| e.into_inner()).push(editor);
         self.project().open(&at.session, path, line)
+    }
+
+    fn draft_place(&self, project: &str) -> DraftPlace {
+        if let Some(place) = self.draft_places.lock().unwrap_or_else(|e| e.into_inner()).get(project)
+        {
+            return place.clone();
+        }
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let folder = state.project(project).and_then(|p| p.path.clone());
+        let git = if folder.is_some() { GitState::NoRepo } else { GitState::NoFolder };
+        DraftPlace { folder, git }
+    }
+
+    fn project_branches(&self, project: &str) -> Result<Branches, String> {
+        self.log_branch(format!("list {project}"));
+        Ok(self.branches.lock().unwrap_or_else(|e| e.into_inner()).list.clone())
+    }
+
+    fn switch_project_branch(&self, project: &str, name: &str, remote: bool) -> Result<(), String> {
+        let kind = if remote { "switch-remote" } else { "switch" };
+        self.log_branch(format!("{kind} {project} {name}"));
+        let local = match name.split_once('/') {
+            Some((_, local)) if remote => local,
+            _ => name,
+        };
+        self.check_out_draft(project, local)
+    }
+
+    fn create_project_branch(
+        &self,
+        project: &str,
+        name: &str,
+        base: Option<&str>,
+    ) -> Result<(), String> {
+        let from = base.map(|b| format!(" from {b}")).unwrap_or_default();
+        self.log_branch(format!("create {project} {name}{from}"));
+        self.check_out_draft(project, name)
+    }
+
+    fn delete_project_branch(&self, project: &str, name: &str, force: bool) -> Result<(), DeleteError> {
+        self.delete_branch(project, name, force)
+    }
+
+    fn open_draft_folder(&self, project: &str, editor: Option<Editor>) -> Result<String, String> {
+        self.open_folder(project, editor)
     }
 
     fn open_folder(&self, session: &str, editor: Option<Editor>) -> Result<String, String> {

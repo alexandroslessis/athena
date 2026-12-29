@@ -357,6 +357,8 @@ pub struct ComposerView {
     /// How far the card sits left of the centre, under the text column moved for the details
     /// card (CP8.10, `ThreadView::set_lane_shift`).
     lane_shift: f32,
+    /// What stands under the card: the new-thread screen's folder and branch (CP12.10).
+    under: Option<gpui_kit::AnyView>,
     /// Where a sent message's editor was last drawn in the window: its menu goes where there is
     /// room.
     pub(super) card: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -499,6 +501,7 @@ impl ComposerView {
             input_hint: hint,
             file_picker: real_file_picker(),
             lane_shift: 0.,
+            under: None,
             card: Rc::default(),
             bubble_width: None,
             keyboard: None,
@@ -524,6 +527,12 @@ impl ComposerView {
     /// The model.
     pub fn model(&self) -> &Entity<ComposerModel> {
         &self.model
+    }
+
+    /// Puts `view` under the card, as wide as it.
+    pub fn set_under(&mut self, view: gpui_kit::AnyView, cx: &mut Context<Self>) {
+        self.under = Some(view);
+        cx.notify();
     }
 
     /// Moves the card `shift` px left of the centre, under the text column (CP8.10).
@@ -1600,7 +1609,8 @@ impl Render for ComposerView {
             (
                 model.controls().clone(),
                 model.running(),
-                model.sending(),
+                // Held, the button says the same as while sending: wait.
+                model.sending() || model.held(),
                 model.editing().map(str::to_string),
                 model.queue().into_iter().cloned().collect::<Vec<_>>(),
                 model.show_all_queued(),
@@ -1696,6 +1706,7 @@ impl Render for ComposerView {
                     })
                     .children(ask_panel)
                     .child(card)
+                    .children(self.under.clone())
             )
             .probe()
             .into_any_element()

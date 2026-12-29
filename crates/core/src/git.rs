@@ -501,6 +501,39 @@ impl crate::Core {
         create_branch(&self.idle_branch_folder(session)?, name, base)
     }
 
+    /// [`switch_branch`] in `folder`, for a thread that does not exist yet (the new-thread screen,
+    /// CP12.10): refused while another thread runs in its work tree. Blocking.
+    pub fn switch_folder_branch(
+        &self,
+        folder: &Path,
+        name: &str,
+        remote: bool,
+    ) -> Result<(), String> {
+        self.nobody_works_in(folder)?;
+        switch_branch(folder, name, remote)
+    }
+
+    /// [`create_branch`] in `folder`, as [`Self::switch_folder_branch`]. Blocking.
+    pub fn create_folder_branch(
+        &self,
+        folder: &Path,
+        name: &str,
+        base: Option<&str>,
+    ) -> Result<(), String> {
+        self.nobody_works_in(folder)?;
+        create_branch(folder, name, base)
+    }
+
+    fn nobody_works_in(&self, folder: &Path) -> Result<(), String> {
+        // No thread has the empty id, so every thread is another one.
+        match self.running_beside("", folder)? {
+            Some(title) => Err(format!(
+                "“{title}” is running in this folder. Stop it or wait, then switch."
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// [`Self::thread_branch_folder`] for a checkout: neither this thread nor another one in the
     /// same work tree may be running.
     fn idle_branch_folder(&self, session: &str) -> Result<PathBuf, String> {

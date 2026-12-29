@@ -60,7 +60,8 @@ start without one." with **Add project** and **Start without a project**.
 A thread is one conversation with the agent, in one folder.
 
 1. Press `Ctrl+N` (or the **New thread** button at the top of the sidebar, or the one beside a
-   project when you point at it).
+   project when you point at it). Under the message box are the project and the branch the thread
+   will work in; click either to change it.
 2. Type what you want in the message box ("Ask anything. @ files, / commands") and press `Enter`.
    - `@` mentions a file or folder of the project, so the agent reads it. Type `@` and a part of
      a name to search, or `@src/` to walk into a folder (`Tab` goes into the highlighted one). It

@@ -36,7 +36,10 @@ The same list is always in the app: **Settings ▸ Keybindings**, and **Show all
 | Show subagents | Not bound | |
 
 The command palette (`Ctrl+K`) finds threads, projects and actions by name: type the start of a word
-in it, a part of it, or its letters close together (`tgl` finds **Toggle sidebar**). **Show project files**
+in it, a part of it, or its letters close together (`tgl` finds **Toggle sidebar**). Actions are also
+found by other words (`dark` or `light` finds **Cycle theme**, `preferences` finds **Open settings**).
+Before you type, **New thread in** *project* is first and your five newest threads stand under it.
+`Up` and `Down` move, `Enter` runs, `Esc` closes, as the line at the bottom says. **Show project files**
 and **Show changes** open the right panel on the Files or the Diff tab; pressed again while that
 tab shows, they close it. **Show subagents** does the same for the Subagents tab, and is listed in a
 thread that has had a subagent. `Ctrl+F` finds in the part of the window you are in: in the sidebar it

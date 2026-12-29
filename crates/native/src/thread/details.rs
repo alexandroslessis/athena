@@ -97,7 +97,8 @@
 use crate::design::tokens::TextWeight as _;
 use crate::design::kit_menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::{
-    Anchor, AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FontWeight, Hsla,
+    Anchor, AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter,
+    FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
     assets::IconName,
@@ -110,7 +111,9 @@ use gpui_kit::{
     px, relative,
 };
 
-use super::branch_menu::{BranchMenu, BranchMenuEvent};
+use std::rc::Rc;
+
+use super::branch_menu::{BranchMenu, BranchMenuEvent, Place};
 use super::python_menu::{PythonMenuEvent, PythonPicker};
 use athena_core::python_env::api::PythonRow;
 use super::composer::data::{context_label, format_tokens};
@@ -144,7 +147,7 @@ fn row_text() -> gpui_kit::Pixels {
     px((ROW_TEXT * crate::design::tokens::scale::factor(crate::design::tokens::scale::Kind::Ui)).round())
 }
 /// The chevron's glyph (`THREAD_DETAILS_PANEL_CHEVRON_CLASS`: `size-4`).
-const CHEVRON: f32 = 16.;
+pub(super) const CHEVRON: f32 = 16.;
 /// The parts of the "Open in" row (t3code: `group/details-split`).
 const OPEN_SPLIT: SplitIds = SplitIds {
     split: "details-open-split",
@@ -191,6 +194,10 @@ const PYTHON_SUGGESTED_TIP: &str = "Not active: pick it to use it in the agent's
 pub const PYTHON_NOT_ACTIVE: &str =
     "The agent's shell could not activate this environment. Pick it again, or another one.";
 
+/// Said of a refusal there is no particular sentence for; git's words are what tells why.
+pub(super) const GIT_REFUSED: &str =
+    "Git did not switch branches. Fix what it says under Details, then try again.";
+
 /// What to do about a checkout git refused, and git's own words to show with it. A sentence of
 /// Athena's own ("The branch x no longer exists.") is shown as it is.
 pub fn checkout_advice(why: &str) -> (String, Option<String>) {
@@ -211,7 +218,7 @@ pub fn checkout_advice(why: &str) -> (String, Option<String>) {
     } else if has("resolve your current index") || has("unmerged") {
         "Finish or abort the merge, then switch again."
     } else {
-        "Git did not switch branches. Fix what it says under Details, then try again."
+        GIT_REFUSED
     };
     (says.to_string(), Some(why.to_string()))
 }
@@ -624,7 +631,7 @@ impl ThreadDetails {
         };
         self.branch_error = None;
         let now = self.app.read(cx).now_ms();
-        let menu = cx.new(|cx| BranchMenu::new(backend, session, now, window, cx));
+        let menu = cx.new(|cx| BranchMenu::new(backend, Place::Thread(session), now, window, cx));
         self.branch_subscription =
             Some(cx.subscribe(&menu, |this, _, event: &BranchMenuEvent, cx| {
                 this.branch_picked(event.clone(), cx);
@@ -859,7 +866,7 @@ fn glyph(icon: EditorIcon) -> IconName {
 }
 
 /// The open button's logo, or the glyph of an editor without one.
-fn button_logo(icon: EditorIcon, palette: &Palette, dark: bool) -> AnyElement {
+pub(super) fn button_logo(icon: EditorIcon, palette: &Palette, dark: bool) -> AnyElement {
     match editor_logo(icon, palette, dark) {
         Some(logo) => icons::editor_logo(logo, 16.),
         None => row_icon(glyph(icon), palette),
@@ -993,7 +1000,7 @@ impl ThreadDetails {
 }
 
 /// A section's rows, with the card's inset.
-fn section(id: &'static str, rows: Vec<AnyElement>, palette: &Palette, first: bool) -> AnyElement {
+pub(super) fn section(id: &'static str, rows: Vec<AnyElement>, palette: &Palette, first: bool) -> AnyElement {
     div()
         .id(id)
         .flex()
@@ -1028,7 +1035,7 @@ fn agent_row(agent: &ThreadAgent, palette: &Palette) -> AnyElement {
 }
 
 /// A row's frame: 32 px, 10 px of inside, an icon and what the row says, hover fill.
-fn row_frame(id: &'static str, palette: &Palette) -> gpui_kit::Stateful<gpui_kit::Div> {
+pub(super) fn row_frame(id: &'static str, palette: &Palette) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
         .id(id)
         .flex()
@@ -1045,7 +1052,7 @@ fn row_frame(id: &'static str, palette: &Palette) -> gpui_kit::Stateful<gpui_kit
         .text_color(palette.foreground.hsla().opacity(0.8))
 }
 
-fn row_icon(icon: IconName, palette: &Palette) -> AnyElement {
+pub(super) fn row_icon(icon: IconName, palette: &Palette) -> AnyElement {
     div()
         .flex_shrink_0()
         .text_color(palette.muted_foreground.hsla())
@@ -1054,8 +1061,7 @@ fn row_icon(icon: IconName, palette: &Palette) -> AnyElement {
 }
 
 impl ThreadDetails {
-    /// The "Open in" row: one rounded rectangle of two parts, the button (the editor's logo and
-    /// "Open in Zed") and the chevron ("Choose editor") that opens the menu of editors.
+    /// The "Open in" row of this thread's folder ([`open_in_row`]).
     fn open_row(
         &self,
         choice: &EditorChoice,
@@ -1064,56 +1070,16 @@ impl ThreadDetails {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let this = cx.entity();
-        let open_this = this.clone();
-        let menu_this = this.clone();
-        let change_this = this.clone();
-        let label = open_label(choice);
-        let fill = hover_fill(cx);
-        let lit = self.menu_open;
-        let entries = menu_entries(installed, choice);
-        let dark = cx.design_theme().appearance.is_dark();
-        let tint = ButtonCustomVariant::new(cx).foreground(palette.muted_foreground.hsla());
-        let label_part = row_frame("details-open", palette)
-            .control(gpui_kit::Role::Button, label.clone(), palette.ring.hsla())
-            .flex_1()
-            .rounded_r_none()
-            .cursor_pointer()
-            .hover(move |s| s.bg(fill))
-            .tip(tip(match &missing {
-                Some(missing) => format!("{label} ({missing} was not found)"),
-                None => label.clone(),
-            }))
-            .on_click(move |_, _, cx| {
-                open_this.update(cx, |this, cx| this.open_with(None, cx));
-            })
-            .child(button_logo(choice.icon, palette, dark))
-            .child(
-                div()
-                    .id("details-open-label")
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .child(label.clone())
-                    .probe_text(label),
-            )
-            .probe();
-        // Kit draws an icon button's glyph at 3/4 of the button's size: a 16 px chevron (t3code's
-        // `size-4`) is a button of 21.3 px, then stretched to fill the 32 px chevron part.
-        let chevron = KitButton::new("details-open-menu")
-            .custom(tint)
-            .with_size(KitSize::Size(px(CHEVRON / 0.75)))
-            .w(px(ROW))
-            .h(px(ROW))
-            .rounded(ButtonRounded::Size(radius::LG))
-            .icon(IconName::ChevronDown)
-            .accessibility_label("Choose editor")
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
-                editor_menu(menu, &entries, &menu_this, cx)
-            })
-            .on_open_change(move |open, _, cx| {
-                let open = *open;
-                change_this.update(cx, |this, cx| {
+        let (open, menu) = (cx.entity(), cx.entity());
+        open_in_row(
+            choice,
+            installed,
+            missing,
+            self.menu_open,
+            palette,
+            Rc::new(move |editor, cx| open.update(cx, |this, cx| this.open_with(editor, cx))),
+            Rc::new(move |open, cx| {
+                menu.update(cx, |this, cx| {
                     this.menu_open = open;
                     // Looked for again as the menu opens: an editor installed meanwhile is in
                     // the menu from its next opening (Kit builds an open menu once).
@@ -1122,14 +1088,7 @@ impl ThreadDetails {
                     }
                     cx.notify();
                 });
-            });
-        selector::split_row(
-            OPEN_SPLIT,
-            lit,
-            label_part,
-            "Choose editor",
-            chevron,
-            palette,
+            }),
             cx,
         )
     }
@@ -1511,86 +1470,12 @@ impl ThreadDetails {
 
     fn changes_row(&self, row: &ChangesRow, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
-        let hover = hover_fill(cx);
-        let (added, removed) = row.counts();
-        let mono = cx.theme().mono_font_family.clone();
-        let tip_row = row.clone();
-        row_frame("details-changes", palette)
-            .control(
-                gpui_kit::Role::Button,
-                match row.uncounted.note() {
-                    Some(note) => format!("Changes, {}: {added} {removed}. {note}", ChangesRow::LABEL.to_lowercase()),
-                    None => format!("Changes, {}: {added} {removed}", ChangesRow::LABEL.to_lowercase()),
-                },
-                palette.ring.hsla(),
-            )
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .tip(move |window, cx| super::details_tip::view(tip_row.clone(), window, cx))
-            .on_click(move |_, _, cx| {
-                this.update(cx, |this, cx| this.open_diff(cx));
-            })
-            .child(row_icon(IconName::FileDiff, palette))
-            .child(
-                div()
-                    .id("details-changes-title")
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_baseline()
-                    .gap(px(6.))
-                    // One line: with large counts beside it the second word does not fit, and
-                    // goes to a line that is not drawn rather than being cut (CP12.8).
-                    .flex_wrap()
-                    .h(text::SM.line_height())
-                    .overflow_hidden()
-                    .child(div().flex_shrink_0().child("Changes"))
-                    .child(
-                        div()
-                            .id("details-changes-base")
-                            .flex_shrink_0()
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(palette.muted_foreground.hsla())
-                            .child(ChangesRow::LABEL)
-                            .probe(),
-                    )
-                    .probe(),
-            )
-            .child(
-                div()
-                    .id("details-counts")
-                    .flex()
-                    .flex_shrink_0()
-                    .gap(px(8.))
-                    .pl(px(8.))
-                    .font_family(mono)
-                    .text_size(text::XS.size())
-                    .child(
-                        div()
-                            .id("details-added")
-                            .text_color(if row.added > 0 {
-                                palette.success_foreground.hsla()
-                            } else {
-                                palette.muted_foreground.hsla()
-                            })
-                            .child(added)
-                            .probe(),
-                    )
-                    .child(
-                        div()
-                            .id("details-removed")
-                            .text_color(if row.removed > 0 {
-                                palette.error_foreground.hsla()
-                            } else {
-                                palette.muted_foreground.hsla()
-                            })
-                            .child(removed)
-                            .probe(),
-                    )
-                    .probe(),
-            )
-            .probe()
-            .into_any_element()
+        changes_line(
+            row,
+            palette,
+            Some(Box::new(move |_, _, cx| this.update(cx, |this, cx| this.open_diff(cx)))),
+            cx,
+        )
     }
 
     /// The requests row: a label and the count; no bar, there is no limit to show.
@@ -1694,6 +1579,168 @@ impl ThreadDetails {
     }
 }
 
+/// What "Open in" and its menu do: open the folder in an editor (`None`: the default one).
+pub(super) type OpenWith = Rc<dyn Fn(Option<Editor>, &mut App)>;
+
+/// The "Open in" row: one rounded rectangle of two parts, the button (the editor's logo and
+/// "Open in Zed") and the chevron ("Choose editor") that opens the menu of editors. `lit` while
+/// that menu is open; `menu_changed` is told when it opens and closes.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn open_in_row(
+    choice: &EditorChoice,
+    installed: &[EditorChoice],
+    missing: Option<String>,
+    lit: bool,
+    palette: &Palette,
+    open_with: OpenWith,
+    menu_changed: Rc<dyn Fn(bool, &mut App)>,
+    cx: &App,
+) -> AnyElement {
+    let label = open_label(choice);
+    let fill = hover_fill(cx);
+    let entries = menu_entries(installed, choice);
+    let dark = cx.design_theme().appearance.is_dark();
+    let tint = ButtonCustomVariant::new(cx).foreground(palette.muted_foreground.hsla());
+    let label_part = row_frame("details-open", palette)
+        .control(gpui_kit::Role::Button, label.clone(), palette.ring.hsla())
+        .flex_1()
+        .rounded_r_none()
+        .cursor_pointer()
+        .hover(move |s| s.bg(fill))
+        .tip(tip(match &missing {
+            Some(missing) => format!("{label} ({missing} was not found)"),
+            None => label.clone(),
+        }))
+        .on_click({
+            let open_with = open_with.clone();
+            move |_, _, cx| open_with(None, cx)
+        })
+        .child(button_logo(choice.icon, palette, dark))
+        .child(
+            div()
+                .id("details-open-label")
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(label.clone())
+                .probe_text(label),
+        )
+        .probe();
+    // Kit draws an icon button's glyph at 3/4 of the button's size: a 16 px chevron (t3code's
+    // `size-4`) is a button of 21.3 px, then stretched to fill the 32 px chevron part.
+    let chevron = KitButton::new("details-open-menu")
+        .custom(tint)
+        .with_size(KitSize::Size(px(CHEVRON / 0.75)))
+        .w(px(ROW))
+        .h(px(ROW))
+        .rounded(ButtonRounded::Size(radius::LG))
+        .icon(IconName::ChevronDown)
+        .accessibility_label("Choose editor")
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+            editor_menu(menu, &entries, &open_with, cx)
+        })
+        .on_open_change(move |open, _, cx| menu_changed(*open, cx));
+    selector::split_row(
+        OPEN_SPLIT,
+        lit,
+        label_part,
+        "Choose editor",
+        chevron,
+        palette,
+        cx,
+    )
+}
+
+/// The "Changes" row: the working tree's lines against `HEAD`. With `on_click` it opens the diff;
+/// without (a thread not yet sent has no diff tab) it only says them.
+#[allow(clippy::type_complexity)]
+pub(super) fn changes_line(
+    row: &ChangesRow,
+    palette: &Palette,
+    on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+    cx: &App,
+) -> AnyElement {
+    let hover = hover_fill(cx);
+    let (added, removed) = row.counts();
+    let mono = cx.theme().mono_font_family.clone();
+    let tip_row = row.clone();
+    let name = match row.uncounted.note() {
+        Some(note) => format!("Changes, {}: {added} {removed}. {note}", ChangesRow::LABEL.to_lowercase()),
+        None => format!("Changes, {}: {added} {removed}", ChangesRow::LABEL.to_lowercase()),
+    };
+    let line = row_frame("details-changes", palette)
+        .tip(move |window, cx| super::details_tip::view(tip_row.clone(), window, cx))
+        .child(row_icon(IconName::FileDiff, palette))
+        .child(
+            div()
+                .id("details-changes-title")
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_baseline()
+                .gap(px(6.))
+                // One line: with large counts beside it the second word does not fit, and
+                // goes to a line that is not drawn rather than being cut (CP12.8).
+                .flex_wrap()
+                .h(text::SM.line_height())
+                .overflow_hidden()
+                .child(div().flex_shrink_0().child("Changes"))
+                .child(
+                    div()
+                        .id("details-changes-base")
+                        .flex_shrink_0()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(palette.muted_foreground.hsla())
+                        .child(ChangesRow::LABEL)
+                        .probe(),
+                )
+                .probe(),
+        )
+        .child(
+            div()
+                .id("details-counts")
+                .flex()
+                .flex_shrink_0()
+                .gap(px(8.))
+                .pl(px(8.))
+                .font_family(mono)
+                .text_size(text::XS.size())
+                .child(
+                    div()
+                        .id("details-added")
+                        .text_color(if row.added > 0 {
+                            palette.success_foreground.hsla()
+                        } else {
+                            palette.muted_foreground.hsla()
+                        })
+                        .child(added)
+                        .probe(),
+                )
+                .child(
+                    div()
+                        .id("details-removed")
+                        .text_color(if row.removed > 0 {
+                            palette.error_foreground.hsla()
+                        } else {
+                            palette.muted_foreground.hsla()
+                        })
+                        .child(removed)
+                        .probe(),
+                )
+                .probe(),
+        );
+    match on_click {
+        Some(on_click) => line
+            .control(gpui_kit::Role::Button, name, palette.ring.hsla())
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(on_click)
+            .probe()
+            .into_any_element(),
+        None => line.named(gpui_kit::Role::Label, name).probe().into_any_element(),
+    }
+}
+
 /// A small tooltip on a stateful element.
 fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView {
     let text: SharedString = text.into();
@@ -1707,13 +1754,13 @@ fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui_
 fn editor_menu(
     menu: PopupMenu,
     entries: &[MenuEntry],
-    card: &Entity<ThreadDetails>,
+    open_with: &OpenWith,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let palette = cx.design_theme().palette;
     let dark = cx.design_theme().appearance.is_dark();
     entries.iter().fold(menu.min_w(px(WIDTH - 12.)), |menu, entry| {
-        let (card, editor) = (card.clone(), entry.choice.editor.clone());
+        let (open_with, editor) = (open_with.clone(), entry.choice.editor.clone());
         let item = PopupMenuItem::new(entry.choice.name.clone());
         let item = match editor_logo(entry.choice.icon, &palette, dark) {
             Some(logo) => item.picture(logo),
@@ -1723,10 +1770,7 @@ fn editor_menu(
             ),
         };
         let item = item
-            .on_click(move |_, _, cx| {
-                let editor = editor.clone();
-                card.update(cx, |card, cx| card.open_with(Some(editor), cx));
-            });
+            .on_click(move |_, _, cx| open_with(Some(editor.clone()), cx));
         menu.item(if entry.default {
             item.action(Box::new(crate::keymap::OpenInEditor))
         } else {

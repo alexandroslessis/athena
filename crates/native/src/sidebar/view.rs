@@ -21,7 +21,7 @@ use gpui_kit::{
     component::input::InputState,
 };
 
-use super::data::{NO_PROJECT, Op, Options, Prefs, ProjectKind, RowKey, Tree, layout, step};
+use super::data::{Op, Options, Prefs, ProjectKind, RowKey, Tree, layout, step};
 use super::project_dialog::{DialogEvent, DialogTarget, ProjectDialog};
 use crate::model::{AppModel, Selection};
 use athena_core::projects::{ProjectRemoval, path_key};
@@ -320,15 +320,9 @@ impl Sidebar {
     pub fn new_thread_here(&mut self, cx: &mut Context<Self>) {
         let project = {
             let model = self.model.read(cx);
-            model.current_project().map(str::to_string).or_else(|| {
-                model
-                    .snapshot()
-                    .latest_thread()
-                    .map(|t| t.project.clone())
-                    .or_else(|| model.snapshot().projects.first().map(|p| p.id.clone()))
-            })
+            model.snapshot().new_thread_project(model.current_project())
         };
-        self.new_thread(project.as_deref().unwrap_or(NO_PROJECT), cx);
+        self.new_thread(&project, cx);
     }
 
     // --- folders -----------------------------------------------------------------------------

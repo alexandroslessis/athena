@@ -318,6 +318,20 @@ pub fn thousands(n: u64) -> String {
     out
 }
 
+/// The folder a new thread will work in and its git state (the new-thread screen, CP12.10).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftPlace {
+    /// The project's primary folder; `None` for "No project" and a project without one.
+    pub folder: Option<String>,
+    pub git: GitState,
+}
+
+impl Default for DraftPlace {
+    fn default() -> Self {
+        Self { folder: None, git: GitState::NoFolder }
+    }
+}
+
 /// What the header asks the backend about the open thread, in one blocking read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeaderInfo {

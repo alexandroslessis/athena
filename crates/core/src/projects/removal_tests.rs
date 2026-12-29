@@ -604,7 +604,10 @@ async fn a_branch_is_not_switched_under_another_running_thread() {
             f.core.switch_thread_branch(&mine, "other", false),
             Err(why.clone())
         );
-        assert_eq!(f.core.create_thread_branch(&mine, "third", None), Err(why));
+        assert_eq!(f.core.create_thread_branch(&mine, "third", None), Err(why.clone()));
+        // The new-thread screen has no thread of its own: the same refusal (CP12.10).
+        assert_eq!(f.core.switch_folder_branch(&repo, "other", false), Err(why.clone()));
+        assert_eq!(f.core.create_folder_branch(&repo, "third", None), Err(why));
         assert_eq!(head(&repo), "main");
         live(busy, false);
     }
@@ -615,6 +618,8 @@ async fn a_branch_is_not_switched_under_another_running_thread() {
         Err("A turn is running in this thread: switch after it ends.".to_string())
     );
     live(&mine, false);
+    f.core.switch_folder_branch(&repo, "other", false).unwrap();
+    f.core.switch_folder_branch(&repo, "main", false).unwrap();
     // A real turn holds it too, and lets go when it is stopped.
     f.submit(&other, HOLD).await;
     assert!(f.core.create_thread_branch(&mine, "third", None).is_err());

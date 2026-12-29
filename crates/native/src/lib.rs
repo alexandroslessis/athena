@@ -23,6 +23,8 @@ pub mod model;
 pub mod notify;
 #[cfg(test)]
 mod notify_tests;
+#[cfg(test)]
+mod new_thread_tests;
 pub mod onboarding;
 pub mod palette;
 pub mod panel;

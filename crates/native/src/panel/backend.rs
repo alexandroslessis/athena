@@ -546,6 +546,14 @@ pub fn open_folder(core: &Core, session: &str, editor: &Editor) -> Result<String
     launch_editor(core, &cwd, None, editor)
 }
 
+/// [`open_folder`] for a folder that has no thread yet (the new-thread screen, CP12.10).
+pub fn open_project_folder(core: &Core, folder: &Path, editor: &Editor) -> Result<String, String> {
+    if !folder.is_dir() {
+        return Err(format!("The folder {} is not on disk.", folder.display()));
+    }
+    launch_editor(core, folder, None, editor)
+}
+
 /// Pushes the thread's branch to the upstream it has (`athena_core::git_review::push_upstream`:
 /// that branch alone, never forced, no tags, no new upstream, no prompt, a time limit). What
 /// happened, as a sentence; git's refusal (credentials in URLs masked) otherwise.

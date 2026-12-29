@@ -52,7 +52,7 @@
 //! (`formatShortcutKeyLabel`), `apps/web/src/shortcuts/commandPaletteCommands.ts` (what the
 //! palette lists). No screenshot: the shortcuts show in the palette and tooltips.
 
-use gpui_kit::{Action, App, KeyBinding};
+use gpui_kit::{Action, App, KeyBinding, assets::IconName};
 
 gpui_kit::actions!(
     athena_native,
@@ -97,10 +97,14 @@ pub struct CommandDef {
     pub make: fn() -> Box<dyn Action>,
     /// Builds the key binding for one of the shortcuts.
     pub bind: fn(&'static str) -> KeyBinding,
+    /// The palette's sign for it: every command has its own (CP12.10).
+    pub icon: IconName,
+    /// Other words the palette finds it by (CP12.10: "dark" finds "Cycle theme").
+    pub words: &'static str,
 }
 
 macro_rules! command {
-    ($id:literal, $title:literal, $group:literal, $keys:expr, $action:expr) => {
+    ($id:literal, $title:literal, $group:literal, $keys:expr, $action:expr, $icon:ident, $words:literal) => {
         CommandDef {
             id: $id,
             title: $title,
@@ -108,6 +112,8 @@ macro_rules! command {
             keys: $keys,
             make: || Box::new($action),
             bind: |keys| KeyBinding::new(keys, $action, None),
+            icon: IconName::$icon,
+            words: $words,
         }
     };
 }
@@ -119,29 +125,37 @@ pub const COMMANDS: &[CommandDef] = &[
         "Open command palette",
         "General",
         &["ctrl-k"],
-        OpenCommandPalette
+        OpenCommandPalette,
+        Search,
+        "search"
     ),
     command!(
         "commandPalette.actions",
         "Show all actions",
         "General",
         &["ctrl-shift-a", "ctrl-shift-p"],
-        OpenActionPalette
+        OpenActionPalette,
+        Command,
+        "commands"
     ),
-    command!("chat.new", "New thread", "Threads", &["ctrl-n"], NewThread),
+    command!("chat.new", "New thread", "Threads", &["ctrl-n"], NewThread, SquarePen, "chat start conversation create"),
     command!(
         "sidebar.toggle",
         "Toggle sidebar",
         "View",
         &["ctrl-b"],
-        ToggleSidebar
+        ToggleSidebar,
+        PanelLeft,
+        "hide show left threads projects"
     ),
     command!(
         "rightPanel.toggle",
         "Toggle right panel",
         "View",
         &["ctrl-alt-b"],
-        ToggleRightPanel
+        ToggleRightPanel,
+        PanelRight,
+        "hide show diff files side"
     ),
     // After the panel toggles: the palette's first rows (and its gallery story, which shows the
     // first five actions) stay the ones they were.
@@ -150,35 +164,45 @@ pub const COMMANDS: &[CommandDef] = &[
         "Go to file",
         "Files",
         &["ctrl-shift-n", "ctrl-e", "ctrl-p"],
-        OpenFileFinder
+        OpenFileFinder,
+        FileSearch,
+        "open find search file"
     ),
     command!(
         "appearance.cycle",
         "Cycle theme",
         "View",
         &["ctrl-alt-shift-a"],
-        CycleTheme
+        CycleTheme,
+        SunMoon,
+        "dark light theme appearance color colour mode"
     ),
     command!(
         "workspace.focusNext",
         "Focus next region",
         "View",
         &["f6"],
-        FocusNextRegion
+        FocusNextRegion,
+        ArrowRight,
+        "move keyboard area"
     ),
     command!(
         "workspace.focusPrevious",
         "Focus previous region",
         "View",
         &["shift-f6"],
-        FocusPreviousRegion
+        FocusPreviousRegion,
+        ArrowLeft,
+        "move keyboard area"
     ),
     command!(
         "settings.open",
         "Open settings",
         "General",
         &["ctrl-alt-s", "ctrl-,"],
-        OpenSettings
+        OpenSettings,
+        Settings,
+        "preferences options config providers models"
     ),
     // CP8.2: JetBrains' tool-window keys. `Alt+1` opens the project (files) tool window and,
     // pressed again while it shows, closes it, as the IDE does; `Alt+0` the same for changes.
@@ -187,21 +211,27 @@ pub const COMMANDS: &[CommandDef] = &[
         "Show project files",
         "View",
         &["alt-1", "ctrl-shift-e"],
-        ShowFilesTab
+        ShowFilesTab,
+        FolderTree,
+        "tree explorer browse"
     ),
     command!(
         "changes.show",
         "Show changes",
         "View",
         &["alt-0", "ctrl-shift-g"],
-        ShowChangesTab
+        ShowChangesTab,
+        FileDiff,
+        "diff git review"
     ),
     command!(
         "details.toggle",
         "Toggle thread details",
         "View",
         &[],
-        ToggleDetails
+        ToggleDetails,
+        Info,
+        "info card context branch"
     ),
     // CP8.2.5: t3code's `editor.openFavorite` (`Mod+O`): the thread's folder in the editor the
     // details card's "Open in" button names. `Ctrl+O` is free in JetBrains' and Zed's keymaps
@@ -211,7 +241,9 @@ pub const COMMANDS: &[CommandDef] = &[
         "Open in editor",
         "Files",
         &["ctrl-o"],
-        OpenInEditor
+        OpenInEditor,
+        ExternalLink,
+        "zed code cursor folder ide"
     ),
     // v0.5.1: Zed's font size keys (`zed::IncreaseBufferFontSize` and its kin in
     // `default-windows.json`), which here move every text size of Settings > Appearance by a
@@ -221,21 +253,27 @@ pub const COMMANDS: &[CommandDef] = &[
         "Increase text size",
         "View",
         &["ctrl-=", "ctrl-+"],
-        IncreaseTextSize
+        IncreaseTextSize,
+        AArrowUp,
+        "zoom in font bigger larger"
     ),
     command!(
         "textSize.decrease",
         "Decrease text size",
         "View",
         &["ctrl--"],
-        DecreaseTextSize
+        DecreaseTextSize,
+        AArrowDown,
+        "zoom out font smaller"
     ),
     command!(
         "textSize.reset",
         "Reset text size",
         "View",
         &["ctrl-0"],
-        ResetTextSize
+        ResetTextSize,
+        ALargeSmall,
+        "zoom font default"
     ),
     // CP10.7: the find bar over the open thread's timeline. Last in the table, so the palette's
     // first rows stay as they were.
@@ -244,25 +282,31 @@ pub const COMMANDS: &[CommandDef] = &[
         "Find in thread",
         "Threads",
         &["ctrl-f"],
-        FindInThread
+        FindInThread,
+        TextSearch,
+        "search conversation messages"
     ),
     // CP11.5: the session tabs, Zed's keys. Last in the table (the palette's first rows stay);
     // the workspace answers them only while tabs are on, and the palette lists them only then.
-    command!("tabs.next", "Next tab", "Tabs", &["ctrl-tab"], NextTab),
+    command!("tabs.next", "Next tab", "Tabs", &["ctrl-tab"], NextTab, ArrowRightToLine, "switch thread"),
     command!(
         "tabs.previous",
         "Previous tab",
         "Tabs",
         &["ctrl-shift-tab"],
-        PreviousTab
+        PreviousTab,
+        ArrowLeftToLine,
+        "switch thread"
     ),
-    command!("tabs.close", "Close tab", "Tabs", &["ctrl-w"], CloseTab),
+    command!("tabs.close", "Close tab", "Tabs", &["ctrl-w"], CloseTab, X, "hide"),
     command!(
         "tabs.reopen",
         "Reopen closed tab",
         "Tabs",
         &["ctrl-shift-t"],
-        ReopenClosedTab
+        ReopenClosedTab,
+        Undo2,
+        "restore undo"
     ),
     // CP12.1: the right panel's Subagents tab. The palette lists it only in a thread that has had a
     // subagent.
@@ -271,7 +315,9 @@ pub const COMMANDS: &[CommandDef] = &[
         "Show subagents",
         "View",
         &[],
-        ShowSubagents
+        ShowSubagents,
+        Bot,
+        "agents delegate background"
     ),
 ];
 

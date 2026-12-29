@@ -1,7 +1,11 @@
 //! The command palette: `Ctrl+K` opens it over actions, threads and projects, `Ctrl+Shift+P`
-//! over the actions only. One input at the top, grouped results under it, Up and Down to move,
-//! Enter to run, Esc to close; the matching characters are drawn bold. For now the threads and
-//! projects are fake ([`crate::fake::palette_threads`]); Phase 3 feeds it from the core.
+//! over the actions only. One input at the top, grouped results under it, a line of keys at the
+//! bottom, Up and Down to move, Enter to run, Esc to close; the matching characters are drawn bold.
+//! The entries are the workspace's (`Workspace::palette_items_with`).
+//!
+//! CP12.10: every action has a sign of its own and other words it is found by
+//! ([`keymap::CommandDef`]), the palette does not list itself, "New thread in ..." is first, and
+//! before anything is typed the recent threads stand right under it ([`arrange`]).
 //!
 //! Two parts. The **search** ([`near`], [`search`]) is plain functions: a query is split on
 //! spaces and every word must be found inside the title (or its subtitle), as letters that belong
@@ -14,10 +18,10 @@
 //! what running an item does.
 //!
 //! t3code: `apps/web/src/components/CommandPalette.tsx`, `CommandPalette.logic.ts`,
-//! `CommandPaletteResults.tsx` (groups, the active row, the kbd hints), `shortcuts/
-//! commandPaletteCommands.ts`. No reference screenshot of the palette exists and t3code was not
-//! run to take one (progress note); gallery story: `palette`. Not copied: the thread preview
-//! pane, the theme and add-project sub-pages (later phases).
+//! `CommandPaletteResults.tsx` (groups, the active row, the kbd hints, the line of keys at the
+//! bottom), `shortcuts/commandPaletteCommands.ts`. Reference: `palette-actions.png`; gallery
+//! story: `palette`. Not copied: the thread preview pane, the sub-pages ("New thread in..." with
+//! a list of projects: the palette's own Projects group does that here).
 
 use crate::design::tokens::TextWeight as _;
 use crate::design::{menu, scroll};
@@ -71,12 +75,14 @@ impl Kind {
         }
     }
 
-    fn icon(self) -> IconName {
-        match self {
-            Kind::Action => IconName::Command,
-            Kind::Thread => IconName::MessageSquare,
-            Kind::Project => IconName::Folder,
-        }
+}
+
+/// The sign of an entry: an action's own ([`keymap::CommandDef::icon`]), else its kind's.
+pub fn icon_of(item: &Item) -> IconName {
+    match item.kind {
+        Kind::Action => keymap::find(&item.id).map_or(IconName::Command, |c| c.icon),
+        Kind::Thread => IconName::MessageSquare,
+        Kind::Project => IconName::Folder,
     }
 }
 
@@ -95,6 +101,18 @@ pub struct Item {
     pub shortcut: Option<String>,
 }
 
+/// The command that opens a new thread: first in the palette, named after where it opens it.
+pub const NEW_THREAD: &str = "chat.new";
+
+/// That command's own words, without where it opens the thread.
+const NEW_THREAD_TITLE: &str = "New thread";
+
+/// Commands that open the palette itself: not entries of it.
+pub const OWN: [&str; 2] = ["commandPalette.toggle", "commandPalette.actions"];
+
+/// How many threads are listed before anything is typed.
+pub const RECENT: usize = 5;
+
 /// Which entries the palette covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -104,10 +122,15 @@ pub enum Mode {
     Actions,
 }
 
-/// The commands as entries.
+/// The commands as entries: "New thread" first, without the two that open the palette.
 pub fn action_items() -> Vec<Item> {
-    keymap::COMMANDS
+    let mut commands: Vec<_> = keymap::COMMANDS
         .iter()
+        .filter(|c| !OWN.contains(&c.id))
+        .collect();
+    commands.sort_by_key(|c| c.id != NEW_THREAD);
+    commands
+        .into_iter()
         .map(|c| Item {
             kind: Kind::Action,
             id: c.id.to_string(),
@@ -277,9 +300,21 @@ pub fn search(items: &[Item], query: &str) -> Vec<Hit> {
             } else if let Some((s, _)) = item.subtitle.as_deref().and_then(|t| near(word, t)) {
                 // Found in the note: counts, but less than a title match.
                 score += s - 10;
+            } else if item.kind == Kind::Action && found_by_alias(&item.id, word) {
+                score += 1;
             } else {
                 continue 'items;
             }
+        }
+        // "New thread in docs" stands above the threads: a project's name alone must not find it,
+        // or Enter would open a new thread where the thread or project of that name was meant.
+        if item.id == NEW_THREAD
+            && !words.is_empty()
+            && !words
+                .iter()
+                .any(|w| near(w, NEW_THREAD_TITLE).is_some() || found_by_alias(&item.id, w))
+        {
+            continue;
         }
         positions.sort_unstable();
         positions.dedup();
@@ -301,6 +336,46 @@ pub fn search(items: &[Item], query: &str) -> Vec<Hit> {
     hits
 }
 
+/// Whether one of the command's other words begins with `word` ("dar" finds "dark"). Only the
+/// start of a word: matching across the list of words would find almost anything.
+fn found_by_alias(id: &str, word: &str) -> bool {
+    let word = word.to_lowercase();
+    keymap::find(id).is_some_and(|c| c.words.split_whitespace().any(|w| w.starts_with(&word)))
+}
+
+/// The entries to list, in order, each with the heading of its group. With something typed, or
+/// without any thread or project in the list: [`search`]'s hits under their kind's heading. Before
+/// anything is typed: "New thread in ..." first, then the [`RECENT`] threads (newest first, as the
+/// list has them), then the other actions and the projects (all of them would hide the threads
+/// below the fold; the older threads are found by typing).
+pub fn arrange(items: &[Item], query: &str) -> Vec<(Hit, &'static str)> {
+    let heading = |kind: Kind| kind.heading();
+    let hits = search(items, query);
+    let of = |hit: &Hit| items[hit.index].kind;
+    if !query.trim().is_empty() || !hits.iter().any(|h| of(h) == Kind::Thread) {
+        return hits
+            .into_iter()
+            .map(|h| {
+                let kind = of(&h);
+                (h, heading(kind))
+            })
+            .collect();
+    }
+    let (actions, rest): (Vec<Hit>, Vec<Hit>) = hits.into_iter().partition(|h| of(h) == Kind::Action);
+    let (threads, projects): (Vec<Hit>, Vec<Hit>) =
+        rest.into_iter().partition(|h| of(h) == Kind::Thread);
+    let mut actions = actions.into_iter();
+    let first: Vec<Hit> = actions.by_ref().take(1).collect();
+    let more = if first.is_empty() { "Actions" } else { "More actions" };
+    first
+        .into_iter()
+        .map(|h| (h, "Actions"))
+        .chain(threads.into_iter().take(RECENT).map(|h| (h, "Recent threads")))
+        .chain(actions.map(|h| (h, more)))
+        .chain(projects.into_iter().map(|h| (h, "Projects")))
+        .collect()
+}
+
 /// What the palette tells the workspace.
 #[derive(Clone, Debug)]
 pub enum PaletteEvent {
@@ -315,6 +390,8 @@ pub struct Palette {
     mode: Mode,
     all: Vec<Item>,
     hits: Vec<Hit>,
+    /// The group heading of each hit ([`arrange`]).
+    headings: Vec<&'static str>,
     selected: usize,
     /// The result list's: it follows the arrow keys.
     scroll: ScrollHandle,
@@ -365,6 +442,7 @@ impl Palette {
             mode,
             all: Vec::new(),
             hits: Vec::new(),
+            headings: Vec::new(),
             selected: 0,
             scroll: ScrollHandle::new(),
             query,
@@ -412,10 +490,11 @@ impl Palette {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let query = self.query(cx);
-        self.hits = search(&self.all, &query);
+        let mut listed = arrange(&self.all, &query);
         // The list is not virtual: a few hundred rows are drawn at most (thousands of threads
         // would otherwise all be laid out on every keystroke).
-        self.hits.truncate(MAX_RESULTS);
+        listed.truncate(MAX_RESULTS);
+        (self.hits, self.headings) = listed.into_iter().unzip();
         self.selected = 0;
         scroll::reveal(&self.scroll, 0, 0);
         cx.notify();
@@ -435,8 +514,7 @@ impl Palette {
     /// The place of the result `ix` among the list's children: the headings are children too. The
     /// first result's is its heading, so the list goes back to its very top.
     fn child_of(&self, ix: usize) -> usize {
-        let kind = |ix: usize| self.all[self.hits[ix].index].kind;
-        let headings = 1 + (1..=ix).filter(|at| kind(*at) != kind(*at - 1)).count();
+        let headings = 1 + (1..=ix).filter(|at| self.headings[*at] != self.headings[*at - 1]).count();
         if ix == 0 { 0 } else { ix + headings }
     }
 
@@ -457,7 +535,7 @@ impl Palette {
             .aria_selected(selected)
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(menu::ICON_GAP)
             // A list taller than its room scrolls; its rows are never squeezed (they were 20 px).
             .flex_shrink_0()
             .h(px(ROW_HEIGHT))
@@ -473,7 +551,7 @@ impl Palette {
                 this.confirm(cx);
             }))
             .child(
-                Icon::new(item.kind.icon())
+                Icon::new(icon_of(item))
                     .with_size(KitSize::Size(px(16.)))
                     .text_color(palette.muted_foreground.hsla()),
             )
@@ -540,10 +618,10 @@ impl Render for Palette {
         let palette = cx.design_theme().palette;
         // Group headings where the kind changes.
         let mut rows: Vec<AnyElement> = Vec::new();
-        let mut last: Option<Kind> = None;
+        let mut last: Option<&str> = None;
         for (ix, hit) in self.hits.clone().iter().enumerate() {
-            let kind = self.all[hit.index].kind;
-            if last != Some(kind) {
+            let heading = self.headings[ix];
+            if last != Some(heading) {
                 rows.push(
                     div()
                         .id(("heading", ix))
@@ -555,10 +633,10 @@ impl Render for Palette {
                         .line_height(text::XS.line_height())
                         .weight_medium()
                         .text_color(palette.muted_foreground.hsla())
-                        .child(kind.heading())
+                        .child(heading)
                         .into_any_element(),
                 );
-                last = Some(kind);
+                last = Some(heading);
             }
             rows.push(self.row(ix, hit, cx));
         }
@@ -629,8 +707,39 @@ impl Render for Palette {
                     .children(rows)
                     .probe(),
             )
+            .child(keys_line(&palette))
             .probe()
     }
+}
+
+/// The line at the bottom: what the keys do.
+fn keys_line(palette: &crate::design::Palette) -> impl IntoElement + use<> {
+    let part = |id: &'static str, keys: &[&str], word: &'static str| {
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .children(keys.iter().map(|k| KbdGroup::new(k)))
+            .child(word)
+            .probe()
+    };
+    div()
+        .id("palette-keys")
+        .flex()
+        .items_center()
+        .gap(px(16.))
+        .px(px(14.))
+        .py(px(8.))
+        .border_t_1()
+        .border_color(palette.border.hsla())
+        .text_size(text::XS.size())
+        .line_height(text::XS.line_height())
+        .text_color(palette.muted_foreground.hsla())
+        .child(part("palette-key-move", &["↑", "↓"], "Navigate"))
+        .child(part("palette-key-run", &["Enter"], "Select"))
+        .child(part("palette-key-close", &["Esc"], "Close"))
+        .probe()
 }
 
 /// Binds the palette's keys (in its own context, so they do not leak).
@@ -817,7 +926,8 @@ mod tests {
     #[core::prelude::v1::test]
     fn the_command_list_has_every_command_with_its_shortcut() {
         let items = action_items();
-        assert_eq!(items.len(), keymap::COMMANDS.len());
+        assert_eq!(items.len(), keymap::COMMANDS.len() - OWN.len());
+        assert!(items.iter().all(|i| !OWN.contains(&i.id.as_str())));
         let sidebar = items.iter().find(|i| i.id == "sidebar.toggle").unwrap();
         assert_eq!(sidebar.shortcut.as_deref(), Some("Ctrl+B"));
     }
@@ -831,8 +941,6 @@ mod tests {
         assert_eq!(
             titles,
             [
-                "Open command palette",
-                "Show all actions",
                 "New thread",
                 "Toggle sidebar",
                 "Toggle right panel",
@@ -862,5 +970,70 @@ mod tests {
             .map(|h| first_five[h.index].title.as_str())
             .collect();
         assert_eq!(found, ["Toggle sidebar", "Toggle right panel"]);
+    }
+
+    /// Flaw 21 of Phase 12: every action had the same sign.
+    #[core::prelude::v1::test]
+    fn every_action_has_a_sign_of_its_own() {
+        let mut seen = Vec::new();
+        for command in keymap::COMMANDS {
+            let name = format!("{:?}", command.icon);
+            assert!(!seen.contains(&name), "{} shares {name}", command.title);
+            seen.push(name);
+        }
+    }
+
+    /// Flaw 52: "dark" found nothing, though "Cycle theme" was there.
+    #[core::prelude::v1::test]
+    fn actions_are_found_by_other_words_from_their_start_only() {
+        let items = action_items();
+        let found = |q: &str| -> Vec<&str> {
+            search(&items, q).iter().map(|h| items[h.index].title.as_str()).collect()
+        };
+        for q in ["dark", "Light", "theme", "dar"] {
+            assert!(found(q).contains(&"Cycle theme"), "{q}");
+        }
+        assert!(found("preferences").contains(&"Open settings"));
+        // A word in the middle of another word is not one of them.
+        assert!(!found("ark").contains(&"Cycle theme"));
+        // Threads and projects have no other words.
+        let thread = [item(Kind::Thread, "Fix it")];
+        assert!(search(&thread, "dark").is_empty());
+    }
+
+    #[core::prelude::v1::test]
+    fn a_projects_name_alone_does_not_find_new_thread() {
+        let mut items = action_items();
+        items[0].title = "New thread in docs".into();
+        items.push(item(Kind::Thread, "Update docs"));
+        let first = |q: &str| items[search(&items, q)[0].index].title.as_str();
+        assert_eq!(first("docs"), "Update docs");
+        for q in ["new docs", "new thread", "chat"] {
+            assert_eq!(first(q), "New thread in docs", "{q}");
+        }
+    }
+
+    #[core::prelude::v1::test]
+    fn before_typing_new_thread_is_first_and_the_recent_threads_follow() {
+        let mut items = action_items();
+        for n in 0..8 {
+            items.push(item(Kind::Thread, &format!("Thread {n}")));
+        }
+        items.push(item(Kind::Project, "athena"));
+        let listed = arrange(&items, "");
+        let row = |ix: usize| (items[listed[ix].0.index].title.as_str(), listed[ix].1);
+        assert_eq!(row(0), ("New thread", "Actions"));
+        for n in 0..RECENT {
+            assert_eq!(row(n + 1), (items[items.len() - 9 + n].title.as_str(), "Recent threads"));
+        }
+        assert_eq!(row(RECENT + 1), ("Toggle sidebar", "More actions"));
+        assert_eq!(row(listed.len() - 1), ("athena", "Projects"));
+        assert_eq!(listed.len(), items.len() - 3, "the older threads wait for a search");
+        // A search goes over every thread, under the plain headings.
+        let found = arrange(&items, "thread 7");
+        assert!(found.iter().any(|(h, group)| items[h.index].title == "Thread 7" && *group == "Threads"));
+        // The actions' palette has no threads: one group.
+        let actions = action_items();
+        assert!(arrange(&actions, "").iter().all(|(_, group)| *group == "Actions"));
     }
 }

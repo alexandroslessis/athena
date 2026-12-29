@@ -71,25 +71,35 @@ pub static TITLE_BAR: Story = Story {
     },
 };
 
-const PALETTE_STATES: [State; 3] = [at_rest("empty"), at_rest("filtered"), at_rest("no-match")];
+const PALETTE_STATES: [State; 5] = [
+    at_rest("empty"),
+    at_rest("filtered"),
+    at_rest("no-match"),
+    // CP12.10: a command found by another word; every action with its own sign.
+    at_rest("other-word"),
+    at_rest("actions"),
+];
 
 /// The command palette over the fake data.
 pub static PALETTE: Story = Story {
     name: "palette",
     title: "Command palette",
-    size: (610., 470.),
+    size: (610., 480.),
     themes: Themes::T3,
     states: &PALETTE_STATES,
     render: |state, window, cx| palette_cell(state, window, cx),
 };
 
-/// The palette in one state: an empty query, a query with matches, one without.
+/// The palette in one state: an empty query, a query with matches, one without, a query by another
+/// word, and the actions alone.
 fn palette_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
     let query = match state.name {
         "filtered" => "tog",
         "no-match" => "zzzz",
+        "other-word" => "dark",
         _ => "",
     };
+    let state_name = state.name;
     let entity = cx.new(|cx| {
         // A representative few of each kind: the whole list is taller than the story.
         let mut items = Vec::new();
@@ -105,7 +115,16 @@ fn palette_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement 
                     .take(count),
             );
         }
-        let mut p = Palette::new(Mode::All, items, window, cx);
+        let mode = if state_name == "actions" {
+            // As many as the list shows without scrolling.
+            items = Workspace::palette_items();
+            items.retain(|i| i.kind == palette::Kind::Action);
+            items.truncate(9);
+            Mode::Actions
+        } else {
+            Mode::All
+        };
+        let mut p = Palette::new(mode, items, window, cx);
         if !query.is_empty() {
             p.set_query(query, window, cx);
         }

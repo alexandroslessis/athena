@@ -12,6 +12,9 @@ mod button;
 mod composer;
 mod design;
 mod frame;
+mod new_thread;
+#[cfg(test)]
+pub(crate) use new_thread::backend as new_thread_backend;
 mod details;
 mod header;
 mod athena;
@@ -183,6 +186,7 @@ register_stories![
     thread::THREAD,
     thread::THREAD_LIVE,
     frame::DETAILS_OVER,
+    new_thread::NEW_THREAD,
     thread::THREAD_TURN,
     thread::THREAD_TIMELINE,
     thread::THREAD_FILES,

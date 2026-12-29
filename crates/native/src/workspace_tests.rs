@@ -533,14 +533,26 @@ fn ctrl_k_opens_the_palette_over_everything_and_escape_closes_it() {
     // Horizontally centred, near the top.
     assert!((l.bounds("palette").center().x.as_f32() - MEDIUM.0 / 2.).abs() <= 1.);
     assert!(l.bounds("palette").origin.y.as_f32() < MEDIUM.1 / 3.);
-    // All three kinds are listed, in groups.
+    // All three kinds are listed, in groups: before anything is typed "New thread in ..." is
+    // first and the recent threads come right under it (CP12.10).
     let kinds = with(&mut cx, handle, |ws, _, cx| {
         let p = ws.palette().unwrap().read(cx);
         let mut kinds: Vec<_> = p.results().iter().map(|i| i.kind).collect();
         kinds.dedup();
         kinds
     });
-    assert_eq!(kinds, vec![Kind::Action, Kind::Thread, Kind::Project]);
+    assert_eq!(kinds, vec![Kind::Action, Kind::Thread, Kind::Action, Kind::Project]);
+    let first = with(&mut cx, handle, |ws, _, cx| {
+        ws.palette().unwrap().read(cx).results()[0].title.clone()
+    });
+    // (The newest thread is in "No project".)
+    assert_eq!(first, "New thread in No project");
+    // The line of keys is inside the palette, under the list.
+    let l = layout(&mut cx, handle);
+    assert!(l.bounds("palette-keys").top() >= l.bounds("results").bottom());
+    let mut check = l.check();
+    check.inside("palette-keys", "palette");
+    check.assert();
     press(&mut cx, handle, "escape");
     assert!(layout(&mut cx, handle).get("palette").is_err());
     with(&mut cx, handle, |ws, _, _| assert!(!ws.palette_open()));
@@ -644,7 +656,8 @@ fn the_palettes_rows_keep_their_height_and_the_list_follows_the_keys() {
     }
     assert_eq!(layout(&mut cx, handle).bounds("result:0"), top);
     press(&mut cx, handle, "up");
-    assert_eq!(shown(&mut cx), 59);
+    // One action, the five recent threads, the other 19 actions and the 20 projects.
+    assert_eq!(shown(&mut cx), 44);
     // Typing starts at the top.
     type_text(&mut cx, handle, "number");
     assert_eq!(shown(&mut cx), 0);

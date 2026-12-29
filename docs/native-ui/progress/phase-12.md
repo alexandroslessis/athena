@@ -1601,3 +1601,122 @@ The message box:
 How it looks:
 
 20. Go through 5, 7, 12, 14 and 17 in both themes, with the window at its narrowest: nothing is cut without an ellipsis or a fade, overlaps or is out of line.
+
+## CP12.10 — The new-thread screen, the palette, menus
+
+Model: Sonnet 5.6, effort medium (subagent)
+
+### What changed
+
+1. **New thread** (`thread/new_thread.rs`): a row under the message box with the folder (left, a list of the projects and "No project"; what was typed goes with the thread unless the target already has a draft) and the branch (right, the
+   branch list of CP11.3, now about a thread's or a project's folder: `branch_menu::Place`). The mode stays in the box. The title bar has the details button there when the project has a folder; it opens a card with "Open in", the branch and Changes (not clickable: the diff tab is a thread's), over the screen, never by itself. `Ctrl+O` opens the folder.
+   New calls: `Core::switch_folder_branch` / `create_folder_branch` (refused while a thread runs in the folder's work tree), `Backend::draft_place`, `*_project_branch*`, `open_draft_folder`.
+2. **Palette** (21, 52): every command has its own icon and other words (`keymap::CommandDef`; a query word matches the start of one); "New thread in <project>" is first, neither palette command is listed; before typing: that entry, "Recent threads" (5), "More actions", "Projects" (`palette::arrange`); a line of keys at the bottom.
+3. **Menus** (22): `design::menu::ICON_GAP` (8 px, was GPUI Kit's 4) in `kit_menu` and the palette; label rows are one row high; shortcuts stand at the right edge (as before).
+
+### Tests
+
+New: `palette.rs` (own icons, other words, the order before typing), `new_thread_tests.rs` (the row at two widths, No project, the folder list and the draft going along, the branch list and a checkout, the card only from its button), `git` refusal for a folder (`removal_tests.rs`). Stories: `new-thread` (repository, no-repository, branches, card), `palette` (two more states).
+
+Results: `cargo test -p athena` 1444 passed, 6 ignored; `cargo test -p athena_core` 482 passed, 2 ignored; `cargo build --workspace --locked` ok. `scripts/native/check.ps1`: names and docs ok, fails on the snapshots below only. `athena-acp` tests not run (the core changes only add calls). While two test runs overlapped by my mistake, two timing tests in `athena_core` (`wake::tests`) failed once; both pass alone.
+
+### Snapshot differences (not accepted)
+
+All under the worktree; 15 in the last run.
+
+- `target/claude/snapshots/context-menus-t3-light.diff.png` / `.actual.png`, `target/claude/snapshots/context-menus-t3-dark.diff.png` / `.actual.png`: wider icon gap (menus are wider).
+- `target/claude/snapshots/tree-menus-t3-light.diff.png` / `.actual.png`, `target/claude/snapshots/tree-menus-t3-dark.diff.png` / `.actual.png`: the same gap.
+- `target/claude/snapshots/palette-t3-light.diff.png` / `.actual.png`, `target/claude/snapshots/palette-t3-dark.diff.png` / `.actual.png`: icons, order, key line, two new states (other-word, actions).
+- `target/claude/snapshots/sidebar-remove-t3-light.diff.png` / `.actual.png`, `target/claude/snapshots/sidebar-remove-t3-dark.diff.png` / `.actual.png`: likely the menu gap; to be confirmed by eye.
+- `target/claude/snapshots/thread-details-t3-light.diff.png` / `.actual.png`, `target/claude/snapshots/thread-details-t3-dark.diff.png` / `.actual.png`: likely the menu gap; to be confirmed by eye.
+- `target/claude/snapshots/panel-folders-t3-light.diff.png` / `.actual.png`, `target/claude/snapshots/panel-folders-t3-dark.diff.png` / `.actual.png`: likely the menu gap; to be confirmed by eye.
+- New, no baseline: `target/claude/snapshots/new-thread-t3-light.actual.png`, `target/claude/snapshots/new-thread-t3-dark.actual.png`.
+- `target/claude/snapshots/thread-find-t3-dark.diff.png` / `.actual.png`: differed in the last of two full runs only, with no change between them that reaches that story. Looks unsteady, not from this checkpoint.
+
+### For the reviewer
+
+- "The details card opens from its button": read as never open by itself on the new-thread screen, also where there is room beside the box (t3code's screenshot has it open). It is drawn over the screen until Esc, a press elsewhere or the button.
+- "New thread in ..." is read as the one entry named after the project (t3code's first row); no sub-page "New thread in..." was built, the Projects group does that.
+- Before typing only 5 threads are listed (the rest are found by typing), and the other actions come after them under "More actions".
+- The card has no Push and no Python row (both need a thread); Changes cannot be clicked.
+- Attachments are not carried when the folder is picked (the composer is made anew); typed text and chips are.
+- Send is not blocked while a checkout from the row runs (the thread's branch row has the same gap).
+- The branch is read on opening, on window activation and after a switch, not after another thread's turn.
+- `thread-find-t3-dark`: see above.
+- The window checklist, CHANGELOG and version are not done (CP12.11 ends the window).
+
+### Checklist for the user
+
+1. `Ctrl+N` in a project with git: under the message box, the project at the left and the branch at the right.
+2. Type a few words, click the project, pick another: the words stay.
+3. Click the branch, pick another: it changes. With a change that would be overwritten: a toast says what to do.
+4. Press the details button in the title bar: "Open in", branch, Changes. `Esc` closes it.
+5. `Ctrl+K`: "New thread in ..." first, then five threads; each action has its own icon; the keys at the bottom. Type `dark`: **Cycle theme**.
+6. Right-click a thread, and open the details card's editor menu: a clear gap between icon and word.
+
+### Visual check (Sonnet 5.6)
+
+12 expected, 3 unexpected.
+
+- `context-menus-t3-light`: expected — wider icon-to-word gap, menus wider; rows, order, separators unchanged.
+- `context-menus-t3-dark`: expected — the same.
+- `tree-menus-t3-light`: expected — the same gap in all four menus.
+- `tree-menus-t3-dark`: expected — the same.
+- `palette-t3-light`: unexpected — "Cycle theme" (first, fourth and fifth states) and "Show project files" (fifth, bottom) have an empty icon slot; CP12.10 step 2 asks for an icon on each action. Likely cause: `SunMoon` and `FolderTree` are not in `ExtraIcons` (`design/icons.rs`); they are named in the `command!` table without `IconName::`. Other names there may be hidden the same way (not all seen in these states). The rest (order, key line, new states) is as described.
+- `palette-t3-dark`: unexpected — the same two blank icons.
+- `sidebar-remove-t3-light`: expected — only the two project menus changed (gap); both dialogs unchanged.
+- `sidebar-remove-t3-dark`: expected — the same.
+- `thread-details-t3-light`: expected — only the "Open in" lists differ (gap); the cards are unchanged.
+- `thread-details-t3-dark`: expected — the same.
+- `panel-folders-t3-light`: expected — folder menus' check-to-name gap wider; the two-path menu a little wider.
+- `panel-folders-t3-dark`: expected — the same.
+- `new-thread-t3-light`: expected — folder left and branch right under the box, mode in the box, card from the title-bar button with "Open in", branch, Changes. Note: the third state's branch list checks "main" while the row and card say "master" (likely fixture data); the list covers the box's model and Send buttons while open.
+- `new-thread-t3-dark`: expected — the same.
+- `thread-find-t3-dark`: unexpected — first state only: "6 of 6" (baseline "1 of 6"), scrolled to the end, no current-match highlight in view and no "Scroll to end". A different find/scroll state, not pixel noise; as it differed in one of two runs, it looks like timing in the story rather than a change from this checkpoint (not proven).
+
+### Review (Sonnet 5.6)
+
+`/code-review high` ran, and a pass by hand over the changed code. `main` had not moved.
+
+Fixed:
+
+1. **Seven palette actions had a blank icon** (Cycle theme, Show project files, both text size steps, Find in thread,
+   Next and Previous tab): not in `ExtraIcons`, and the bundling test could not see names written in the command
+   table. Added, and `every_icon_the_app_names_is_bundled` now loads each command's icon.
+2. **A folder pick lost the attachments, the mode, the effort and the agent** (the composer is made anew).
+   `ComposerModel::hand_over` / `take_over` carry them; an agent the other project has not got is dropped. A pick is
+   ignored while a first message is on its way or a file is still being read.
+3. **Send was not held during a checkout from the row**, so the first message could run in a folder that was
+   changing. `NewThreadEvent::CheckingOut` holds it, and the folder button is disabled meanwhile.
+4. The row kept the old folder after the project's folders were edited; it is read again. An older read can no
+   longer land over a newer one.
+5. A refusal git has no sentence for said "see under Details" in a toast, which has none: it says git's words. A
+   failed create says so.
+6. A project's name alone found "New thread in ..." and put it above the thread of that name, under Enter.
+7. `set_lane_shift` had lost its doc comment to `set_under`.
+8. The story's row said `master` and its branch list `main`: both `main`.
+9. `thread-find` was unsteady on its own (this checkpoint did not touch it): the search could answer before the
+   history was in and chose the last match. The story asks again once it is loaded; six runs match the baselines.
+
+The open doubts:
+
+- The card opens from its button only: kept, it is what step 1 says.
+- No Push and no Python row in that card: kept, both belong to a thread.
+- "Show all actions" not listed: right, it is the palette itself; `Ctrl+Shift+P` still opens it.
+- The two `wake` tests: pass in a run on their own; nothing here reaches waking.
+- The branch is not read again after another thread's turn: kept, window activation and a switch read it.
+
+Left:
+
+- A thread's own branch row still does not hold Send (older than this checkpoint; `GAPS.md` 3.19).
+- A checkout that fails after you have left the screen says nothing.
+
+Done criteria: (1) `new_thread_tests.rs` and the `new-thread` story, both themes; the mode chip is inside the box.
+(2) `palette.rs` tests (own icon, other words, the order before typing), the icon test, the `palette` story; flaws 21
+and 52. (3) one `ICON_GAP` for the menus and the palette (the composer's and branch lists had 8 px already), rows of
+`menu::SMALL`, the shortcut at the right edge; `context-menus` and `tree-menus`; flaw 22.
+
+Baselines accepted: the 12 the visual check called expected or that fix 1 changed, and the two of `new-thread`.
+
+Results after the review: `cargo test -p athena` 1449 passed, 6 ignored; `cargo test -p athena_core` 482 passed,
+2 ignored; `cargo test -p athena-acp` 162 passed; `cargo build --workspace --locked` ok; `scripts/native/check.ps1` all ok.

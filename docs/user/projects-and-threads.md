@@ -53,6 +53,15 @@ project of yours with that folder (its threads, colour and open or closed state 
 **To start one:** `Ctrl+N`, the **New thread** button at the top of the sidebar, or the one on a
 project's header when you point at it. The thread works in the project's primary folder.
 
+**Folder and branch:** under the new thread's message box, the button at the left names the project;
+click it to start the thread in another one (or in **No project**). The attached files, the mode, the
+effort and the agent go with you (the agent only if that project has it), and so does what you typed,
+unless something already waits there. The button at the right names the branch of the folder and
+opens the branch list: pick one to check it out, or type a new name to create it. A checkout is
+refused while a thread is running in that folder, and **Send** waits until it has ended. The details
+button in the title bar opens a small card with **Open in** *editor*, the branch and the uncommitted
+changes.
+
 **To find one:** **Filter threads** (`Ctrl+F` in the sidebar) narrows the list by title; `Ctrl+K`
 searches threads, projects and actions together. A project shows its newest threads first;
 **Show more** lists the rest. Each thread shows its age at the right: `now`, `5m`, `3h`, `2d`, then

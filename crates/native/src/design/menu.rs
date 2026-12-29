@@ -14,6 +14,8 @@
 //!   rows are a little shorter (a `ListItem` is as tall as its line, about 24 px); the documented
 //!   t3code size wins (AGENTS.md: the layout follows t3code). A row grows with the interface's text
 //!   size, so a larger text step never cuts its line ([`Shape::row`]).
+//! - **One gap, one place** (CP12.10): [`ICON_GAP`] between the sign and the words; the shortcut
+//!   at the row's right edge; every row of a [`SMALL`] menu, a label too, is one row high.
 //!
 //! [`SMALL`]: drop-downs, right-click menus (GPUI Kit's menu, copied as
 //! [`super::kit_menu`] so its rows can follow this), the settings' select lists. [`LIST`]: the
@@ -25,6 +27,11 @@
 use gpui_kit::{Pixels, Styled, px};
 
 use super::tokens::{radius, text};
+
+/// The gap between a row's sign and its words, in every menu and list (t3code's `gap-2`). A
+/// row's shortcut stands at its right edge, one gap or more from the words (CP12.10, flaw 22:
+/// GPUI Kit's 4 px had the signs almost touching).
+pub const ICON_GAP: Pixels = px(8.);
 
 /// The smallest row radius a menu gives (a menu whose inset is as large as its radius).
 pub const MIN_ROW_RADIUS: Pixels = px(2.);

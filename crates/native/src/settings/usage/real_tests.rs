@@ -137,7 +137,7 @@ fn an_empty_store_reads_as_an_empty_report() {
 fn quota_lines(api: &CoreSettings) -> Vec<(String, String)> {
     let report = api.usage().unwrap();
     let now_ms = now_secs() * 1000;
-    page(Some(&Ok(report)), now_ms)
+    page(Some(&Ok(report)), now_ms, None)
         .into_iter()
         .filter(|group| group.id == "quotas")
         .flat_map(|group| group.rows)

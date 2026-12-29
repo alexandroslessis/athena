@@ -163,10 +163,17 @@ impl CoreSettings {
                 }))
             }
             Op::SkillArchive(name) => {
-                skills::archive(&self.skill_store(), name).map_err(text)?;
-                Ok(Done::say(format!(
-                    "Archived '{name}'. It can be restored from the archive."
-                )))
+                let folder = skills::archive(&self.skill_store(), name).map_err(text)?;
+                Ok(Done {
+                    archived_as: Some(folder),
+                    ..Done::say(format!(
+                        "Archived '{name}'. It can be restored from the archive."
+                    ))
+                })
+            }
+            Op::SkillUnarchive { name, folder } => {
+                skills::undo_archive(&self.skill_store(), name, folder).map_err(text)?;
+                Ok(Done::say(format!("Restored '{name}'.")))
             }
             Op::SkillRestore(name) => {
                 skills::restore(&self.skill_store(), name).map_err(text)?;

@@ -9,6 +9,7 @@ use gpui_kit::{
 use athena_testdir::tempdir;
 
 use super::*;
+use athena_core::events::CoreEvent;
 use crate::testing::{Layout, draw, headless_app, layout, open_window};
 use crate::theme::ThemeChoice;
 use crate::ui_state;
@@ -1067,4 +1068,335 @@ fn the_text_size_keys_change_every_size_and_are_kept() {
     cx.run_until_parked();
     let text = UiState::load(dir.path()).text;
     assert_eq!((text.ui, text.chat, text.code), (15, 15, 14));
+}
+
+// --- CP12.13: find your way, undo a slip -------------------------------------------------------
+
+/// The toast that offers "Undo" for `title`, if one is up.
+fn offered(cx: &mut HeadlessAppContext, window: AnyWindowHandle, title: &str) -> Option<u64> {
+    with(cx, window, |ws, _, _| {
+        ws.toasts()
+            .visible()
+            .iter()
+            .find(|t| t.spec.title == title && t.spec.action.as_deref() == Some("Undo"))
+            .map(|t| t.id)
+    })
+}
+
+fn settle(cx: &mut HeadlessAppContext, window: AnyWindowHandle) {
+    cx.run_until_parked();
+    draw(cx, window);
+}
+
+fn undo_toast(cx: &mut HeadlessAppContext, window: AnyWindowHandle, title: &str) {
+    let id = offered(cx, window, title).unwrap_or_else(|| panic!("no Undo for {title}"));
+    with(cx, window, |ws, window, cx| ws.run_toast_action(id, window, cx));
+    settle(cx, window);
+}
+
+fn selected(cx: &mut HeadlessAppContext, window: AnyWindowHandle) -> Selection {
+    with(cx, window, |ws, _, cx| ws.model().read(cx).selected().clone())
+}
+
+fn listed(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: &str) -> bool {
+    with(cx, window, |ws, _, cx| {
+        ws.model().read(cx).snapshot().thread(id).is_some()
+    })
+}
+
+fn archive(cx: &mut HeadlessAppContext, window: AnyWindowHandle, id: &str) {
+    with(cx, window, |ws, _, cx| {
+        let sidebar = ws.sidebar.clone();
+        sidebar.update(cx, |s, cx| s.archive(id, cx));
+    });
+    settle(cx, window);
+}
+
+/// Archiving asks nothing and offers "Undo"; a second one does not take the first's offer, and an
+/// old draft of an archived thread is still there when it comes back.
+#[core::prelude::v1::test]
+fn an_archive_is_undone_with_its_draft_whatever_was_done_next() {
+    let mut cx = headless_app();
+    let handle = open(&mut cx, MEDIUM, UiState::default());
+    with(&mut cx, handle, |ws, _, cx| {
+        ws.state.drafts.set("t4", "half a thought", 0);
+        ws.model.update(cx, |m, cx| m.open("t4", cx));
+    });
+    settle(&mut cx, handle);
+    archive(&mut cx, handle, "t4");
+    assert!(!listed(&mut cx, handle, "t4"));
+    let first = offered(&mut cx, handle, "Thread archived").expect("an Undo");
+    archive(&mut cx, handle, "t5");
+    with(&mut cx, handle, |ws, window, cx| {
+        assert!(ws.state.drafts.get("t4").is_some(), "kept while Undo can bring it back");
+        ws.run_toast_action(first, window, cx);
+    });
+    settle(&mut cx, handle);
+    assert!(listed(&mut cx, handle, "t4"));
+    assert!(!listed(&mut cx, handle, "t5"), "only what its own toast names");
+    assert_eq!(selected(&mut cx, handle), Selection::Thread("t4".into()));
+    with(&mut cx, handle, |ws, _, _| {
+        assert!(ws.state.drafts.get("t4").is_some())
+    });
+    assert!(offered(&mut cx, handle, "Thread archived").is_some(), "t5's own");
+}
+
+/// The user went elsewhere before pressing "Undo": the thread comes back, what is open stays.
+#[core::prelude::v1::test]
+fn undo_does_not_take_the_user_away_from_where_they_went() {
+    let mut cx = headless_app();
+    let handle = open(&mut cx, MEDIUM, UiState::default());
+    with(&mut cx, handle, |ws, _, cx| {
+        ws.model.update(cx, |m, cx| m.open("t4", cx))
+    });
+    settle(&mut cx, handle);
+    archive(&mut cx, handle, "t4");
+    with(&mut cx, handle, |ws, _, cx| {
+        ws.model.update(cx, |m, cx| m.open("t2", cx))
+    });
+    settle(&mut cx, handle);
+    undo_toast(&mut cx, handle, "Thread archived");
+    assert!(listed(&mut cx, handle, "t4"));
+    assert_eq!(selected(&mut cx, handle), Selection::Thread("t2".into()));
+}
+
+/// The offer stands for eight seconds.
+#[core::prelude::v1::test]
+fn the_undo_offer_goes_after_eight_seconds() {
+    let mut cx = headless_app();
+    let handle = open(&mut cx, MEDIUM, UiState::default());
+    archive(&mut cx, handle, "t4");
+    let (start, id) = with(&mut cx, handle, |ws, _, _| {
+        let live = &ws.toasts().visible()[0];
+        (live.expires.unwrap() - crate::model::UNDO_TTL, live.id)
+    });
+    with(&mut cx, handle, |ws, _, cx| {
+        ws.tick_toasts(start + Duration::from_secs(7), cx);
+        assert_eq!(ws.toasts().visible().len(), 1);
+        ws.tick_toasts(start + Duration::from_secs(9), cx);
+        assert!(ws.toasts().visible().is_empty(), "{id}");
+    });
+}
+
+#[core::prelude::v1::test]
+fn a_removed_project_is_undone_with_its_threads() {
+    let mut cx = headless_app();
+    let handle = open(&mut cx, MEDIUM, UiState::default());
+    with(&mut cx, handle, |ws, _, cx| {
+        ws.model.update(cx, |m, cx| m.open("t4", cx));
+        ws.state.drafts.set("new:prj_athena", "for later", 0);
+    });
+    settle(&mut cx, handle);
+    with(&mut cx, handle, |ws, _, cx| {
+        let sidebar = ws.sidebar.clone();
+        sidebar.update(cx, |s, cx| s.request_remove_project("prj_athena", cx));
+    });
+    settle(&mut cx, handle);
+    assert!(!listed(&mut cx, handle, "t4"));
+    undo_toast(&mut cx, handle, "Project removed");
+    for id in ["t3", "t4", "t5"] {
+        assert!(listed(&mut cx, handle, id), "{id}");
+    }
+    assert_eq!(selected(&mut cx, handle), Selection::Thread("t4".into()));
+    with(&mut cx, handle, |ws, _, cx| {
+        assert!(ws.model().read(cx).snapshot().project("prj_athena").is_some());
+        assert!(ws.state.drafts.get("new:prj_athena").is_some());
+    });
+}
+
+#[core::prelude::v1::test]
+fn an_archived_skill_is_brought_back_by_undo() {
+    let mut cx = headless_app();
+    let handle = open(&mut cx, MEDIUM, UiState::default());
+    let api = with(&mut cx, handle, |ws, _, cx| {
+        ws.model().read(cx).backend().and_then(|b| b.settings()).unwrap()
+    });
+    let name = "release-checklist";
+    let installed = || api.skills().unwrap().skills.iter().any(|s| s.info.name == name);
+    assert!(installed());
+    api.apply(&SettingsOp::SkillArchive(name.into())).unwrap();
+    assert!(!installed());
+    with(&mut cx, handle, |ws, _, cx| {
+        let undo = Undo::Skill {
+            name: name.into(),
+            folder: name.into(),
+        };
+        ws.offer_undo("Skill archived", name.into(), undo, cx)
+    });
+    undo_toast(&mut cx, handle, "Skill archived");
+    assert!(offered(&mut cx, handle, "Skill archived").is_none());
+    assert!(installed());
+}
+
+/// F8, the palette's action and the number on the sidebar go to the threads that need the user:
+/// those that ask first, then failed, then finished.
+#[core::prelude::v1::test]
+fn f8_and_the_sidebar_go_to_the_next_thread_that_needs_you() {
+    let mut cx = headless_app();
+    let handle = open(&mut cx, MEDIUM, UiState::default());
+    assert!(layout(&mut cx, handle).get("need-you").is_err());
+    with(&mut cx, handle, |ws, _, cx| {
+        ws.model.update(cx, |m, cx| {
+            m.set_unread("t5", true, cx);
+            m.set_failed("t2", true, cx);
+            m.on_event(
+                CoreEvent::ApprovalRequested {
+                    session_id: "t3".into(),
+                    prompt_id: "p".into(),
+                    command: "rm".into(),
+                    description: String::new(),
+                    choices: vec![],
+                    asker: None,
+                },
+                cx,
+            );
+        })
+    });
+    settle(&mut cx, handle);
+    let l = layout(&mut cx, handle);
+    assert!(l.get("need-you").is_ok());
+    let mut check = l.check();
+    check.inside("need-you", "sidebar").no_overflow("sidebar");
+    check.assert();
+    // t3 keeps waiting, so it is come back to between the others.
+    for expected in ["t3", "t2", "t3", "t5", "t3"] {
+        press(&mut cx, handle, "f8");
+        assert_eq!(selected(&mut cx, handle), Selection::Thread(expected.into()));
+    }
+    with(&mut cx, handle, |ws, _, cx| {
+        ws.model.update(cx, |m, cx| m.open("t1", cx))
+    });
+    settle(&mut cx, handle);
+    let at = layout(&mut cx, handle).bounds("need-you").center();
+    cx.update_window(handle, |_, window, cx| {
+        window.pointer_move(at, None, cx);
+        window.pointer_down(at, gpui_kit::MouseButton::Left, cx);
+        window.pointer_up(at, gpui_kit::MouseButton::Left, cx);
+    })
+    .unwrap();
+    settle(&mut cx, handle);
+    assert_eq!(selected(&mut cx, handle), Selection::Thread("t3".into()));
+}
+
+/// With no thread open: "New thread" and the five newest threads.
+#[core::prelude::v1::test]
+fn the_start_page_lists_the_newest_threads() {
+    for window in SIZES {
+        let mut cx = headless_app();
+        let handle = open(&mut cx, window, UiState::default());
+        with(&mut cx, handle, |ws, _, cx| {
+            ws.model.update(cx, |m, cx| m.clear_selection(cx))
+        });
+        settle(&mut cx, handle);
+        let l = layout(&mut cx, handle);
+        let mut check = l.check();
+        check.no_overflow("no-active-thread");
+        for n in 0..crate::sidebar::empty::RECENT {
+            check.inside(&format!("recent:{n}"), "start-column");
+        }
+        check.assert();
+        assert!(l.get("recent:5").is_err());
+    }
+    let mut cx = headless_app();
+    let handle = open(&mut cx, MEDIUM, UiState::default());
+    let click = |cx: &mut HeadlessAppContext, name: &str| {
+        with(cx, handle, |ws, _, cx| {
+            ws.model.update(cx, |m, cx| m.clear_selection(cx))
+        });
+        settle(cx, handle);
+        let at = layout(cx, handle).bounds(name).center();
+        cx.update_window(handle, |_, window, cx| {
+            window.pointer_move(at, None, cx);
+            window.pointer_down(at, gpui_kit::MouseButton::Left, cx);
+            window.pointer_up(at, gpui_kit::MouseButton::Left, cx);
+        })
+        .unwrap();
+        settle(cx, handle);
+    };
+    click(&mut cx, "recent:0");
+    assert_eq!(selected(&mut cx, handle), Selection::Thread("t6".into()));
+    click(&mut cx, "start-new-thread");
+    assert!(matches!(selected(&mut cx, handle), Selection::Draft(_)));
+}
+
+/// What was said is listed under "In threads" after a pause, and a pick opens the thread with
+/// its find on the line.
+#[core::prelude::v1::test]
+fn the_palette_finds_what_was_said_and_opens_the_thread_there() {
+    let mut cx = headless_app();
+    let handle = open(&mut cx, MEDIUM, UiState::default());
+    press(&mut cx, handle, "ctrl-k");
+    type_text(&mut cx, handle, "primes");
+    assert!(layout(&mut cx, handle).get("result:0").is_err(), "not before the pause");
+    cx.advance_clock(palette::SEARCH_PAUSE);
+    settle(&mut cx, handle);
+    let l = layout(&mut cx, handle);
+    assert!(l.get("result:0").is_ok(), "{}", l.dump().to_text());
+    let mut check = l.check();
+    check.inside("result:0", "palette").no_overflow("palette");
+    check.assert();
+    press(&mut cx, handle, "enter");
+    settle(&mut cx, handle);
+    assert_eq!(selected(&mut cx, handle), Selection::Thread("t2".into()));
+    with(&mut cx, handle, |ws, _, _| assert!(!ws.palette_open()));
+    let l = layout(&mut cx, handle);
+    assert!(l.get("find-bar").is_ok(), "{}", l.dump().to_text());
+}
+
+/// The palette's search of what was said, state by state: "Searching..." then "No matches"; an
+/// answer to older text is dropped; Enter does not open a line found for older text; what the user
+/// chose stays chosen when the answer comes.
+#[core::prelude::v1::test]
+fn the_palettes_search_answers_for_what_is_typed_now() {
+    let mut cx = headless_app();
+    let handle = open(&mut cx, MEDIUM, UiState::default());
+    let shows = |cx: &mut HeadlessAppContext, text: &str| {
+        let layout = layout(cx, handle);
+        layout.dump().entries.iter().any(|e| e.text.as_deref() == Some(text))
+    };
+    press(&mut cx, handle, "ctrl-k");
+    type_text(&mut cx, handle, "zzzz");
+    assert!(shows(&mut cx, "Searching..."));
+    cx.advance_clock(palette::SEARCH_PAUSE);
+    settle(&mut cx, handle);
+    assert!(shows(&mut cx, "No matches"));
+
+    press(&mut cx, handle, "escape");
+    press(&mut cx, handle, "ctrl-k");
+    type_text(&mut cx, handle, "primes");
+    cx.advance_clock(palette::SEARCH_PAUSE);
+    settle(&mut cx, handle);
+    let palette = with(&mut cx, handle, |ws, _, _| ws.palette.clone().unwrap());
+    let rows = |cx: &mut HeadlessAppContext| cx.update(|cx| palette.read(cx).results().len());
+    assert_eq!(rows(&mut cx), 1);
+    // Typed on: the line stays until the answer, and Enter does not take it.
+    type_text(&mut cx, handle, "qqq");
+    assert_eq!(rows(&mut cx), 1);
+    press(&mut cx, handle, "enter");
+    with(&mut cx, handle, |ws, _, _| assert!(ws.palette_open(), "nothing was opened"));
+    // An answer for the older text comes late.
+    cx.update(|cx| palette.update(cx, |p, cx| p.set_found("primes", Vec::new(), cx)));
+    assert_eq!(rows(&mut cx), 1);
+    cx.advance_clock(palette::SEARCH_PAUSE);
+    settle(&mut cx, handle);
+    assert_eq!(rows(&mut cx), 0);
+
+    // An action chosen with the arrows stays chosen when what was said is listed under it.
+    press(&mut cx, handle, "escape");
+    press(&mut cx, handle, "ctrl-k");
+    type_text(&mut cx, handle, "th");
+    for _ in 0..3 {
+        press(&mut cx, handle, "down");
+    }
+    let palette = with(&mut cx, handle, |ws, _, _| ws.palette.clone().unwrap());
+    let chosen = |cx: &mut HeadlessAppContext| {
+        cx.update(|cx| {
+            let palette = palette.read(cx);
+            palette.results()[palette.selected()].id.clone()
+        })
+    };
+    let before = chosen(&mut cx);
+    cx.advance_clock(palette::SEARCH_PAUSE);
+    settle(&mut cx, handle);
+    assert_eq!(chosen(&mut cx), before);
 }

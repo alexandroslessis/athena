@@ -1347,3 +1347,62 @@ fn the_empty_tree_of_only_hidden_files_says_so_and_the_keys_belong_to_the_field_
     drop(rig);
     drop(dir);
 }
+
+/// CP12.13: a changed file has the diff's letter, a folder that holds one a dot, the rest
+/// nothing; the marks go when the files are no longer changed.
+#[core::prelude::v1::test]
+fn changed_files_are_marked_and_their_folders_dotted() {
+    use super::data::Status;
+    for window in [SMALL, MEDIUM, LARGE] {
+        let mut rig = files_rig(window);
+        go_files(&mut rig);
+        let files = files_panel(&mut rig);
+        rig.cx.update(|cx| {
+            files.update(cx, |f, cx| {
+                f.seed_changes(
+                    &[("README.md", Status::Modified), ("src/util/mod.rs", Status::Added)],
+                    cx,
+                )
+            })
+        });
+        rig.cx.run_until_parked();
+        let readme = row_ix(&mut rig, "README.md");
+        let src = row_ix(&mut rig, "src");
+        let cargo = row_ix(&mut rig, "Cargo.toml");
+        let layout = rig.layout();
+        let mut check = layout.check();
+        check
+            .inside(&format!("file-change:{readme}"), &format!("file-row:{readme}"))
+            .inside(&format!("file-change-dot:{src}"), &format!("file-row:{src}"));
+        check.assert();
+        for name in [
+            format!("file-change:{cargo}"),
+            format!("file-change-dot:{cargo}"),
+            format!("file-change-dot:{readme}"),
+            format!("file-change:{src}"),
+        ] {
+            assert!(layout.get(&name).is_err(), "{name}");
+        }
+        rig.cx.update(|cx| {
+            files.update(cx, |f, cx| {
+                assert_eq!(f.changed_dir("src/util"), Some(Status::Added));
+                f.seed_changes(&[], cx);
+                assert_eq!(f.changed_dir("src"), None);
+            })
+        });
+    }
+}
+
+/// CP12.13: what is made, copied or renamed in the tree is a change too: the marks are read again
+/// after it.
+#[core::prelude::v1::test]
+fn the_marks_are_read_again_after_a_write_in_the_tree() {
+    let (mut rig, dir) = disk_rig();
+    let before = on_files(&mut rig, |p, _, _| p.change_reads());
+    on_files(&mut rig, |p, window, cx| {
+        p.act(Some("Cargo.toml"), TreeAction::Duplicate, window, cx)
+    });
+    assert!(on_files(&mut rig, |p, _, _| p.change_reads()) > before);
+    drop(rig);
+    drop(dir);
+}

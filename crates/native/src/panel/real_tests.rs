@@ -1219,3 +1219,39 @@ fn the_header_the_card_and_the_panel_count_the_same_lines() {
     git(top, &["commit", "-q", "-m", "second"]);
     same(0, 0, 0, 0);
 }
+
+/// CP12.13: the file tree's marks are the working tree against `HEAD`, untracked files
+/// included, by their path in the folder shown; nothing outside a repository.
+#[core::prelude::v1::test]
+fn the_trees_marks_are_the_uncommitted_files_of_the_folder_shown() {
+    use super::data::Status;
+    let repo = athena_testdir::tempdir().unwrap();
+    make_repo(repo.path());
+    std::fs::write(repo.path().join("a.txt"), "one\ntwo\n").unwrap();
+    std::fs::write(repo.path().join("sub").join("x.txt"), "y\n").unwrap();
+    std::fs::write(repo.path().join("sub").join("new.txt"), "n\n").unwrap();
+    std::fs::remove_file(repo.path().join("gone.txt")).unwrap();
+    let w = core_world(repo.path(), "http://127.0.0.1:9/v1");
+    let found = w.backend.tree_changes(&Place::primary(&w.session));
+    let expected = [
+        ("a.txt", Status::Modified),
+        ("gone.txt", Status::Deleted),
+        ("sub/x.txt", Status::Modified),
+        ("sub/new.txt", Status::Added),
+    ];
+    assert_eq!(found.len(), expected.len(), "{found:?}");
+    for (path, status) in expected {
+        assert_eq!(found.get(path), Some(&status), "{path}: {found:?}");
+    }
+    // A thread in a subfolder sees its own part, by its own paths.
+    let inside = core_world(&repo.path().join("sub"), "http://127.0.0.1:9/v1");
+    let found = inside.backend.tree_changes(&Place::primary(&inside.session));
+    let mut paths: Vec<_> = found.keys().cloned().collect();
+    paths.sort();
+    assert_eq!(paths, ["new.txt", "x.txt"]);
+    let plain = athena_testdir::tempdir().unwrap();
+    std::fs::write(plain.path().join("a.txt"), "x").unwrap();
+    let outside = core_world(plain.path(), "http://127.0.0.1:9/v1");
+    let found = outside.backend.tree_changes(&Place::primary(&outside.session));
+    assert!(found.is_empty(), "{found:?}");
+}

@@ -207,6 +207,17 @@ pub(crate) enum Command {
         only_if_running: bool,
         reply: Reply<bool>,
     },
+    /// Puts a prompt back among the queued ones, at its place by what stood before (`ahead`)
+    /// and after (`behind`) it; `false` when it is queued already. Its Steer goes off when a turn
+    /// runs that is not `run`, the one it was taken from behind: checked here, so none can start
+    /// in between.
+    Requeue {
+        params: serde_json::Value,
+        run: Option<u64>,
+        ahead: Vec<String>,
+        behind: Vec<String>,
+        reply: Reply<bool>,
+    },
     /// Takes the queued prompt whose `submission_id` is `admission` out of the queue.
     Dequeue {
         admission: String,
@@ -535,6 +546,35 @@ impl SessionState {
                     .position(|params| params["submission_id"] == admission.as_str());
                 let taken = index.and_then(|index| self.page.queue.remove(index));
                 reply.with(taken)
+            }
+            Command::Requeue {
+                mut params,
+                run,
+                ahead,
+                behind,
+                reply,
+            } => {
+                let id = params["submission_id"].as_str().unwrap_or_default().to_string();
+                if self.page.position(&id).is_some() {
+                    return reply.with(false);
+                }
+                if self.run.as_ref().is_some_and(|now| Some(now.claim) != run) {
+                    params["steer"] = serde_json::Value::Bool(false);
+                }
+                // Before what stood behind it; else after what stood ahead of it; else it is
+                // older than everything queued now.
+                let at = behind
+                    .iter()
+                    .find_map(|id| self.page.position(id))
+                    .or_else(|| {
+                        ahead
+                            .iter()
+                            .rev()
+                            .find_map(|id| self.page.position(id).map(|i| i + 1))
+                    })
+                    .unwrap_or(0);
+                self.page.queue.insert(at, params);
+                reply.with(true)
             }
             Command::TakeNext { reply } => {
                 let next = match self.page.next() {
@@ -920,6 +960,26 @@ impl SessionHandle {
         self.ask(|reply| Command::Dequeue { admission, reply })
     }
 
+    /// Puts a prompt taken out by [`Self::dequeue`] back at its place: `ahead` and `behind` are
+    /// the admission ids that stood before and after it, `run` the turn that ran then
+    /// ([`Self::run_number`]): into another one it does not steer. `false` when it is queued
+    /// already.
+    pub fn requeue(
+        &self,
+        params: serde_json::Value,
+        run: Option<u64>,
+        ahead: Vec<String>,
+        behind: Vec<String>,
+    ) -> Result<bool, Gone> {
+        self.ask(|reply| Command::Requeue {
+            params,
+            run,
+            ahead,
+            behind,
+            reply,
+        })
+    }
+
     /// Takes the queue's front, unless the queue waits.
     pub fn take_next(&self) -> Result<Option<serde_json::Value>, Gone> {
         self.ask(|reply| Command::TakeNext { reply })
@@ -1035,6 +1095,12 @@ impl SessionHandle {
     /// Whether a turn (or `/compress`) holds the session.
     pub fn is_running(&self) -> bool {
         self.status().run.is_some()
+    }
+
+    /// The number of the turn (or `/compress`) that holds the session, if one does: each has its
+    /// own.
+    pub fn run_number(&self) -> Option<u64> {
+        self.status().run.as_ref().map(|run| run.claim)
     }
 
     /// Stop: cancels the running turn's token directly, never behind queued commands (the

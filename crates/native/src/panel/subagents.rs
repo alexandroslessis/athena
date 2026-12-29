@@ -370,7 +370,8 @@ impl SubagentsPanel {
             }
             ComposerViewEvent::Notice(spec) => cx.emit(SubagentsNotice(spec.clone())),
             // It has no commands.
-            ComposerViewEvent::App(_) => {}
+            // A subagent's message box has no queue.
+            ComposerViewEvent::App(_) | ComposerViewEvent::Discarded { .. } => {}
         });
         self.composer = Some(ChildComposer { child: id, view, _events: events });
     }

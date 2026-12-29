@@ -7,6 +7,12 @@
 //! ([`keymap::CommandDef`]), the palette does not list itself, "New thread in ..." is first, and
 //! before anything is typed the recent threads stand right under it ([`arrange`]).
 //!
+//! CP12.13: **what was said** is searched too, under "In threads" after the other groups, each row
+//! the line found with its thread's title; a pick opens the thread there. The palette asks
+//! ([`PaletteEvent::Typed`]) [`SEARCH_PAUSE`] after the typing stops; the workspace searches off
+//! the interface's thread and answers with [`Palette::set_found`], which drops an answer for what
+//! is no longer typed. t3code's palette has no such search.
+//!
 //! Two parts. The **search** ([`near`], [`search`]) is plain functions: a query is split on
 //! spaces and every word must be found inside the title (or its subtitle), as letters that belong
 //! together: a run, a word with a letter or two left out, or the first letters of words. Scores
@@ -23,14 +29,19 @@
 //! story: `palette`. Not copied: the thread preview pane, the sub-pages ("New thread in..." with
 //! a list of projects: the palette's own Projects group does that here).
 
+use std::time::Duration;
+
+use athena_core::find::{MIN_QUERY_CHARS, ThreadMatch};
+
 use crate::design::tokens::TextWeight as _;
 use crate::design::{menu, scroll};
 use crate::menu::FieldMenu as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, actions,
+    FontWeight, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
+    Subscription, Task, Window, actions,
     assets::IconName,
     component::{
         Icon, Sizable as _, Size as KitSize,
@@ -63,6 +74,8 @@ pub enum Kind {
     Thread,
     /// A project.
     Project,
+    /// Something said in a thread ([`Palette::set_found`]).
+    Said,
 }
 
 impl Kind {
@@ -72,6 +85,7 @@ impl Kind {
             Kind::Action => "Actions",
             Kind::Thread => "Threads",
             Kind::Project => "Projects",
+            Kind::Said => "In threads",
         }
     }
 
@@ -83,6 +97,7 @@ pub fn icon_of(item: &Item) -> IconName {
         Kind::Action => keymap::find(&item.id).map_or(IconName::Command, |c| c.icon),
         Kind::Thread => IconName::MessageSquare,
         Kind::Project => IconName::Folder,
+        Kind::Said => IconName::MessageCircle,
     }
 }
 
@@ -112,6 +127,11 @@ pub const OWN: [&str; 2] = ["commandPalette.toggle", "commandPalette.actions"];
 
 /// How many threads are listed before anything is typed.
 pub const RECENT: usize = 5;
+
+/// How long the typing has to pause before what was said is searched.
+pub const SEARCH_PAUSE: Duration = Duration::from_millis(200);
+/// The most rows "In threads" has.
+pub const SAID_LIMIT: usize = 20;
 
 /// Which entries the palette covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -383,12 +403,25 @@ pub enum PaletteEvent {
     Run(Item),
     /// The palette should close (Esc, a click outside).
     Dismiss,
+    /// The typing paused: search what was said for this.
+    Typed(String),
+    /// The user picked a line found in a thread.
+    Open(ThreadMatch),
 }
 
 /// The palette view.
 pub struct Palette {
     mode: Mode,
     all: Vec<Item>,
+    /// What was found in the threads: the rows after `all`'s, and where each leads.
+    said: Vec<Item>,
+    found: Vec<ThreadMatch>,
+    /// The wait for the typing to pause.
+    pause: Option<Task<()>>,
+    /// What was asked for last (a space typed after it asks nothing new).
+    asked: Option<String>,
+    /// A search was asked for and has not answered.
+    searching: bool,
     hits: Vec<Hit>,
     /// The group heading of each hit ([`arrange`]).
     headings: Vec<&'static str>,
@@ -433,14 +466,19 @@ impl Palette {
                 &query,
                 window,
                 |this, _, event: &InputEvent, _, cx| match event {
-                    InputEvent::Change => this.refresh(cx),
-                    InputEvent::PressEnter { .. } => this.confirm(cx),
+                    InputEvent::Change => this.typed(cx),
+                    InputEvent::PressEnter { .. } => this.enter(cx),
                     _ => {}
                 },
             );
         let mut palette = Self {
             mode,
             all: Vec::new(),
+            said: Vec::new(),
+            found: Vec::new(),
+            pause: None,
+            asked: None,
+            searching: false,
             hits: Vec::new(),
             headings: Vec::new(),
             selected: 0,
@@ -475,12 +513,101 @@ impl Palette {
     /// Sets the text (a test, or "Theme: " prefilled by a command).
     pub fn set_query(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.query.update(cx, |q, cx| q.set_value(text, window, cx));
+        self.typed(cx);
+    }
+
+    /// The text changed: the list at once, what was said after a pause.
+    fn typed(&mut self, cx: &mut Context<Self>) {
+        let query = self.query(cx).trim().to_string();
+        let asks = self.mode == Mode::All && query.chars().count() >= MIN_QUERY_CHARS;
+        let asked = asks.then(|| query.clone());
+        if asks && self.asked == asked {
+            return self.refresh(cx);
+        }
+        self.asked = asked;
+        // What was found for the text before stays until the new answer: the list does not jump.
+        if !asks {
+            self.said.clear();
+            self.found.clear();
+        }
+        self.searching = asks;
+        self.pause = asks.then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SEARCH_PAUSE).await;
+                let _ = this.update(cx, |_, cx| cx.emit(PaletteEvent::Typed(query)));
+            })
+        });
         self.refresh(cx);
+    }
+
+    /// What was said, found for `query`, each with its thread's title. Dropped when something
+    /// else is typed by now.
+    pub fn set_found(
+        &mut self,
+        query: &str,
+        found: Vec<(ThreadMatch, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.mode != Mode::All || self.query(cx).trim() != query {
+            return;
+        }
+        self.searching = false;
+        let selected = self.selected;
+        // The row of a line found before is looked for among the new ones.
+        let line = self
+            .hits
+            .get(selected)
+            .and_then(|hit| hit.index.checked_sub(self.all.len()))
+            .map(|said| self.found[said].clone());
+        (self.found, self.said) = found
+            .into_iter()
+            .map(|(found, title)| {
+                let item = Item {
+                    kind: Kind::Said,
+                    id: found.session_id.clone(),
+                    title: found.line.clone(),
+                    subtitle: Some(title),
+                    shortcut: None,
+                };
+                (found, item)
+            })
+            .unzip();
+        self.refresh(cx);
+        // The rows above are as they were, so what the user chose there keeps its place.
+        self.selected = match line {
+            None => selected.min(self.hits.len().saturating_sub(1)),
+            Some(line) => self
+                .hits
+                .iter()
+                .position(|hit| {
+                    let said = hit.index.checked_sub(self.all.len());
+                    said.is_some_and(|said| {
+                        let found = &self.found[said];
+                        (&found.session_id, &found.line) == (&line.session_id, &line.line)
+                    })
+                })
+                .unwrap_or(0),
+        };
+        self.reveal_selected();
+    }
+
+    fn reveal_selected(&self) {
+        if let Some(last) = self.hits.len().checked_sub(1) {
+            let children = self.child_of(last) + 1;
+            scroll::reveal(&self.scroll, self.child_of(self.selected), children);
+        }
+    }
+
+    fn item(&self, index: usize) -> &Item {
+        match index.checked_sub(self.all.len()) {
+            Some(said) => &self.said[said],
+            None => &self.all[index],
+        }
     }
 
     /// The entries shown, best first, with the one selected.
     pub fn results(&self) -> Vec<&Item> {
-        self.hits.iter().map(|h| &self.all[h.index]).collect()
+        self.hits.iter().map(|h| self.item(h.index)).collect()
     }
 
     /// The selected row.
@@ -494,6 +621,16 @@ impl Palette {
         // The list is not virtual: a few hundred rows are drawn at most (thousands of threads
         // would otherwise all be laid out on every keystroke).
         listed.truncate(MAX_RESULTS);
+        // What was said comes last, outside that bound: it has its own.
+        listed.extend(self.found.iter().enumerate().map(|(at, found)| {
+            let chars = |upto: usize| found.line[..upto].chars().count();
+            let hit = Hit {
+                index: self.all.len() + at,
+                score: 0,
+                positions: (chars(found.line_range.start)..chars(found.line_range.end)).collect(),
+            };
+            (hit, Kind::Said.heading())
+        }));
         (self.hits, self.headings) = listed.into_iter().unzip();
         self.selected = 0;
         scroll::reveal(&self.scroll, 0, 0);
@@ -506,8 +643,7 @@ impl Palette {
         }
         let n = self.hits.len() as isize;
         self.selected = (self.selected as isize + by).rem_euclid(n) as usize;
-        let last = self.child_of(self.hits.len() - 1);
-        scroll::reveal(&self.scroll, self.child_of(self.selected), last + 1);
+        self.reveal_selected();
         cx.notify();
     }
 
@@ -518,17 +654,45 @@ impl Palette {
         if ix == 0 { 0 } else { ix + headings }
     }
 
+    /// Enter: the selected row, but not a line found for what was typed before (the rows stay
+    /// until the new answer): the user has not chosen it.
+    fn enter(&mut self, cx: &mut Context<Self>) {
+        let said = |hit: &Hit| hit.index >= self.all.len();
+        if self.searching && self.hits.get(self.selected).is_some_and(said) {
+            return;
+        }
+        self.confirm(cx);
+    }
+
     fn confirm(&mut self, cx: &mut Context<Self>) {
-        if let Some(hit) = self.hits.get(self.selected) {
-            cx.emit(PaletteEvent::Run(self.all[hit.index].clone()));
+        let Some(hit) = self.hits.get(self.selected) else {
+            return;
+        };
+        match hit.index.checked_sub(self.all.len()) {
+            Some(said) => cx.emit(PaletteEvent::Open(self.found[said].clone())),
+            None => cx.emit(PaletteEvent::Run(self.all[hit.index].clone())),
         }
     }
 
     fn row(&self, ix: usize, hit: &Hit, cx: &mut Context<Self>) -> AnyElement {
         let palette = cx.design_theme().palette;
-        let item = &self.all[hit.index];
+        let item = self.item(hit.index);
         let selected = ix == self.selected;
-        let title = highlighted(&item.title, &hit.positions);
+        let said = item.kind == Kind::Said;
+        // A line of a message is one run of text, so it ends in an ellipsis where it is cut.
+        let title = match hit.index.checked_sub(self.all.len()) {
+            Some(at) => {
+                let found = &self.found[at];
+                let bold = HighlightStyle {
+                    font_weight: Some(FontWeight::BOLD),
+                    ..Default::default()
+                };
+                StyledText::new(found.line.clone())
+                    .with_highlights([(found.line_range.clone(), bold)])
+                    .into_any_element()
+            }
+            None => highlighted(&item.title, &hit.positions),
+        };
         div()
             .id(("result", ix))
             .named(gpui_kit::Role::ListBoxOption, item.title.clone())
@@ -563,7 +727,7 @@ impl Palette {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .weight_medium()
+                    .when(!said, |d| d.weight_medium())
                     .child(title)
                     .probe(),
             )
@@ -572,6 +736,13 @@ impl Palette {
                     div()
                         .id("note")
                         .flex_shrink_0()
+                        // A thread's title beside a line found in it leaves the line its room.
+                        .when(said, |d| {
+                            d.max_w(px(160.))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                        })
                         .text_size(text::XS.size())
                         .text_color(palette.muted_foreground.hsla())
                         .child(note),
@@ -648,7 +819,7 @@ impl Render for Palette {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &SelectNext, _, cx| this.move_selection(1, cx)))
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.move_selection(-1, cx)))
-            .on_action(cx.listener(|this, _: &Confirm, _, cx| this.confirm(cx)))
+            .on_action(cx.listener(|this, _: &Confirm, _, cx| this.enter(cx)))
             .on_action(cx.listener(|_, _: &Dismiss, _, cx| cx.emit(PaletteEvent::Dismiss)))
             .flex()
             .flex_col()
@@ -694,6 +865,11 @@ impl Render for Palette {
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .when(empty, |d| {
+                        let says = if self.searching {
+                            "Searching..."
+                        } else {
+                            "No matches"
+                        };
                         d.child(
                             div()
                                 .id("none")
@@ -701,7 +877,8 @@ impl Render for Palette {
                                 .text_center()
                                 .text_size(text::SM.size())
                                 .text_color(palette.muted_foreground.hsla())
-                                .child("No matches"),
+                                .child(says)
+                                .probe_text(says),
                         )
                     })
                     .children(rows)
@@ -962,6 +1139,7 @@ mod tests {
                 "Close tab",
                 "Reopen closed tab",
                 "Show subagents",
+                "Go to next thread that needs you",
             ]
         );
         let first_five: Vec<Item> = items.into_iter().take(5).collect();

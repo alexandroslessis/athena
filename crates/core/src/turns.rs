@@ -96,6 +96,17 @@ pub struct SubmitTurn {
     pub gated: bool,
 }
 
+/// A queued prompt the user discarded ([`Core::discard_queued`]).
+#[derive(Clone)]
+pub struct Discarded {
+    pub turn: SubmitTurn,
+    /// The admission ids queued before it and after it, in their order.
+    ahead: Vec<String>,
+    behind: Vec<String>,
+    /// The turn that ran when it was discarded (`SessionHandle::run_number`).
+    run: Option<u64>,
+}
+
 /// Where a restore, edit or regenerate cuts the conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Truncate {
@@ -1053,6 +1064,88 @@ impl Core {
             self.queue_changed(session_id, hooks);
         }
         taken
+    }
+
+    /// [`Self::remove_queued`] for a prompt the user discards: what was taken, and where it
+    /// stood, so [`Self::restore_queued`] can put it back (CP12.13). Blocking.
+    pub fn discard_queued(
+        &self,
+        session_id: &str,
+        admission_id: &str,
+        hooks: &dyn TurnHooks,
+    ) -> Option<Discarded> {
+        let ids: Vec<String> = self
+            .queue(session_id)
+            .into_iter()
+            .filter_map(|turn| turn.admission_id)
+            .collect();
+        let run = self
+            .runtime
+            .existing_session_handle(session_id)
+            .and_then(|handle| handle.run_number());
+        let turn = self.remove_queued(session_id, admission_id, hooks)?;
+        let ids = self.with_discarded(session_id, ids);
+        let at = ids.iter().position(|id| id == admission_id).unwrap_or(0);
+        Some(Discarded {
+            turn,
+            ahead: ids[..at].to_vec(),
+            behind: ids.get(at + 1..).unwrap_or_default().to_vec(),
+            run,
+        })
+    }
+
+    /// The queue's order `now`, with the ids that were discarded before after the ones they
+    /// stood behind: a prompt discarded second still knows the first was ahead of it or not.
+    fn with_discarded(&self, session_id: &str, now: Vec<String>) -> Vec<String> {
+        let mut held = self.queue_order.lock().unwrap_or_else(|e| e.into_inner());
+        let before = held.remove(session_id).unwrap_or_default();
+        let mut order = now;
+        let mut after = 0;
+        for id in before {
+            match order.iter().position(|held| *held == id) {
+                Some(at) => after = at + 1,
+                None => {
+                    order.insert(after, id);
+                    after += 1;
+                }
+            }
+        }
+        held.insert(session_id.to_string(), order.clone());
+        order
+    }
+
+    /// Puts a discarded prompt back in the queue at its place. When a turn runs now that is not
+    /// the one that ran when it was discarded, its Steer switch comes back off: it waits for that
+    /// turn to end instead of going into it. With no turn running it waits in the queue like any other, with
+    /// "Send now". `false`: it is queued already, or the thread is gone. Blocking.
+    pub fn restore_queued(
+        &self,
+        session_id: &str,
+        discarded: &Discarded,
+        hooks: &dyn TurnHooks,
+    ) -> bool {
+        if self.runtime.store().session(session_id).ok().flatten().is_none() {
+            return false;
+        }
+        let item = serde_json::to_value(&discarded.turn).unwrap_or_default();
+        let restored = self
+            .runtime
+            .session_handle(session_id)
+            .ok()
+            .is_some_and(|handle| {
+                handle
+                    .requeue(
+                        item,
+                        discarded.run,
+                        discarded.ahead.clone(),
+                        discarded.behind.clone(),
+                    )
+                    .unwrap_or(false)
+            });
+        if restored {
+            self.queue_changed(session_id, hooks);
+        }
+        restored
     }
 
     /// Sets a queued prompt's Steer switch ([`SubmitTurn::steer`]); `false` when it is no longer

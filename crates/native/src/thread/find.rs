@@ -136,6 +136,10 @@ pub struct FindState {
     pub(super) painted: HashMap<u64, Painted>,
     /// Searches started (tests).
     pub(super) searches: usize,
+    /// The message asked for from outside (the palette's "In threads", CP12.13), by its turn's
+    /// typed message and its place among the replies: gone to when the search has answered and
+    /// the thread is loaded.
+    pub(super) wanted: Option<(Option<usize>, Option<usize>)>,
 }
 
 impl FindState {
@@ -284,6 +288,16 @@ impl FindBar {
             input,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Puts the model's query in the input when it holds another.
+    pub fn sync_query(&self, window: &mut Window, cx: &mut App) {
+        let query = self.model.read(cx).find_state().query().to_string();
+        self.input.update(cx, |input, cx| {
+            if input.value().as_ref() != query {
+                input.set_value(&query, window, cx);
+            }
+        });
     }
 
     /// Puts the keyboard in the input with the query selected, so typing replaces it.

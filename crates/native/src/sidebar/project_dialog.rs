@@ -2,7 +2,7 @@
 //! folders, none at first if the user wants. The dialog edits a draft; Save hands one [`Op`]
 //! (`NewProject` or `EditProject`) to the sidebar, which applies it through the app model; nothing
 //! here calls the core or touches the disk except the pickers' quick checks of a picture (local,
-//! a picture type, not too large: the core checks again when it copies it). "Remove project…"
+//! a picture type, not too large: the core checks again when it copies it). "Remove project"
 //! hands back to the sidebar's question, which says what happens to the threads.
 //!
 //! Removing a folder from the list never deletes anything on disk; existing threads keep the
@@ -61,7 +61,7 @@ enum At {
 pub enum DialogEvent {
     /// Closed: with the edit to apply (Save), or `None` (Cancel, Escape, a click outside).
     Done(Option<Op>),
-    /// "Remove project…": the sidebar asks first.
+    /// "Remove project": the sidebar removes it, with an "Undo" (CP12.13).
     Remove(String),
 }
 
@@ -794,7 +794,7 @@ impl Render for ProjectDialog {
                     .gap(px(8.))
                     .when(editing, |d| {
                         d.child(
-                            Button::new("remove-project", "Remove project…")
+                            Button::new("remove-project", "Remove project")
                                 // The question it asks says what is lost.
                                 .variant(Variant::GhostMuted)
                                 .size(button::Size::Sm)

@@ -582,8 +582,9 @@ pub fn set_pinned(store: &SkillStore, name: &str, pinned: bool) -> Result<(), Sk
 }
 
 /// Moves one of the user's own or learned skills into the archive (restorable). Bundled and
-/// external skills, and pinned ones, are refused.
-pub fn archive(store: &SkillStore, name: &str) -> Result<(), SkillError> {
+/// external skills, and pinned ones, are refused. Answers its folder's name in the archive, for
+/// [`undo_archive`].
+pub fn archive(store: &SkillStore, name: &str) -> Result<String, SkillError> {
     let skill = existing(store, name)?;
     if store.is_bundled(&skill.dir) {
         return Err(SkillError::Invalid(format!(
@@ -598,6 +599,14 @@ pub fn archive(store: &SkillStore, name: &str) -> Result<(), SkillError> {
 /// Brings an archived skill back.
 pub fn restore(store: &SkillStore, name: &str) -> Result<(), SkillError> {
     store.restore_archived(name).map_err(SkillError::Invalid)
+}
+
+/// Brings back the skill `name` that [`archive`] put in the archive's `folder`: that one, not an
+/// older one of the same name.
+pub fn undo_archive(store: &SkillStore, name: &str, folder: &str) -> Result<(), SkillError> {
+    store
+        .restore_archived_as(folder, name)
+        .map_err(SkillError::Invalid)
 }
 
 /// A skill's SKILL.md.
@@ -860,6 +869,25 @@ mod tests {
         assert!(set_pinned(&store, "nope", true).is_err());
         assert!(try_toggle(&store, &config, "deploy", false).is_ok());
         assert!(store.find("deploy").is_none());
+    }
+
+    /// CP12.13: "Undo" brings back the skill archived just now, not an older one of its name that
+    /// was in the archive already, and to the folder it was in.
+    #[test]
+    fn an_undone_archive_is_the_last_one_of_that_name() {
+        let (dir, store, _) = setup();
+        create(&store, "deploy", SKILL, None).unwrap();
+        archive(&store, "deploy").unwrap();
+        let newer = SKILL.replace("Steps.", "Newer steps.");
+        create(&store, "deploy", &newer, Some("devops")).unwrap();
+        let folder = archive(&store, "deploy").unwrap();
+        assert_ne!(folder, "deploy", "the older one has that name");
+        undo_archive(&store, "deploy", &folder).unwrap();
+        assert!(content(&store, "deploy").unwrap().content.contains("Newer steps."));
+        assert!(store.find_any("deploy").unwrap().dir.ends_with("devops/deploy"));
+        assert!(!dir.path().join("skills").join(&folder).exists());
+        assert_eq!(store.archived().len(), 1, "the older one stays");
+        assert!(undo_archive(&store, "deploy", &folder).is_err(), "once");
     }
 
     #[test]

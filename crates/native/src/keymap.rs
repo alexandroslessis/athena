@@ -32,6 +32,7 @@
 //! | Next tab / previous tab (the most recent order) | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Zed default (`tab_switcher::Toggle`, CP11.5) |
 //! | Close tab | `Ctrl+W` | Zed default (`pane::CloseActiveItem`) |
 //! | Reopen closed tab | `Ctrl+Shift+T` | Zed default (`pane::ReopenClosedItem`) |
+//! | Go to the next thread that needs you | `F8` | Zed default (`editor::GoToDiagnostic`: "the next one that wants you", CP12.13) |
 //!
 //! The four tab commands work only while Settings ▸ General ▸ "Show threads as tabs" is on (the
 //! palette lists them only then); `Alt+2` to `Alt+9` (the n-th tab) are bound by
@@ -80,6 +81,7 @@ gpui_kit::actions!(
         CloseTab,
         ReopenClosedTab,
         ShowSubagents,
+        NextThatNeedsYou,
     ]
 );
 
@@ -318,6 +320,15 @@ pub const COMMANDS: &[CommandDef] = &[
         ShowSubagents,
         Bot,
         "agents delegate background"
+    ),
+    command!(
+        "thread.nextNeedsYou",
+        "Go to next thread that needs you",
+        "Threads",
+        &["f8"],
+        NextThatNeedsYou,
+        Bell,
+        "waiting approval question answer failed finished unread attention"
     ),
 ];
 

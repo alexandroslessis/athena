@@ -125,6 +125,18 @@ impl Store {
         Ok(project)
     }
 
+    /// Puts a deleted project back as it was, under its old id (CP12.13: the undo of a removal).
+    pub fn restore_project(&self, project: &Project) -> Result<()> {
+        let row = project.clone();
+        self.write(None, move |conn| {
+            conn.execute(
+                "INSERT INTO projects (id, name, created_at) VALUES (?1, ?2, ?3)",
+                params![row.id, row.name, row.created_at],
+            )?;
+            insert_folders(conn, &row.id, &row.folders)
+        })
+    }
+
     /// Renames the project and replaces its folders.
     pub fn update_project(&self, id: &str, name: &str, folders: &[String]) -> Result<()> {
         let (id, name, folders) = (id.to_string(), name.to_string(), dedup(folders));

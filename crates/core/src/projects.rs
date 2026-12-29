@@ -442,6 +442,22 @@ pub struct ProjectRemoval {
     pub blocked: Option<String>,
 }
 
+/// A project [`crate::Core::remove_project`] removed: what [`crate::Core::restore_project`]
+/// puts back (CP12.13). It is held in memory only, for as long as the app offers "Undo".
+#[derive(Debug, Clone)]
+pub struct RemovedProject {
+    /// The id the removal was asked with.
+    pub id: String,
+    /// The stored row (`None` for an automatic project, which has none).
+    row: Option<Project>,
+    /// What `projects.json` and `project-icons/` held for it.
+    data: Option<crate::project_data::ProjectBackup>,
+    /// The threads the removal archived, each with whether it was pinned.
+    archived: Vec<(String, bool)>,
+    /// The threads the removal kept out of any folder's project.
+    kept_out: Vec<String>,
+}
+
 /// A stored session as a tree row.
 struct Stored(SessionRecord);
 
@@ -550,8 +566,9 @@ impl crate::Core {
     /// icon and members (an automatic project has none). Refused while one of its threads runs or
     /// has background work. No thread is deleted and nothing on disk outside the data folder is
     /// touched. A thread that cannot be archived is named and the project stays; whatever step
-    /// fails, the threads archived before it come back, pins too. Blocking.
-    pub fn remove_project(&self, id: &str) -> anyhow::Result<()> {
+    /// fails, the threads archived before it come back, pins too. What it answers undoes it
+    /// ([`Core::restore_project`]). Blocking.
+    pub fn remove_project(&self, id: &str) -> anyhow::Result<RemovedProject> {
         if let Some(why) = self.project_data.broken() {
             anyhow::bail!(why);
         }
@@ -559,6 +576,19 @@ impl crate::Core {
         if let Some(why) = self.removal_blocker(&sessions) {
             anyhow::bail!(why);
         }
+        // Read before anything changes, so a read that fails leaves all as it was: an undo puts
+        // back exactly this.
+        let row = match kind {
+            NodeKind::Project => self
+                .runtime
+                .store()
+                .list_projects()?
+                .into_iter()
+                .find(|project| project.id == id),
+            _ => None,
+        };
+        let data = row.as_ref().map(|_| self.project_data.backup(id));
+        let kept_before = self.project_data.kept_out();
         let mut archived: Vec<&SessionRecord> = Vec::new();
         for session in &sessions {
             match self.archive_for_removal(session) {
@@ -574,6 +604,17 @@ impl crate::Core {
             }
         }
         let ids: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
+        let removed = RemovedProject {
+            id: id.to_string(),
+            row,
+            data,
+            archived: archived.iter().map(|s| (s.id.clone(), s.pinned)).collect(),
+            kept_out: ids
+                .iter()
+                .filter(|sid| !kept_before.contains(*sid))
+                .cloned()
+                .collect(),
+        };
         if let Err(e) = self.project_data.keep_out(&ids) {
             self.unarchive_after_removal(&archived);
             return Err(e.context("The project was not removed"));
@@ -589,6 +630,35 @@ impl crate::Core {
             }
             if let Err(e) = self.project_data.forget_project(id) {
                 tracing::warn!("removing project {id} from projects.json: {e:#}");
+            }
+        }
+        Ok(removed)
+    }
+
+    /// Undoes [`Core::remove_project`] (CP12.13): the project's row under its old id, its icon
+    /// and members, and the threads the removal archived, pins too. What the user changed since
+    /// stays as they made it: a thread moved to another project, or taken out of the archive by
+    /// hand. Blocking.
+    pub fn restore_project(&self, removed: &RemovedProject) -> anyhow::Result<()> {
+        if let Some(why) = self.project_data.broken() {
+            anyhow::bail!(why);
+        }
+        if let Some(row) = &removed.row {
+            let store = self.runtime.store();
+            if !store.list_projects()?.iter().any(|p| p.id == row.id) {
+                store.restore_project(row)?;
+            }
+        }
+        if let Some(data) = &removed.data {
+            self.project_data.restore(&removed.id, data)?;
+        }
+        self.project_data.let_in(&removed.kept_out)?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let store = self.runtime.store();
+        for (id, pinned) in &removed.archived {
+            self.archive.set(id, false, now);
+            if *pinned && store.session(id)?.is_some() {
+                store.set_pinned(id, true)?;
             }
         }
         Ok(())

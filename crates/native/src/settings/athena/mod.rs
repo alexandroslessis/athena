@@ -661,16 +661,11 @@ impl SettingsView {
                 Then::Nothing,
                 cx,
             ),
-            "archive" => self.ask(
-                Confirm {
-                    title: format!("Archive the skill {name}?"),
-                    detail: "Its folder moves to the skills archive, from which it can be restored. The agent cannot load it from now on.".into(),
-                    accept: "Archive".into(),
-                    // Restore brings it back.
-                    danger: false,
-                    row: row.to_string(),
-                    op: Some(Op::SkillArchive(name)),
-                },
+            // It can be restored: no question, an "Undo" on the toast (CP12.13).
+            "archive" => self.write(
+                row,
+                Op::SkillArchive(name.clone()),
+                Then::SkillArchived(name),
                 cx,
             ),
             _ => {}

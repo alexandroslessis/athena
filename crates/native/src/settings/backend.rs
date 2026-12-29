@@ -611,6 +611,7 @@ impl CoreSettings {
             | Op::SkillPinned { .. }
             | Op::SkillArchive(_)
             | Op::SkillRestore(_)
+            | Op::SkillUnarchive { .. }
             | Op::SkillCreate { .. }
             | Op::SkillEdit { .. }
             | Op::StagedApply { .. }

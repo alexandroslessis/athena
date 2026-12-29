@@ -51,7 +51,10 @@ const STATES: [State; 5] = [
     at_rest("queued"),
 ];
 
-const MENU_STATES: [State; 7] = [
+const MENU_STATES: [State; 9] = [
+    // CP12.13: the context ring from 70% on, and its panel with "Compact now".
+    at_rest("context-ring"),
+    at_rest("context-panel"),
     at_rest("model-picker"),
     // Opened on a current model far down the list (CP11.9).
     at_rest("model-picker-scrolled"),
@@ -119,6 +122,7 @@ fn frame_size(name: &str) -> (f32, f32) {
         "mode-menu" => (720., 440.),
         "mode-menu-narrow" => (352., 440.),
         "narrow" => (352., 150.),
+        "context-panel" => (720., 320.),
         "new-thread" => (720., 420.),
         _ => (720., 150.),
     }
@@ -139,6 +143,13 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
             };
             let draft = name == "new-thread";
             match name {
+                "context-ring" | "context-panel" => {
+                    let used = if name == "context-ring" { 150_000 } else { 188_000 };
+                    backend.set_controls(
+                        "t1",
+                        controls(&|c| c.context = Some((used, 200_000))),
+                    )
+                }
                 "running" => backend.set_controls(
                     "t1",
                     controls(&|c| {
@@ -326,6 +337,14 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
             if !*opened.read(cx) {
                 opened.update(cx, |o, _| *o = true);
                 view.update(cx, |v, cx| v.toggle_menu(Menu::Model, window, cx));
+            }
+        }
+        "context-panel" => {
+            let key = gpui_kit::ElementId::Name(format!("composer-story-opened-{name}").into());
+            let opened = window.use_keyed_state(key, cx, |_, _| false);
+            if !*opened.read(cx) {
+                opened.update(cx, |o, _| *o = true);
+                view.update(cx, |v, cx| v.toggle_menu(Menu::Context, window, cx));
             }
         }
         "mode-menu" | "mode-menu-narrow" => {

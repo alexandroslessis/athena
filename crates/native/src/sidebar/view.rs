@@ -4,8 +4,9 @@
 //! goes through the [`AppModel`] (`apply(Op)`): nothing here calls the core, and nothing blocks.
 //!
 //! Remove project (CP11.8) is for the user's projects and the automatic ones alike: its threads
-//! are archived, so the question says how many, and a project with a running thread (or, as the
-//! core knows better, background work) asks to stop it first. Renaming an automatic project, or
+//! are archived and it leaves the list at once, with an "Undo" instead of a question (CP12.13); a
+//! project with a running thread (or, as the core knows better, background work) asks to stop it
+//! first. Renaming an automatic project, or
 //! changing its icon, makes it the user's; what was remembered for it (colour, closed) follows.
 //!
 //! t3code: `apps/web/src/components/Sidebar.tsx` (the folder, thread and filter handlers, the
@@ -24,7 +25,7 @@ use gpui_kit::{
 use super::data::{Op, Options, Prefs, ProjectKind, RowKey, Tree, layout, step};
 use super::project_dialog::{DialogEvent, DialogTarget, ProjectDialog};
 use crate::model::{AppModel, Selection};
-use athena_core::projects::{ProjectRemoval, path_key};
+use athena_core::projects::path_key;
 
 /// An automatic project on its way to being the user's (CP11.8).
 struct Adopting {
@@ -38,11 +39,12 @@ struct Adopting {
 
 /// A project being removed: what goes back if the core refuses (CP11.8).
 struct Removing {
-    id: String,
     color: Option<String>,
     closed: bool,
     /// What was open, when it was the project's.
     open: Selection,
+    /// What was shown in its place (CP12.13, "Undo"): `open` comes back only if it still is.
+    after: Selection,
     /// Its threads in the list: a group of the same folder that a new thread makes later is not
     /// this project coming back.
     threads: std::collections::HashSet<String>,
@@ -62,6 +64,8 @@ pub enum SidebarEvent {
     /// A double click on a thread's row while threads show as tabs (CP11.5): its tab is kept, as
     /// a double click in Zed's project panel keeps the preview tab.
     KeepThread(String),
+    /// The number of threads that need the user was clicked (CP12.13).
+    NextNeedsYou,
     /// An automatic project became the user's: what is kept for its new-thread screen under the
     /// old id (the draft) moves to the new one.
     ProjectAdopted { old: String, new: String },
@@ -84,7 +88,6 @@ pub(super) struct Rename {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfirmKind {
     DeleteThread(String),
-    RemoveProject(String),
     /// The project can't be removed yet: the card says why, and its one button closes it.
     StopFirst(String),
 }
@@ -133,8 +136,9 @@ pub struct Sidebar {
     /// Automatic projects being made the user's: what is remembered for each moves to the new
     /// project's id once the list has it.
     adopting: Vec<Adopting>,
-    /// The project removed last, until it is known to be gone.
-    removing: Option<Removing>,
+    /// The projects removed in this run, by id: what the sidebar held about each, put back when
+    /// it is in the list again (the core refused, or "Undo").
+    removing: std::collections::HashMap<String, Removing>,
     _dialog: Option<Subscription>,
     _model: Subscription,
     _clock: Task<()>,
@@ -185,7 +189,7 @@ impl Sidebar {
             dialog: None,
             tabs: false,
             adopting: Vec::new(),
-            removing: None,
+            removing: Default::default(),
             _dialog: None,
             _model: observed,
             _clock: clock,
@@ -457,17 +461,6 @@ impl Sidebar {
                 cx,
             ));
         }
-        self
-    }
-
-    /// The sidebar with the question Remove project asks (stories).
-    pub fn with_remove_question(mut self, id: &str, cx: &mut Context<Self>) -> Self {
-        let snapshot = self.model.read(cx).snapshot();
-        let threads = snapshot.threads.iter().filter(|t| t.project == id).count();
-        let question = snapshot
-            .project(id)
-            .map(|p| Self::remove_question(id, &p.name, threads));
-        self.confirm = question;
         self
     }
 
@@ -766,8 +759,7 @@ impl Sidebar {
         }
     }
 
-    /// Shows a question. One asked from the keyboard (Delete, Enter on a menu item or on the
-    /// dialog's "Remove project…") takes Enter only after a key is let go: a held Enter must not
+    /// Shows a question. One asked from the keyboard (Delete, Enter on a menu item) takes Enter only after a key is let go: a held Enter must not
     /// answer the question it opened (`on_activate`, `confirm_armed`).
     fn ask(&mut self, confirm: Confirm, cx: &mut Context<Self>) {
         self.confirm = Some(confirm);
@@ -775,11 +767,12 @@ impl Sidebar {
         cx.notify();
     }
 
-    /// Asks before removing a project (its threads are archived, nothing on disk is touched), or
-    /// says what has to stop first. The question shows at once, from the list; the core's answer
-    /// (threads past the list, background work) follows.
+    /// Removes a project from the list (its threads are archived, nothing on disk is touched),
+    /// with an "Undo" instead of a question (CP12.13). What has to stop first is said instead:
+    /// from the list at once, and from the core for what the list does not show (threads past
+    /// it, background work).
     pub fn request_remove_project(&mut self, id: &str, cx: &mut Context<Self>) {
-        let question = {
+        let busy = {
             let snapshot = self.model.read(cx).snapshot();
             let Some(project) = snapshot
                 .project(id)
@@ -787,35 +780,64 @@ impl Sidebar {
             else {
                 return;
             };
-            let threads = || snapshot.threads.iter().filter(|t| t.project == id);
-            match threads().find(|t| t.working || t.waiting) {
-                Some(busy) => Self::stop_first(
-                    id,
-                    &project.name,
-                    format!(
+            snapshot
+                .threads
+                .iter()
+                .filter(|t| t.project == id)
+                .find(|t| t.working || t.waiting)
+                .map(|busy| {
+                    let why = format!(
                         "\"{}\" is running. Stop it, then remove the project.",
                         busy.display_title()
-                    ),
-                ),
-                None => Self::remove_question(id, &project.name, threads().count()),
-            }
+                    );
+                    Self::stop_first(id, &project.name, why)
+                })
         };
-        self.ask(question, cx);
-        self.check_removal(id, cx);
-    }
-
-    fn remove_question(id: &str, name: &str, threads: usize) -> Confirm {
-        let archived = match threads {
-            0 => String::new(),
-            1 => "Its thread is archived. ".into(),
-            n => format!("Its {n} threads are archived. "),
-        };
-        Confirm {
-            kind: ConfirmKind::RemoveProject(id.to_string()),
-            title: format!("Remove \"{name}\"?"),
-            detail: format!("{archived}Nothing on disk is touched."),
-            accept: "Remove",
+        let listed = busy.is_some();
+        if let Some(card) = busy {
+            self.ask(card, cx);
         }
+        let Some(backend) = self.model.read(cx).backend() else {
+            if !listed {
+                self.remove_project(id, cx);
+            }
+            return;
+        };
+        let asked = id.to_string();
+        cx.spawn(async move |this, cx| {
+            let id = asked.clone();
+            let found = cx
+                .background_spawn(async move { backend.project_removal(&id) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let name = this
+                    .model
+                    .read(cx)
+                    .snapshot()
+                    .project(&asked)
+                    .map(|p| p.name.clone());
+                // Gone meanwhile (asked twice).
+                let Some(name) = name else { return };
+                match found.ok().and_then(|found| found.blocked) {
+                    // The list's card says what the core names, while it is still open.
+                    Some(why) if listed => {
+                        let open = this.confirm.as_ref().is_some_and(
+                            |c| matches!(&c.kind, ConfirmKind::StopFirst(p) if *p == asked),
+                        );
+                        if open {
+                            this.confirm = Some(Self::stop_first(&asked, &name, why));
+                            cx.notify();
+                        }
+                    }
+                    Some(why) => this.ask(Self::stop_first(&asked, &name, why), cx),
+                    // A failure to look is said by Remove itself. A card that says to stop
+                    // something first never turns into a removal.
+                    None if !listed => this.remove_project(&asked, cx),
+                    None => {}
+                }
+            });
+        })
+        .detach();
     }
 
     fn stop_first(id: &str, name: &str, why: String) -> Confirm {
@@ -827,46 +849,55 @@ impl Sidebar {
         }
     }
 
-    /// Asks the core what Remove would do, in the background, and brings the open question up to
-    /// date (it keeps whether Enter may answer it). A card that says to stop something first never
-    /// turns into the question: a click on its OK would remove the project.
-    fn check_removal(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(backend) = self.model.read(cx).backend() else {
-            return;
+    fn remove_project(&mut self, id: &str, cx: &mut Context<Self>) {
+        let id = id.to_string();
+        if self.cursor == Some(RowKey::Folder(id.clone())) {
+            self.cursor = None;
+        }
+        // Its remembered colour and closed state go with it (native-ui.json does not
+        // keep entries for projects that no longer exist).
+        let color = self.prefs.colors.remove(&id);
+        let closed = self.prefs.collapsed.remove(&id);
+        if color.is_some() || closed {
+            self.prefs_changed(cx);
+        }
+        let model = self.model.read(cx);
+        let removing = Removing {
+            after: Selection::None,
+            color,
+            closed,
+            open: if model.current_project() == Some(id.as_str()) {
+                model.selected().clone()
+            } else {
+                Selection::None
+            },
+            threads: model
+                .snapshot()
+                .threads
+                .iter()
+                .filter(|t| t.project == id)
+                .map(|t| t.id.clone())
+                .collect(),
         };
-        let asked = id.to_string();
-        cx.spawn(async move |this, cx| {
-            let id = asked.clone();
-            let found = cx
-                .background_spawn(async move { backend.project_removal(&id) })
-                .await;
-            // A failure here is said by Remove itself.
-            if let Ok(found) = found {
-                let _ = this.update(cx, |this, cx| this.removal_found(&asked, found, cx));
-            }
-        })
-        .detach();
+        self.removing.insert(id.clone(), removing);
+        self.apply(Op::RemoveProject { id }, cx);
     }
 
-    fn removal_found(&mut self, id: &str, found: ProjectRemoval, cx: &mut Context<Self>) {
-        let about_it = self.confirm.as_ref().is_some_and(|c| match &c.kind {
-            ConfirmKind::RemoveProject(p) => p == id,
-            ConfirmKind::StopFirst(p) => p == id && found.blocked.is_some(),
-            ConfirmKind::DeleteThread(_) => false,
-        });
-        let name = self
-            .model
-            .read(cx)
-            .snapshot()
-            .project(id)
-            .map(|p| p.name.clone());
-        if let (true, Some(name)) = (about_it, name) {
-            self.confirm = Some(match found.blocked {
-                Some(why) => Self::stop_first(id, &name, why),
-                None => Self::remove_question(id, &name, found.threads),
-            });
-            cx.notify();
+    /// "Undo" of a removal (CP12.13). `after`: what was shown right after it. Returns the
+    /// threads the project had in the list.
+    pub fn undo_remove_project(
+        &mut self,
+        id: &str,
+        after: Selection,
+        cx: &mut Context<Self>,
+    ) -> Vec<String> {
+        let mut threads = Vec::new();
+        if let Some(removing) = self.removing.get_mut(id) {
+            removing.after = after;
+            threads.extend(removing.threads.iter().cloned());
         }
+        self.apply(Op::RestoreProject { id: id.to_string() }, cx);
+        threads
     }
 
     /// The accept button (or Enter) of the question.
@@ -878,37 +909,6 @@ impl Sidebar {
             ConfirmKind::DeleteThread(id) => {
                 self.leave_row(&id, cx);
                 self.apply(Op::Delete { id }, cx);
-            }
-            ConfirmKind::RemoveProject(id) => {
-                if self.cursor == Some(RowKey::Folder(id.clone())) {
-                    self.cursor = None;
-                }
-                // Its remembered colour and closed state go with it (native-ui.json does not
-                // keep entries for projects that no longer exist).
-                let color = self.prefs.colors.remove(&id);
-                let closed = self.prefs.collapsed.remove(&id);
-                if color.is_some() || closed {
-                    self.prefs_changed(cx);
-                }
-                let model = self.model.read(cx);
-                self.removing = Some(Removing {
-                    color,
-                    closed,
-                    open: if model.current_project() == Some(id.as_str()) {
-                        model.selected().clone()
-                    } else {
-                        Selection::None
-                    },
-                    threads: model
-                        .snapshot()
-                        .threads
-                        .iter()
-                        .filter(|t| t.project == id)
-                        .map(|t| t.id.clone())
-                        .collect(),
-                    id: id.clone(),
-                });
-                self.apply(Op::RemoveProject { id }, cx);
             }
             ConfirmKind::StopFirst(_) => {}
         }
@@ -1124,39 +1124,43 @@ impl Sidebar {
     /// A removal the core refused: the project is back in the list, so its colour, its closed
     /// state and what was open of it come back too.
     fn follow_removal(&mut self, cx: &mut Context<Self>) {
-        let back = self.removing.as_ref().is_some_and(|removing| {
+        let back: Vec<String> = {
             let snapshot = self.model.read(cx).snapshot();
-            snapshot.project(&removing.id).is_some()
-                && (removing.threads.is_empty()
-                    || snapshot
-                        .threads
-                        .iter()
-                        .any(|t| t.project == removing.id && removing.threads.contains(&t.id)))
-        });
-        if !back {
-            return;
-        }
-        let Some(removing) = self.removing.take() else {
-            return;
+            self.removing
+                .iter()
+                .filter(|(id, removing)| {
+                    snapshot.project(id).is_some()
+                        && (removing.threads.is_empty()
+                            || snapshot.threads.iter().any(|t| {
+                                t.project == **id && removing.threads.contains(&t.id)
+                            }))
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
         };
-        if removing.color.is_some() || removing.closed {
-            if let Some(color) = removing.color {
-                self.prefs.colors.insert(removing.id.clone(), color);
-            }
-            if removing.closed {
-                self.prefs.collapsed.insert(removing.id.clone());
-            }
-            self.prefs_changed(cx);
-        }
-        self.model.update(cx, |model, cx| {
-            if *model.selected() == Selection::None {
-                match &removing.open {
-                    Selection::Thread(id) => model.open(id, cx),
-                    Selection::Draft(project) => model.new_thread(project, cx),
-                    Selection::None => {}
+        for id in back {
+            let Some(removing) = self.removing.remove(&id) else {
+                continue;
+            };
+            if removing.color.is_some() || removing.closed {
+                if let Some(color) = removing.color {
+                    self.prefs.colors.insert(id.clone(), color);
                 }
+                if removing.closed {
+                    self.prefs.collapsed.insert(id.clone());
+                }
+                self.prefs_changed(cx);
             }
-        });
+            self.model.update(cx, |model, cx| {
+                if *model.selected() == removing.after {
+                    match &removing.open {
+                        Selection::Thread(id) => model.open(id, cx),
+                        Selection::Draft(project) => model.new_thread(project, cx),
+                        Selection::None => {}
+                    }
+                }
+            });
+        }
     }
 
     // --- adding a project --------------------------------------------------------------------

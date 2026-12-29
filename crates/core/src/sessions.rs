@@ -273,6 +273,22 @@ impl Core {
         Ok(true)
     }
 
+    /// Undo of an archive (CP12.13): the thread is back in the list, and pinned again when `pin`
+    /// (it was), also when something else brought it back first (it ran again), which drops the
+    /// pin. `Ok(false)`: no such session (it was deleted meanwhile). Blocking.
+    pub fn unarchive(&self, id: &str, pin: bool) -> Result<bool> {
+        let store = self.runtime.store();
+        if store.session(id)?.is_none() {
+            return Ok(false);
+        }
+        let now = chrono::Utc::now().timestamp_millis();
+        self.archive.set(id, false, now);
+        if pin {
+            store.set_pinned(id, true)?;
+        }
+        Ok(true)
+    }
+
     /// A session is used again: one the idle sweep hid comes back.
     pub fn reopened(&self, id: &str) {
         self.archive.reopened(id);

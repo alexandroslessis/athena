@@ -333,7 +333,10 @@ impl ThreadView {
                 }),
                 // Its toasts go the way of the message box's. Its text is no draft.
                 cx.subscribe(&view, |this, _, event: &ComposerViewEvent, cx| {
-                    if let (ComposerViewEvent::Notice(_), Some(composer)) = (event, &this.composer)
+                    if let (
+                        ComposerViewEvent::Notice(_) | ComposerViewEvent::Discarded { .. },
+                        Some(composer),
+                    ) = (event, &this.composer)
                     {
                         composer.update(cx, |_, cx| cx.emit(event.clone()));
                     }
@@ -408,7 +411,11 @@ impl ThreadView {
             }
         };
         self.model.update(cx, |m, cx| m.open_find(cx));
-        bar.update(cx, |bar, cx| bar.focus_input(window, cx));
+        bar.update(cx, |bar, cx| {
+            // The query may have been set from outside (the palette's "In threads").
+            bar.sync_query(window, cx);
+            bar.focus_input(window, cx);
+        });
         cx.notify();
     }
 

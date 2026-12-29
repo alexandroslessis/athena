@@ -356,7 +356,7 @@ pub fn folder_menu(
             },
         );
         menu = menu.separator().item(
-            PopupMenuItem::new("Remove project…")
+            PopupMenuItem::new("Remove project")
                 .icon(Icon::new(IconName::Trash))
                 .on_click(on(|s, id, _, cx| s.request_remove_project(id, cx))),
         );
@@ -1204,7 +1204,10 @@ impl Sidebar {
 
     // --- regions ------------------------------------------------------------------------------
 
+    /// The top of the sidebar: the collapse button, the window's drag area and, when threads need
+    /// the user, their number (CP12.13): a click goes to the next of them.
     fn header(&self, cx: &mut Context<Self>) -> AnyElement {
+        let need = self.model.read(cx).need_you();
         div()
             .id("sidebar-header")
             .flex()
@@ -1232,6 +1235,23 @@ impl Sidebar {
                     .h_full()
                     .window_control_area(gpui_kit::WindowControlArea::Drag),
             )
+            .when(need > 0, |header| {
+                let label = match need {
+                    1 => "1 needs you".to_string(),
+                    n => format!("{n} need you"),
+                };
+                header.child(
+                    Button::new("need-you", label)
+                        .icon(IconName::Bell)
+                        .variant(Variant::Ghost)
+                        .size(button::Size::Xs)
+                        .hover_fill(self.button_hover)
+                        .tooltip("Go to the next thread that needs you (F8)")
+                        .on_click(
+                            cx.listener(|_, _, _, cx| cx.emit(SidebarEvent::NextNeedsYou)),
+                        ),
+                )
+            })
             .probe()
             .into_any_element()
     }

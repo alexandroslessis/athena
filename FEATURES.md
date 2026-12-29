@@ -120,6 +120,15 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   fold behind "Show all N lines" and `Ctrl+F` opens one that holds a match, with a remembered line
   wrap switch beside Copy; a failed turn says in plain words what happened, what Athena did and what
   to do, with **Open Providers** and **Retry**, the raw text under **Details**),
+  (CP12.13: `F8`, the palette and a button at the sidebar's top go to the next thread that needs
+  you, those that wait for an answer first, then failed, then finished ones; the command palette
+  also searches what was said, under "In threads" with the line found, and opens the thread at that
+  message; from 70% of the context window a ring by the message box, its numbers in the tooltip,
+  opens "Compact now"; archiving a thread or a skill, removing a project and taking a message out
+  of the queue happen at once, with "Undo" on the toast for 8 seconds; the Usage page draws the
+  last 30 days as bars, of cost or tokens, over the table; the Files tree marks uncommitted files
+  with the diff's letters and colours and their folders with a dot; with no thread open, the five
+  newest threads and "New thread"),
   a composer with modes (Manual, Plan, Accept edits, Auto, YOLO; a thread starts in Auto, or in the
   mode Settings ▸ General sets as the default for new threads, CP11.1), a model picker that stays
   open after a model so the effort can be chosen (CP11.1; it opens on the current model, CP11.9; favourites and the last picks stand on top, kept in `native-ui.json`, then the others under their provider's name, in the endpoints' order, each under the readable name its endpoint gives, and the same list serves a subagent's model and Settings; `/` lists commands, then skills, the ones used last first; `@` shows each kind with its own icon and a plain note; the permissions menu names every mode with what it asks; an approval of a long change says how much it shows and opens the rest, CP12.9), a red Stop button while a turn runs (CP11.9), `/` anywhere in a message (skills only after the first word) with skills as chips: several per message, kept in drafts, the queue and the sent message, a click opens the skill's text in the right panel (CP11.11), attachments and a queue (a long queued prompt folds at ten lines with "Show more" /

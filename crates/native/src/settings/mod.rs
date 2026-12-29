@@ -281,6 +281,8 @@ pub enum SettingsEvent {
     /// Back to the thread.
     Close,
     Notice(ToastSpec),
+    /// A skill went to the archive: the frame offers "Undo" (CP12.13).
+    SkillArchived { name: String, folder: String },
     /// Notifications switched on or off (`native-ui.json`).
     Notifications(bool),
     /// The count on the taskbar icon switched on or off (`native-ui.json`, CP11.16).
@@ -368,13 +370,15 @@ pub struct Confirm {
 }
 
 /// What to do when a change was made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Then {
     Nothing,
     CloseForm,
     ClearField,
     /// Say what happened in a toast with this title (the row it happened to may be gone).
     Notice(&'static str),
+    /// Tell the frame the skill was archived.
+    SkillArchived(String),
     /// Close the editor and say so (the toast's title).
     CloseEditor(&'static str),
 }
@@ -661,6 +665,12 @@ impl SettingsView {
 
     // --- reading ------------------------------------------------------------------------------
 
+    /// "Undo" brought an archived skill back: the screen reads it again.
+    pub fn reread_skills(&mut self, cx: &mut Context<Self>) {
+        self.reload(cx);
+        self.load_reference(self.section, cx);
+    }
+
     /// Reads everything again, off the UI thread; an older answer than the newest ask is dropped.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let Some(api) = self.api.clone() else {
@@ -802,7 +812,8 @@ impl SettingsView {
     pub fn groups(&self, section: Section, cx: &App) -> Vec<GroupSpec> {
         if section == Section::Usage {
             // The app's clock, not the screen's opening time: "Resets in" counts down.
-            return usage::page(self.usage.report(), self.app.read(cx).now_ms());
+            let now = self.app.read(cx).now_ms();
+            return usage::page(self.usage.report(), now, self.usage.metric);
         }
         if section.is_reference() {
             let query = self.text_of("skills.search", cx);
@@ -1227,6 +1238,10 @@ impl SettingsView {
                         Then::Notice(title) => {
                             this.notice(Kind::Success, title, &redact::shown(&done.message), cx)
                         }
+                        Then::SkillArchived(name) => {
+                            let folder = done.archived_as.unwrap_or_else(|| name.clone());
+                            cx.emit(SettingsEvent::SkillArchived { name, folder })
+                        }
                         Then::CloseEditor(title) => {
                             this.close_editor();
                             this.notice(Kind::Success, title, &redact::shown(&done.message), cx)
@@ -1324,6 +1339,10 @@ impl SettingsView {
                     cx.emit(SettingsEvent::Text(text));
                     self.saved(row, "", cx);
                 }
+            }
+            ("usage.metric", Press::Pick(key)) => {
+                self.usage.metric = Some(usage::Metric::from_key(&key));
+                cx.notify();
             }
             ("text.density", Press::Pick(key)) => {
                 use crate::design::tokens::scale::Density;
@@ -1716,7 +1735,6 @@ impl SettingsView {
             Some(op) => {
                 let then = match &op {
                     Op::MemoryDelete(_) => Then::Notice("Memory deleted"),
-                    Op::SkillArchive(_) => Then::Notice("Skill archived"),
                     Op::StagedDiscard { .. } => Then::Notice("Change discarded"),
                     Op::StagedDiscardAll(_) => Then::Notice("Changes discarded"),
                     _ => Then::Nothing,

@@ -23,12 +23,18 @@
 //!
 //! [`Core::find_in_thread`] reads the store (the session is not woken) and is blocking: the app
 //! calls it on a background thread, a new query dropping the answer to an older one.
+//!
+//! **Over every thread** ([`Core::search_threads`], the command palette's "In threads", CP12.13).
+//! The store's search index says which messages hold the words (as the starts of words, in one
+//! message); each is then read as the thread shows it, so only what was said is found, and the
+//! answer places the match as a find does, for the app to open the thread there.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use athena_llm::conversation::message::Message;
+use athena_store::{SearchQuery, SearchSort};
 
 use crate::Core;
 use crate::transcript::{self, Entry, Speaker};
@@ -39,6 +45,34 @@ pub const MAX_HITS: usize = 10_000;
 pub const LINE_CHARS: usize = 120;
 /// How many characters of the line before the match stay when it is cut.
 const LINE_LEAD: usize = 30;
+/// A search over every thread starts at this many characters.
+pub const MIN_QUERY_CHARS: usize = 2;
+/// At most this many matching messages are read from the index at once.
+const INDEX_ROWS: usize = 400;
+/// How often the index is read again, without the threads found so far, while it has more.
+const INDEX_READS: usize = 4;
+/// SQLite takes about 32,000 values in a query: at most this many threads are named as left out.
+const MAX_LEFT_OUT: usize = 30_000;
+/// At most this many words of a query are searched (a pasted text is no search, and the index
+/// refuses an expression of thousands).
+const MAX_WORDS: usize = 16;
+/// At most this many matching messages of one thread are tried before the next thread.
+const TRIED_PER_THREAD: usize = 4;
+
+/// A thread found by what was said in it: its best matching message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadMatch {
+    pub session_id: String,
+    pub speaker: Speaker,
+    /// What of the query the message holds, as typed: what a find in the thread looks for.
+    pub query: String,
+    /// The message's place, as [`Hit`] gives it.
+    pub turn_row: Option<usize>,
+    pub reply: Option<usize>,
+    /// The line it was found on, cut as [`Hit::line`] is, and the match in it, in bytes.
+    pub line: String,
+    pub line_range: Range<usize>,
+}
 
 /// One message as the timeline shows it, with what places it there.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,12 +135,145 @@ impl Core {
             case_sensitive,
         ))
     }
+
+    /// The threads in which something with the words of `query` was said, at most `limit`, the
+    /// best matches first, one match a thread. Archived threads are left out. Nothing for a query
+    /// under [`MIN_QUERY_CHARS`]. Blocking (the index, then each found thread's messages).
+    pub fn search_threads(&self, query: &str, limit: usize) -> Result<Vec<ThreadMatch>> {
+        let query = query.trim();
+        if query.chars().count() < MIN_QUERY_CHARS || limit == 0 {
+            return Ok(Vec::new());
+        }
+        // A control character is no part of a word (the index refuses a query with a NUL).
+        let terms: Vec<&str> = query
+            .split(|c: char| c.is_whitespace() || c.is_control())
+            .filter(|term| !term.is_empty())
+            .take(MAX_WORDS)
+            .collect();
+        if terms.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Each word as the start of a word, so a search finds as it is typed.
+        let words = terms
+            .iter()
+            .map(|term| format!("\"{}\"*", term.replace('"', "\"\"")))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let store = self.runtime.store();
+        let roles = ["user".to_string(), "assistant".to_string()];
+        // Left out in the index, so their messages do not take the places of listed threads'.
+        let mut left_out = self.archive.ids();
+        left_out.truncate(MAX_LEFT_OUT);
+        let mut out = Vec::new();
+        for _ in 0..INDEX_READS {
+            let found = store.search(&SearchQuery {
+                query: &words,
+                roles: &roles,
+                exclude_sessions: &left_out,
+                after_ms: None,
+                before_ms: None,
+                sort: SearchSort::Relevance,
+                limit: INDEX_ROWS,
+            })?;
+            let more = found.len() == INDEX_ROWS;
+            // The threads in the order of their best row, each with the places of its rows.
+            let mut threads: Vec<(String, Vec<usize>)> = Vec::new();
+            for hit in found {
+                match threads.iter_mut().find(|(id, _)| *id == hit.session_id) {
+                    Some((_, rows)) => rows.push(hit.seq),
+                    None => threads.push((hit.session_id, vec![hit.seq])),
+                }
+            }
+            for (session_id, rows) in threads {
+                if out.len() == limit {
+                    return Ok(out);
+                }
+                if !self.archive.is_archived(&session_id) {
+                    out.extend(self.said_in(&session_id, &rows, query, &terms));
+                }
+                left_out.push(session_id);
+            }
+            // A few long threads may have filled the rows: the others are asked for without them.
+            if !more {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
+    /// The best of the messages at `rows` (best first) that shows the query. A thread that cannot
+    /// be read is left out: it does not take the others' lines with it.
+    fn said_in(
+        &self,
+        session_id: &str,
+        rows: &[usize],
+        query: &str,
+        terms: &[&str],
+    ) -> Option<ThreadMatch> {
+        let store = self.runtime.store();
+        let messages = match store.load_messages(session_id) {
+            Ok(messages) => messages,
+            Err(why) => {
+                tracing::warn!("searching {session_id}'s messages: {why:#}");
+                return None;
+            }
+        };
+        let cwd = store
+            .session(session_id)
+            .ok()
+            .flatten()
+            .map(|record| PathBuf::from(record.cwd));
+        let shown = shown_with_places(&messages, cwd.as_deref());
+        rows.iter()
+            .take(TRIED_PER_THREAD)
+            .find_map(|seq| place_of(session_id, &shown, *seq, query, terms))
+    }
+}
+
+/// The shown message of the stored message at `seq`, when it holds the query or one of its words.
+fn place_of(
+    session_id: &str,
+    shown: &[(usize, Shown)],
+    seq: usize,
+    query: &str,
+    terms: &[&str],
+) -> Option<ThreadMatch> {
+    let row = transcript::row_id(seq);
+    // A reply that was cut off and went on is one message, filed under its last part's row.
+    let (at, message) = shown.iter().find(|(at, _)| *at >= row)?;
+    if message.speaker == Speaker::User && *at != row {
+        return None;
+    }
+    let (wanted, range) = std::iter::once(query)
+        .chain(terms.iter().copied())
+        .find_map(|wanted| {
+            let range = matches(&message.text, wanted, false).into_iter().next()?;
+            Some((wanted, range))
+        })?;
+    let (line, line_range) = line_of(&message.text, &range);
+    Some(ThreadMatch {
+        session_id: session_id.to_string(),
+        speaker: message.speaker,
+        query: wanted.to_string(),
+        turn_row: message.turn_row,
+        reply: message.reply,
+        line,
+        line_range,
+    })
 }
 
 /// The messages of a stored conversation as the timeline shows them, oldest first: what the user
 /// typed and the replies with text, nothing else (see the module's header). `cwd`, the thread's
 /// folder, is where the files attached to a prompt are looked for, as the timeline does.
 pub fn shown_messages(messages: &[Message], cwd: Option<&Path>) -> Vec<Shown> {
+    shown_with_places(messages, cwd)
+        .into_iter()
+        .map(|(_, shown)| shown)
+        .collect()
+}
+
+/// [`shown_messages`], each with the row it is filed under ([`transcript::row_id`]).
+fn shown_with_places(messages: &[Message], cwd: Option<&Path>) -> Vec<(usize, Shown)> {
     let mut out = Vec::new();
     let mut turn: Option<usize> = None;
     let mut reply = 0;
@@ -131,24 +298,26 @@ pub fn shown_messages(messages: &[Message], cwd: Option<&Path>) -> Vec<Shown> {
                     .unwrap_or(message.text);
                 turn = Some(message.row_id);
                 reply = 0;
-                out.push(Shown {
+                let shown = Shown {
                     speaker: Speaker::User,
                     text,
                     turn_row: turn,
                     reply: None,
-                });
+                };
+                out.push((message.row_id, shown));
             }
             Speaker::Assistant => {
                 // A reply with reasoning only has no text row in the timeline.
                 if message.text.trim().is_empty() {
                     continue;
                 }
-                out.push(Shown {
+                let shown = Shown {
                     speaker: Speaker::Assistant,
                     text: message.text,
                     turn_row: turn,
                     reply: Some(reply),
-                });
+                };
+                out.push((message.row_id, shown));
                 reply += 1;
             }
         }

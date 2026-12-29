@@ -119,6 +119,12 @@ pub enum ComposerEvent {
     Restore { typed: Typed, why: String },
     /// A queued prompt was taken out to be edited in the input.
     Edit { typed: Typed },
+    /// The user discarded a queued prompt and it is out: the frame offers "Undo" (CP12.13).
+    Discarded {
+        session: String,
+        admission_id: String,
+        text: String,
+    },
     /// An edit ended (sent as a replacement, or cancelled).
     EditEnded,
     /// The user changed what the subagents of a request that still waits will run on (CP11.23).
@@ -582,9 +588,7 @@ impl ComposerModel {
             let queue = &self.controls.queue;
             thread.update(cx, |thread, _| {
                 for item in queue.iter().filter(|q| !q.shown) {
-                    if !thread.expects(&item.id) {
-                        thread.expect_prompt(&item.id, item.typed());
-                    }
+                    thread.expect_queued(&item.id, || item.typed());
                 }
             });
         }
@@ -997,7 +1001,7 @@ impl ComposerModel {
         }
         if let Some(app) = AppCommand::named(name) {
             if app == AppCommand::Compact {
-                self.compact(argument, original.text, cx);
+                self.compact(argument, Some(original.text), cx);
                 return true;
             }
             cx.emit(ComposerEvent::App(app));
@@ -1067,8 +1071,10 @@ impl ComposerModel {
     /// `/compact [what to keep]`: the backend summarizes the thread's conversation as a turn of
     /// its own (`Core::compact_session`), so the timeline shows its status lines and the footer
     /// shows it running. On the new-thread screen there is nothing to compact yet; a refusal (a
-    /// turn is running) is a toast and the text stays in the input.
-    fn compact(&mut self, focus: &str, original: String, cx: &mut Context<Self>) {
+    /// turn is running) is a toast and the text stays in the input. `original` is what was typed
+    /// (`None`: it was not asked for in the input, which stays as it is, a queued prompt being
+    /// edited there too).
+    fn compact(&mut self, focus: &str, original: Option<String>, cx: &mut Context<Self>) {
         let Some(session) = self.session().map(str::to_string) else {
             cx.emit(ComposerEvent::Notice {
                 title: "Nothing to compact yet".to_string(),
@@ -1087,7 +1093,11 @@ impl ComposerModel {
             let _ = this.update(cx, |this, cx| {
                 this.sending = false;
                 match done {
-                    Ok(()) => cx.emit(ComposerEvent::Sent { text: original }),
+                    Ok(()) => {
+                        if let Some(text) = original {
+                            cx.emit(ComposerEvent::Sent { text });
+                        }
+                    }
                     Err(why) => cx.emit(ComposerEvent::Problem {
                         title: "/compact did not run".to_string(),
                         why,
@@ -1099,6 +1109,14 @@ impl ComposerModel {
             });
         })
         .detach();
+    }
+
+    /// "Compact now" on the context ring (CP12.13): `/compact` with nothing to keep in mind.
+    pub fn compact_now(&mut self, cx: &mut Context<Self>) {
+        // A message on its way: its turn is about to run.
+        if !self.sending {
+            self.compact("", None, cx);
+        }
     }
 
     /// Shows what a command answered: in the timeline of the thread, or, with no thread yet, as
@@ -1579,7 +1597,9 @@ impl ComposerModel {
     /// Takes a queued prompt out of the queue.
     pub fn remove_queued(&mut self, id: &str, cx: &mut Context<Self>) {
         self.queued_texts.remove(id);
-        self.drop_expected(id, cx);
+        if let Some(thread) = &self.thread {
+            thread.update(cx, |thread, _| thread.withdraw_prompt(id));
+        }
         if self.editing.as_deref() == Some(id) {
             self.editing = None;
             cx.emit(ComposerEvent::EditEnded);
@@ -1699,6 +1719,17 @@ impl ComposerModel {
         let Some(session) = session else {
             return;
         };
+        // What "Undo" will name, read before it leaves the list.
+        let discarded = match &op {
+            QueueOp::Remove(id) => self.controls.queue.iter().find(|q| &q.id == id).map(|q| {
+                ComposerEvent::Discarded {
+                    session: session.clone(),
+                    admission_id: id.clone(),
+                    text: q.text.clone(),
+                }
+            }),
+            _ => None,
+        };
         // The list changes at once; the read that follows says what the core has.
         match &op {
             QueueOp::Remove(id) | QueueOp::SendNow(id) => {
@@ -1711,18 +1742,24 @@ impl ComposerModel {
                     cx.notify();
                 }
             }
-            QueueOp::Replace { .. } => {}
+            // The read that follows shows it at its place.
+            QueueOp::Restore(_) | QueueOp::Replace { .. } => {}
         }
         cx.spawn(async move |this, cx| {
             let done = cx
                 .background_spawn(async move { backend.queue_op(&session, &op) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if let Err(why) = done {
-                    cx.emit(ComposerEvent::Problem {
+                match done {
+                    Err(why) => cx.emit(ComposerEvent::Problem {
                         title: title.into(),
                         why,
-                    });
+                    }),
+                    Ok(()) => {
+                        if let Some(discarded) = discarded {
+                            cx.emit(discarded);
+                        }
+                    }
                 }
                 this.invalidate(cx);
             });

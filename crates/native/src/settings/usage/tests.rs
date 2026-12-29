@@ -6,13 +6,13 @@
 use athena_core::usage::{Bucket, DayRow, ModelRow, PurposeRow, UsageReport};
 
 use super::super::Section;
-use super::super::spec::{Block, GroupSpec, Stat, Table};
+use super::super::spec::{Block, GroupSpec, Press, Stat, Table};
 use super::super::tests::{LARGE, MEDIUM, Rig, SMALL, rig};
-use super::{count, day_label, money, page, purpose_label, sample, thousands};
+use super::{Metric, count, day_chart, day_label, money, page, purpose_label, sample, thousands};
 use crate::model::fixture::NOW_MS;
 
 fn groups(report: UsageReport) -> Vec<GroupSpec> {
-    page(Some(&Ok(report)), NOW_MS)
+    page(Some(&Ok(report)), NOW_MS, None)
 }
 
 fn blocks(groups: &[GroupSpec]) -> impl Iterator<Item = &Block> {
@@ -97,6 +97,7 @@ fn mixed() -> UsageReport {
     };
     UsageReport {
         days: 30,
+        today: "2026-11-30".into(),
         totals: bucket(10, 4_000, 5, Some(1.5)),
         per_day: vec![
             day("2026-11-30", bucket(8, 3_000, 5, Some(1.5))),
@@ -232,8 +233,8 @@ fn an_empty_report_is_one_message_and_requests_without_calls_still_show() {
 
 #[test]
 fn a_page_is_nothing_while_it_is_read_or_when_it_failed() {
-    assert!(page(None, 0).is_empty());
-    assert!(page(Some(&Err("locked".into())), 0).is_empty());
+    assert!(page(None, 0, None).is_empty());
+    assert!(page(Some(&Err("locked".into())), 0, None).is_empty());
 }
 
 #[test]
@@ -396,4 +397,81 @@ fn the_loading_failed_and_empty_states_are_drawn_and_refresh_reads_again() {
     // No other page has the button.
     rig.show(Section::General);
     assert!(!rig.has("usage-refresh"));
+}
+
+/// CP12.13: thirty bars whatever the days had, the empty ones in their place, heights against
+/// the largest day of the chosen measure, and a day with no price said as such.
+#[core::prelude::v1::test]
+fn the_days_are_thirty_bars_of_cost_or_tokens() {
+    let report = mixed();
+    let cost = day_chart(&report, Metric::Cost);
+    assert_eq!(cost.bars.len(), 30);
+    assert_eq!(cost.top, money(1.5));
+    assert_eq!(cost.ends[1], "Today");
+    let (today, before) = (&cost.bars[29], &cost.bars[28]);
+    assert_eq!((today.height, today.unknown), (1000, false));
+    assert!(today.tip.contains("(5 of 8 priced)"), "{}", today.tip);
+    assert_eq!((before.height, before.unknown), (0, true));
+    assert!(before.tip.contains("cost unknown, 2 calls"), "{}", before.tip);
+    assert!(cost.bars[..28].iter().all(|b| b.height == 0 && !b.unknown));
+    assert!(cost.bars[0].tip.ends_with("no calls"), "{}", cost.bars[0].tip);
+
+    let tokens = day_chart(&report, Metric::Tokens);
+    assert_eq!(tokens.bars[29].height, 1000);
+    assert_eq!(tokens.bars[28].height, 333);
+    assert!(tokens.top.ends_with(" tokens"), "{}", tokens.top);
+    assert!(tokens.name.starts_with("Tokens by day"), "{}", tokens.name);
+}
+
+/// CP12.13: the chart stands over the table, thirty columns in its plot, and the choice redraws
+/// it in the other measure.
+#[core::prelude::v1::test]
+fn the_usage_page_draws_the_days_over_the_table() {
+    for window in [SMALL, MEDIUM, LARGE] {
+        let mut rig = rig(window);
+        rig.show(Section::Usage);
+        let layout = rig.layout();
+        let mut check = layout.check();
+        check
+            .inside("chart:days", "group:days")
+            .inside("day:days:0", "plot:days")
+            .inside("day:days:29", "plot:days");
+        check.assert();
+        assert!(layout.get("day:days:30").is_err());
+        assert!(layout.bounds("chart:days").bottom() <= layout.bounds("table:days").top());
+        rig.press("usage.metric", Press::Pick("tokens".into()));
+        assert!(
+            rig.layout().get("choice:usage.metric:tokens").is_ok(),
+            "still there"
+        );
+    }
+}
+
+/// CP12.13: a day with calls always has a bar, beside a day a thousand times larger and when all
+/// of it was free; the bars start on tokens when nothing cost anything.
+#[core::prelude::v1::test]
+fn a_day_with_calls_is_never_drawn_as_an_empty_one() {
+    let mut report = mixed();
+    report.per_day[0].bucket.input_tokens = 20_000_000;
+    report.per_day[1].bucket.input_tokens = 5;
+    report.per_day[1].bucket.output_tokens = 0;
+    let tokens = day_chart(&report, Metric::Tokens);
+    assert_eq!((tokens.bars[29].height, tokens.bars[28].height), (1000, 1));
+    assert_eq!(tokens.bars[27].height, 0);
+    for day in &mut report.per_day {
+        day.bucket.cost = Some(0.0);
+    }
+    report.totals.cost = Some(0.0);
+    let cost = day_chart(&report, Metric::Cost);
+    assert_eq!((cost.bars[29].height, cost.bars[28].height, cost.bars[27].height), (1, 1, 0));
+    let chart = groups(report)
+        .into_iter()
+        .flat_map(|g| g.rows)
+        .flat_map(|r| r.blocks)
+        .find_map(|b| match b {
+            Block::Chart(chart) => Some(chart),
+            _ => None,
+        })
+        .unwrap();
+    assert!(chart.name.starts_with("Tokens"), "{}", chart.name);
 }

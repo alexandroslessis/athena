@@ -91,6 +91,8 @@ pub struct QuotaRow {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UsageReport {
     pub days: i64,
+    /// The window's last day (`YYYY-MM-DD`, the machine's zone): the chart counts back from it.
+    pub today: String,
     pub totals: Bucket,
     /// Newest day first.
     pub per_day: Vec<DayRow>,
@@ -177,6 +179,7 @@ pub fn summarize(
     report.per_model = models;
 
     let now_secs = now_ms.div_euclid(1000);
+    report.today = day_key(now_secs, offset_at(now_secs));
     let mut by_purpose: BTreeMap<&str, u64> = BTreeMap::new();
     for entry in history.providers.values() {
         let offset = entry.reset_offset_minutes;

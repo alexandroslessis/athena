@@ -115,6 +115,55 @@ pub enum ToastLink {
     Thread(String),
     /// A page of the settings (`crate::thread::OpenScreen`'s `screen` and `target`).
     Screen { screen: String, target: String },
+    /// "Undo" (CP12.13): brings back what the toast says was taken.
+    Undo(Undo),
+}
+
+/// How long a toast offers "Undo".
+pub const UNDO_TTL: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// A toast that offers to take back what it reports (CP12.13).
+pub fn undo_toast(title: impl Into<String>, description: impl Into<String>) -> ToastSpec {
+    ToastSpec::new(Kind::Success, title.into())
+        .description(description.into())
+        .action("Undo")
+        .ttl(UNDO_TTL)
+}
+
+/// What one "Undo" brings back. Nothing destructive waits for the toast to go: the thing is
+/// taken at once, so closing the app loses nothing half-done, and each toast undoes its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Undo {
+    /// An archived thread. `reopen`: it was on screen, and this is what was shown instead right
+    /// after: it is opened again only if the user has not gone elsewhere since.
+    Thread {
+        id: String,
+        pinned: bool,
+        reopen: Option<Selection>,
+    },
+    /// A removed project (`reopen` as above, for its open thread or new-thread screen).
+    Project { id: String, reopen: Selection },
+    /// An archived skill, and its folder in the archive.
+    Skill { name: String, folder: String },
+    /// A prompt taken out of a thread's queue.
+    Queued { session: String, admission_id: String },
+}
+
+/// An edit waiting for the backend, with what to offer once it is done.
+#[derive(Clone)]
+struct QueuedOp {
+    op: Op,
+    offer: Option<Offer>,
+}
+
+/// The "Undo" toast an edit offers when it has gone through.
+#[derive(Clone)]
+struct Offer {
+    title: &'static str,
+    description: String,
+    undo: Undo,
+    /// It took what was on screen.
+    was_open: bool,
 }
 
 impl ToastLink {
@@ -183,7 +232,10 @@ pub struct AppModel {
     reading: bool,
     dirty: bool,
     /// Edits made and not answered by the backend yet (the first one is running).
-    queue: VecDeque<Op>,
+    queue: VecDeque<QueuedOp>,
+    /// Threads and projects archived or removed in this run (CP12.13): they are not in the list,
+    /// and what the app holds about them (their marks, their drafts) is kept for "Undo".
+    taken_away: HashSet<String>,
     /// A list was read (or given) at least once.
     loaded: bool,
     events_task: Option<Task<()>>,
@@ -267,6 +319,7 @@ impl AppModel {
             reading: false,
             dirty: false,
             queue: VecDeque::new(),
+            taken_away: HashSet::new(),
             loaded: false,
             events_task: None,
             thread: None,
@@ -488,6 +541,11 @@ impl AppModel {
     /// but for the thread on screen.
     pub fn need_you(&self) -> usize {
         data::need_you(&self.snapshot.threads, &self.marks(), self.on_screen())
+    }
+
+    /// The thread to go to next of those that need the user ([`data::next_needing`]).
+    pub fn next_needing(&self) -> Option<String> {
+        data::next_needing(&self.snapshot.threads, &self.marks(), self.open_thread())
     }
 
     /// The window came to the front, or went behind another. Coming to the front shows the open
@@ -866,8 +924,10 @@ impl AppModel {
             self.sync_thread(cx);
         }
         let ids: HashSet<&str> = snapshot.threads.iter().map(|t| t.id.as_str()).collect();
-        self.unread.retain(|id| ids.contains(id.as_str()));
-        self.failed.retain(|id| ids.contains(id.as_str()));
+        // One archived keeps its mark: "Undo" brings both back.
+        let taken = &self.taken_away;
+        self.unread.retain(|id| ids.contains(id.as_str()) || taken.contains(id));
+        self.failed.retain(|id| ids.contains(id.as_str()) || taken.contains(id));
         self.working.retain(|id| ids.contains(id.as_str()));
         self.waiting.retain(|id| ids.contains(id.as_str()));
         // An archived thread is in no list, and its subagents run on: it comes back with them.
@@ -929,6 +989,8 @@ impl AppModel {
                 .is_some_and(|thread| thread.project == *id),
             _ => false,
         };
+        let offer = self.offer(&op, gone);
+        self.take_away(&op);
         self.snapshot.apply(&op);
         if gone {
             self.selected = Selection::None;
@@ -938,7 +1000,7 @@ impl AppModel {
         if self.backend.is_none() {
             return;
         }
-        self.queue.push_back(op);
+        self.queue.push_back(QueuedOp { op, offer });
         if self.queue.len() == 1 {
             self.run_queue(cx);
         }
@@ -947,7 +1009,9 @@ impl AppModel {
     /// Runs the queued edits, oldest first, each after the last has answered; re-reads the list
     /// when the queue is empty.
     fn run_queue(&mut self, cx: &mut Context<Self>) {
-        let (Some(backend), Some(op)) = (self.backend.clone(), self.queue.front().cloned()) else {
+        let (Some(backend), Some(QueuedOp { op, offer })) =
+            (self.backend.clone(), self.queue.front().cloned())
+        else {
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -955,12 +1019,17 @@ impl AppModel {
             let result = cx.background_spawn(async move { backend.run(&done) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.queue.pop_front();
-                if let Err(why) = result {
-                    this.toast(
+                match result {
+                    Err(why) => this.toast(
                         ToastSpec::new(Kind::Error, failure_title(&op)).description(why),
                         None,
                         cx,
-                    );
+                    ),
+                    Ok(()) => {
+                        if let Some(offer) = offer {
+                            this.offer_undo(offer, cx);
+                        }
+                    }
                 }
                 if this.queue.is_empty() {
                     this.refresh(cx);
@@ -973,6 +1042,114 @@ impl AppModel {
             });
         })
         .detach();
+    }
+
+    /// What "Undo" would say and bring back for `op`, read before the list changes.
+    fn offer(&self, op: &Op, was_open: bool) -> Option<Offer> {
+        match op {
+            Op::Archive { id } => {
+                let thread = self.snapshot.thread(id)?;
+                Some(Offer {
+                    title: "Thread archived",
+                    description: thread.display_title().to_string(),
+                    undo: Undo::Thread {
+                        id: id.clone(),
+                        pinned: thread.pinned,
+                        reopen: None,
+                    },
+                    was_open,
+                })
+            }
+            Op::RemoveProject { id } => {
+                let project = self.snapshot.project(id)?;
+                let threads = self.snapshot.threads.iter().any(|t| t.project == *id);
+                let archived = if threads {
+                    "Its threads are archived. "
+                } else {
+                    ""
+                };
+                Some(Offer {
+                    title: "Project removed",
+                    description: format!(
+                        "\"{}\": {archived}Nothing on disk is touched.",
+                        project.name
+                    ),
+                    undo: Undo::Project {
+                        id: id.clone(),
+                        reopen: Selection::None,
+                    },
+                    was_open,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Keeps track of what `op` takes from the list, and of what it brings back.
+    fn take_away(&mut self, op: &Op) {
+        match op {
+            Op::Archive { id } => {
+                self.taken_away.insert(id.clone());
+            }
+            Op::RemoveProject { id } => {
+                let threads: Vec<String> = self
+                    .snapshot
+                    .threads
+                    .iter()
+                    .filter(|t| t.project == *id)
+                    .map(|t| t.id.clone())
+                    .collect();
+                self.taken_away.extend(threads);
+                self.taken_away.insert(id.clone());
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether the thread or project `id` was archived or removed in this run.
+    pub fn taken_away(&self, id: &str) -> bool {
+        self.taken_away.contains(id)
+    }
+
+    fn offer_undo(&mut self, offer: Offer, cx: &mut Context<Self>) {
+        let undo = match offer.undo {
+            Undo::Thread { id, pinned, .. } => Undo::Thread {
+                id,
+                pinned,
+                reopen: offer.was_open.then(|| self.selected.clone()),
+            },
+            Undo::Project { id, .. } => Undo::Project {
+                id,
+                reopen: self.selected.clone(),
+            },
+            other => other,
+        };
+        self.toast(
+            undo_toast(offer.title, offer.description),
+            Some(ToastLink::Undo(undo)),
+            cx,
+        );
+    }
+
+    /// Undo of an archive: the thread comes back, and is shown again when it was on screen and
+    /// the user has gone nowhere since (`reopen`).
+    pub fn restore_thread(
+        &mut self,
+        id: &str,
+        pinned: bool,
+        reopen: Option<Selection>,
+        cx: &mut Context<Self>,
+    ) {
+        if reopen.is_some_and(|shown| shown == self.selected) {
+            self.open_when_listed = Some(id.to_string());
+        }
+        self.apply(
+            Op::Restore {
+                id: id.to_string(),
+                pinned,
+            },
+            cx,
+        );
     }
 
     /// Edits the list shows and the backend has not answered yet.
@@ -1234,6 +1411,8 @@ fn failure_title(op: &Op) -> &'static str {
         Op::AddProject { .. } => "Could not add the project",
         Op::RenameProject { .. } => "Could not rename the project",
         Op::RemoveProject { .. } => "Could not remove the project",
+        Op::Restore { .. } => "Could not bring the thread back",
+        Op::RestoreProject { .. } => "Could not bring the project back",
         Op::NewProject { .. } => "Could not make the project",
         Op::EditProject { .. } => "Could not change the project",
     }

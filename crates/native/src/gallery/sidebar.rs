@@ -192,7 +192,11 @@ pub static EMPTY_STATES: Story = Story {
             .w(px(560.))
             .h(px(380.))
             .flex()
-            .child(empty::no_active_thread())
+            .child(empty::no_active_thread(
+                empty::recent_threads(&fixture::snapshot(), fixture::NOW_MS),
+                |_, _, _| {},
+                |_, _| {},
+            ))
             .probe()
             .into_any_element(),
         _ => {
@@ -252,16 +256,15 @@ pub static SIDEBAR_WAITING: Story = Story {
 
 // --- removing a project (CP11.8) ------------------------------------------------------------
 
-const REMOVE_STATES: [State; 4] = [
+const REMOVE_STATES: [State; 3] = [
     at_rest("menu-automatic"),
     at_rest("menu-project"),
-    at_rest("question"),
     at_rest("stop-first"),
 ];
 
 /// CP11.8: the menu of an automatic project (the user's, less "Edit project…", plus "Change
-/// icon…") beside a user project's, the question Remove asks (an automatic project's), and the
-/// card a project with a running thread gets instead.
+/// icon…") beside a user project's, and the card a project with a running thread gets. Remove
+/// itself asks nothing: its toast offers "Undo" (CP12.13).
 pub static SIDEBAR_REMOVE: Story = Story {
     name: "sidebar-remove",
     title: "Sidebar: removing a project",
@@ -321,16 +324,11 @@ fn remove_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
             .into_any_element();
     }
     let sidebar = cx.new(|cx| {
-        let sidebar = Sidebar::new(model, Prefs::default(), cx);
-        if name == "question" {
-            sidebar.with_remove_question(AUTO, cx)
-        } else {
-            sidebar.with_stop_first(
-                "prj_athena",
-                "\"Fix the sidebar width\" is running. Stop it, then remove the project.",
-                cx,
-            )
-        }
+        Sidebar::new(model, Prefs::default(), cx).with_stop_first(
+            "prj_athena",
+            "\"Fix the sidebar width\" is running. Stop it, then remove the project.",
+            cx,
+        )
     });
     frame.child(sidebar).probe().into_any_element()
 }
@@ -390,7 +388,7 @@ const DIALOG_STATES: [State; 4] = [
 ];
 
 /// CP8.3's project dialog: new (empty), new with a glyph and two folders, editing a project
-/// (its folders, "Remove project…"), and the sentence an empty name gets.
+/// (its folders, "Remove project"), and the sentence an empty name gets.
 pub static PROJECT_DIALOG: Story = Story {
     name: "project-dialog",
     title: "Project dialog",

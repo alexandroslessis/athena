@@ -2138,3 +2138,193 @@ output that wraps, a short block beside a long one, the label beside a long step
 passed; `cargo build --workspace --locked` ok. The 31 images of the list above were accepted (`thread`,
 `thread-live`, `thread-delta` and `thread-readable` looked at again after the fixes, the others on the visual check's
 word); `scripts/native/check.ps1` is green after it.
+
+## CP12.13 — Beyond t3code: find your way, undo a slip
+
+Model: Sonnet 5.6, effort high (subagent)
+
+### What changed
+
+1. **The next thread that needs you** (`sidebar/data.rs` `next_needing`): `F8`, the palette's **Go to next thread
+   that needs you** and a "2 need you" button at the sidebar's top. Waiting for an answer first, then failed, then
+   finished; oldest first in each; after the open one, round again. A thread that still waits is therefore come back
+   to after a failed one has been looked at.
+2. **In threads** (`Core::search_threads` in `crates/core/src/find.rs`, `palette.rs`): from two letters on, 200 ms after
+   the last key, off the interface's thread. Words are matched as word beginnings through the store's index (no schema
+   change; `SearchHit` gained `seq`), one message a thread, 20 threads, archived ones out. A pick opens the thread and
+   its find bar on that message, loading older pages when needed.
+3. **Context ring** (`thread/composer/view.rs`): from 70% of the window, warning colour from 90%, its numbers in the
+   tooltip. A click opens a small panel with **Compact now**, not a compaction at once; while a reply runs it says
+   "After this reply" and is off. The details card's tooltip no longer reads "Context: Context".
+4. **Undo** (`model/mod.rs`): archiving a thread or a skill, removing a project and taking a message out of the queue
+   happen at once; the toast has **Undo** for 8 seconds. The receipts live in memory, nothing is deferred:
+   - thread: `Core::unarchive` (pin back, also when it ran again meanwhile and is listed already); its tab and draft.
+   - project: `Core::remove_project` returns a `RemovedProject`; `restore_project` puts back the row under its old id
+     (`Store::restore_project`), folders, icon, members, archived threads and pins, and keeps what was done since.
+   - queued message: `Core::discard_queued` / `restore_queued` (runtime `requeue`): back between the neighbours it had,
+     with its attachments; its Steer goes off when another turn runs now than ran then, so it is not injected into it.
+   - skill: the archive folder it went to is named in the receipt and brought back from there.
+   What is open again is opened only when the user has not gone elsewhere. Delete still asks. A refused removal (work
+   running) says so as before; the question "Remove …?" is gone.
+5. **Usage by day** (`settings/usage/mod.rs` `day_chart`, `settings/render.rs`): 30 bars, today last, days without
+   calls in their place, **Cost** / **Tokens** (cost when the month cost anything), numbers on hover, the table under it.
+   `UsageReport` has `today`.
+6. **File tree** (`panel/backend.rs` `tree_changes`): the working tree against `HEAD`, untracked included, the diff's
+   letter and colour on a file and a dot on the folders above; read with the listings, never on the interface's thread.
+7. **Start page** (`sidebar/empty.rs`): **New thread** and the five newest threads.
+
+Docs: `docs/user/` (shortcuts, projects and threads, getting started, providers and models, skills, settings, panes),
+`FEATURES.md`, `GAPS.md` (3.34). The athena skill names nothing that changed. No new module.
+
+### Tests
+
+All with `CARGO_TARGET_DIR=target/claude`.
+
+- `scripts/native/check.ps1`: build and `cargo test -p athena` pass (1509 passed, 6 ignored), `check-names` and
+  `check-docs` ok; the only failure is the snapshot test, with the 24 differences below.
+- `cargo test -p athena_core`: 491 passed, 2 ignored. `athena_runtime` (306, and `turns` 387), `athena_store` (39),
+  `athena_tools` (539), `athena_memory`, `athena_prompts`, `athena_llm`, `athena_agent` and `athena-acp` (94 and 68)
+  all passed.
+- `cargo build --workspace --locked` ok.
+
+New tests: the thread search across threads; a removal undone whole (icon, pins, later moves, automatic projects);
+an archive undone with its pin, after a restart too; queued prompts discarded and restored in either order, and after
+the thread went on; `F8`'s order; the tabs back at their places; the Undo toast (second action, user gone elsewhere,
+eight seconds, old drafts kept); project and skill undo; the start page at three sizes; "In threads" and its pick;
+the context ring and "Compact now"; the usage chart (numbers and layout); the tree's marks (layout, and on a real
+repository, also from a subfolder). Two of them found faults that are fixed: two queued prompts restored in the wrong
+order, and several tabs dropped at once coming back shifted.
+
+Stories: toast `undo`, palette `in-threads` and `needs-you`, composer-menus `context-ring` and `context-panel`, panel-files `changes`;
+the `question` state of `sidebar-remove` is gone.
+
+### Snapshot differences (not accepted)
+
+24 images. Each has `<name>.diff.png` and `<name>.actual.png` in
+`C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\`. Not looked at by the implementer.
+
+| Story | Images | Expected |
+|---|---|---|
+| `toast` | toast-t3-light, toast-t3-dark | one more state, `undo` |
+| `palette` | palette-t3-light, palette-t3-dark | one more state, `in-threads`; the new command in the list |
+| `app-frame` | app-frame-t3-light, app-frame-t3-dark, app-frame-delta | no thread open: the start page |
+| `sidebar` | sidebar-t3-light, sidebar-t3-dark, sidebar-delta | the "need you" button where a thread does |
+| `sidebar-more` | sidebar-more-t3-light, sidebar-more-t3-dark | the same button |
+| `sidebar-waiting` | sidebar-waiting-t3-light, sidebar-waiting-t3-dark | the same button |
+| `sidebar-remove` | sidebar-remove-t3-light, sidebar-remove-t3-dark | the `question` state is gone |
+| `empty-states` | empty-states-t3-light, empty-states-t3-dark | the start page |
+| `composer-menus` | composer-menus-t3-light, composer-menus-t3-dark | two more states, the ring and its panel |
+| `panel-files` | panel-files-t3-light, panel-files-t3-dark | one more state, `changes` |
+| `usage` | usage-t3-light, usage-t3-dark | the chart over the per-day table |
+
+### For the reviewer
+
+- **Undo after a restart:** there is none to press (toasts and receipts are in memory), and nothing is left half
+  done: an archived thread or skill is in Settings; a removed project's threads are in the archive and come back under
+  No project. A removed project's icon, colour and closed state do not come back after a restart.
+- **After a second action:** every toast holds its own item. Only three toasts are on screen; an older Undo can
+  expire behind them.
+- **When the thread began to run:** `unarchive` sets the pin even if the thread is back already; `restore_project`
+  unarchives and pins the same way; a restored queued message does not steer into a newer turn and starts nothing by
+  itself when the queue waits.
+- **Judged, please check:** removing a project no longer asks, also one with many threads (the plan's words); the ring
+  opens a panel first; `F8` returns to a waiting thread before going on to the next finished one.
+- The order of a thread's queue, discarded prompts included, is remembered in `Core` (`queue_order`), so two
+  restores in either order land right.
+- A tab comes back after the nearest tab that stood before it.
+- The removal's receipt is kept by project id in `CoreBackend` until Undo takes it or the app closes.
+- `prune_drafts` keeps drafts of what was archived or removed in this run, however old.
+- The toast stack now occludes what is under it, so a click on a toast over the settings backdrop does not close the
+  modal.
+
+### Checklist for the user
+
+1. Let a thread finish while you are in another one. The sidebar's top says "1 needs you". Press `F8`.
+2. Press `Ctrl+K` and type a word you remember saying. Under **In threads**, pick a line: the thread opens there.
+3. In a long thread, a ring stands left of the model's name. Hover it, click it, **Compact now**.
+4. Archive a thread and press **Undo**. Remove a project (right-click its header) and press **Undo**.
+5. While a reply runs, queue a message, **Remove from queue**, then **Undo**.
+6. **Settings ▸ Usage:** bars for the last 30 days; switch **Cost** / **Tokens**; point at a bar.
+7. Change a file in a project, open **Files** (`Alt+1`): the file has a letter, its folder a dot.
+8. Archive the thread you are in: the middle shows **New thread** and your five newest threads.
+
+### Visual check (Sonnet 5.6)
+
+- `toast-t3-light`: expected — new seventh state "Thread archived" with **Undo**, far right; nothing cut.
+- `toast-t3-dark`: expected — same, readable in dark.
+- `palette-t3-light`: unexpected — `in-threads` (4th panel) is as planned, but the 3rd panel (`zzzz`) now reads "Searching..." where the baseline read "No matches"; the no-matches state is no longer shown. "Go to next thread that needs you" is in no visible list.
+- `palette-t3-dark`: unexpected — same "Searching..." in the 3rd panel; the new command is not visible.
+- `app-frame-t3-light`: expected — start page (New thread, five recent threads) centred; with the panel open one title is cut to "Quick question abo...".
+- `app-frame-t3-dark`: expected — same, dark.
+- `app-frame-delta`: expected — same, delta colours.
+- `sidebar-t3-light`: expected — "3 need you" / "1 needs you" top right, aligned with the sidebar toggle, only in states with such threads.
+- `sidebar-t3-dark`: expected — same.
+- `sidebar-delta`: expected — same.
+- `sidebar-more-t3-light`: expected — "1 needs you" in the first state only.
+- `sidebar-more-t3-dark`: expected — same.
+- `sidebar-waiting-t3-light`: expected — "2 need you" and "1 needs you", top right.
+- `sidebar-waiting-t3-dark`: expected — same.
+- `sidebar-remove-t3-light`: expected — the question state is gone, the refusal dialog remains. Remark: the menus still say "Remove project..." although no question follows now.
+- `sidebar-remove-t3-dark`: expected — same, same remark.
+- `empty-states-t3-light`: expected — start page in the middle panel, evenly spaced.
+- `empty-states-t3-dark`: expected — same.
+- `composer-menus-t3-light`: expected — ring left of the model name (1st state); at 94% warning colour with the panel above it (2nd state), covering the end of the placeholder.
+- `composer-menus-t3-dark`: expected — same, dark.
+- `panel-files-t3-light`: expected — new `changes` state (2nd panel): A/M letters at the right, dots on the folders above.
+- `panel-files-t3-dark`: expected — same, readable in dark.
+- `usage-t3-light`: expected — bar chart with **Cost** / **Tokens** above the per-day table; the toggle wraps under "Bars show" at the narrow size.
+- `usage-t3-dark`: expected — same.
+
+### Review (Opus 5.6)
+
+Main had not moved. Found (`/code-review high` and reading) and fixed:
+
+1. **Compact now replaced what was being edited:** pressed while a queued message was edited, it ended the edit as if
+   it had been sent. It touches nothing in the input now (`composer/model.rs`, `compact`).
+2. **A skill's Undo could bring back an older skill** of the same name from the archive. The receipt names the archive
+   folder (`curator::restore_archived_as`, `skills::undo_archive`).
+3. **A restored queued message could go into another turn:** "a turn ran both times" passed for the same turn. The
+   actor compares the run's number, in the actor itself (`Command::Requeue`).
+4. **A restored queued message's row had lost its pictures and files** (they were sent, not shown). The thread keeps
+   them (`thread/model.rs`, `withdraw_prompt`, `expect_queued`).
+5. **A failed project removal could leave threads archived without a receipt:** all it reads is read first.
+6. **The search in threads:** one unreadable thread emptied the answer; archived threads and one long thread used up
+   the 400 rows read from the index; a pasted page made a query of thousands of words (16 are taken); a NUL was an
+   SQL error.
+7. **The palette:** Enter opened a line found for older text; the chosen row could be out of sight when the answer
+   came; "No matches" went back to "Searching..." and, without a backend, never came.
+8. **The context panel** stayed open, unseen, when the ring went, and came back with it.
+9. **Usage bars:** a small or free day looked like a day without calls; the bars started on cost when all was free.
+10. **File marks:** an older read could replace a newer one, and a new, copied or renamed file had none until the next
+    listing.
+11. "Remove project" has no ellipsis, as no question follows (menus, dialog, user guide).
+
+**The visual check's points.** `zzzz` shows "No matches" again: the story had no answer to its search; the app gets
+there after an empty one (tested). A new palette state, `needs-you`, shows the new command.
+
+**Undo, traced.** Each acts at once and defers nothing, so a toast that runs out or an app that closes loses nothing:
+threads and skills are in their archives. A second action has its own toast and receipt. *Thread:* its pin, also when
+it ran again; deleted meanwhile, it says so. *Project:* row, folders, icon, members, archived threads and pins; what
+was moved elsewhere since stays there. *Queued message:* the whole request, attachments included (their files are
+never deleted by a removal); its place; after a restart it is gone, as its toast is, like any queued message removed
+before. Deleting still asks.
+
+**Judged and kept.**
+- The ring opens a panel, where the plan says "compact on a click": a compaction cannot be undone and is a model call,
+  and the panel says the numbers and why it is off during a reply. Better than the plan's words.
+- Removing a project does not ask, however many threads it has: all of it comes back.
+- `F8` returns to a thread that still waits before the finished ones: the plan's order.
+- Undo in memory only.
+
+**Left.** Removing the same automatic project twice within 8 seconds keeps the second receipt only (the first threads
+stay in the archive); a fourth toast hides the oldest; "cafe" finds "café" in the index but not the line, so it is not
+listed.
+
+New tests: one for each of 1 to 4 and 6 to 10 (5 and the overlapping reads of 10 were checked by reading only), in `queue_tests.rs`,
+`sessions/tests.rs`, `skills.rs`, `composer/tests.rs`, `workspace_tests.rs`, `usage/tests.rs` and `files_tests.rs`.
+
+**Results:** `cargo test -p athena` 1515 passed, 6 ignored; `athena_core` 494; `athena_store` 39; `athena_tools` 539;
+`athena_runtime` 306 and `turns` 387; `athena-acp` 94 and 68; `cargo build --workspace --locked` ok. 26 images were
+accepted: the 24 above and `project-dialog-t3-light`/`-dark` (the ellipsis). `palette`, `sidebar-remove`, `usage` and
+`project-dialog` were looked at again after the fixes, the others are on the visual check's word.
+`scripts/native/check.ps1` is green after it.

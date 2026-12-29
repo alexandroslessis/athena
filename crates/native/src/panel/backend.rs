@@ -29,6 +29,7 @@
 //! Paths in a patch are relative to the repository's root, not to the thread's folder (a thread
 //! may work in a subfolder); [`repo_root`] is what they are resolved against.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -80,6 +81,27 @@ impl Within {
     fn holds(&self, path: &str) -> bool {
         self.0.is_empty() || path.to_lowercase().starts_with(&self.0)
     }
+
+    /// `path` (below the repository's top) as the folder names it, when the folder holds it.
+    fn below(&self, path: &str) -> Option<String> {
+        self.holds(path)
+            .then(|| path.chars().skip(self.0.chars().count()).collect())
+    }
+}
+
+/// The changed files of the folder the Files tab shows, by their path in its tree (CP12.13):
+/// the working tree against `HEAD` with the untracked files, as the Diff tab's "Working tree".
+/// Nothing outside a repository. Blocks.
+pub fn tree_changes(core: &Core, at: &Place) -> Result<HashMap<String, Status>, String> {
+    let folder = root_said(core, at)?;
+    let within = Within::of(&folder);
+    let keep = |path: &str| within.holds(path);
+    let list = stats(&folder, "uncommitted", None, &keep, Revert::None)?;
+    Ok(list
+        .entries
+        .into_iter()
+        .filter_map(|entry| Some((within.below(&entry.path)?, entry.status)))
+        .collect())
 }
 
 /// What the turn is in `folder`, another of the project's than the agent's `own`. In the same

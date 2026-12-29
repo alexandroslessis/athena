@@ -590,11 +590,14 @@ impl FixtureAthena {
                         archived_at: None,
                     },
                 );
-                return Ok(Done::say(format!(
-                    "Archived '{name}'. It can be restored from the archive."
-                )));
+                return Ok(Done {
+                    archived_as: Some(name.clone()),
+                    ..Done::say(format!(
+                        "Archived '{name}'. It can be restored from the archive."
+                    ))
+                });
             }
-            Op::SkillRestore(name) => {
+            Op::SkillRestore(name) | Op::SkillUnarchive { name, .. } => {
                 self.skills.archived.retain(|a| a.name != *name);
                 self.skills.skills.push(skill(
                     name,

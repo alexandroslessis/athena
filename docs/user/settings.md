@@ -54,7 +54,7 @@ title stays in place while the page scrolls under it.
 | **Data** | The **Data folder** (**Open folder**, **Copy path**) and **Export all…** |
 | **About** | Version, build, licence, **Check for updates** ([Updating](getting-started.md#updating)), **Copy the notices** |
 | **Memory**, **Skills**, **Agents**, **Staging**, **Review results** | [Memory](memory.md), [Skills](skills.md), [Agents](skills.md#agents-from-other-folders) |
-| **Usage** | Tokens, cost and requests: per day, per model, by purpose, and each provider's daily quota |
+| **Usage** | Tokens, cost and requests: per day (the last 30 days as bars, of **Cost** or **Tokens**, with the table under them; point at a bar for its numbers), per model, by purpose, and each provider's daily quota |
 
 The **Usage** page also opens from the chart button beside the gear, at the top right of the window. A thread's own
 count is the **Requests** row of its details card ([Projects and threads](projects-and-threads.md)).

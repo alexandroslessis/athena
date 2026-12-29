@@ -103,7 +103,7 @@ impl ComposerView {
         let row = match self.menu? {
             Menu::ChildModel(_) => return Some(false),
             Menu::ChildEffort(row) => row,
-            Menu::Model | Menu::Mode | Menu::Agent => return None,
+            Menu::Model | Menu::Mode | Menu::Agent | Menu::Context => return None,
         };
         let rows = EFFORTS.len() + 1;
         match key {

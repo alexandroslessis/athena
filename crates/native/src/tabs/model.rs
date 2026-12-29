@@ -72,6 +72,13 @@ pub struct Tabs {
     /// The latest last.
     #[serde(skip)]
     closed: Vec<Closed>,
+    /// Tabs [`Self::retain`] dropped, each with the threads whose tabs stood before it, for an
+    /// "Undo" (CP12.13).
+    #[serde(skip)]
+    dropped: Vec<(Vec<String>, Tab)>,
+    /// The threads an "Undo" is bringing back: their tabs return when they are listed.
+    #[serde(skip)]
+    wanted: std::collections::HashSet<String>,
     #[serde(skip)]
     back: Vec<String>,
     #[serde(skip)]
@@ -489,10 +496,55 @@ impl Tabs {
 
     // --- the list changed ---------------------------------------------------------------------
 
+    /// The thread `id` is coming back ("Undo"): its tab returns to its place with it.
+    pub fn put_back(&mut self, id: &str) {
+        self.wanted.insert(id.to_string());
+    }
+
+    /// Puts back the dropped tabs that were asked for and whose threads are listed again.
+    fn take_back(&mut self, listed: &impl Fn(&str) -> bool) {
+        let mut at = self.dropped.len();
+        while at > 0 {
+            at -= 1;
+            let id = &self.dropped[at].1.id;
+            if !self.wanted.contains(id) || !listed(id) {
+                continue;
+            }
+            let (before, mut tab) = self.dropped.remove(at);
+            self.wanted.remove(&tab.id);
+            if self.has(&tab.id) {
+                continue;
+            }
+            // After the nearest tab that stood before it: others may have left with it.
+            let place = self
+                .open
+                .iter()
+                .rposition(|t| before.contains(&t.id))
+                .map_or(0, |found| found + 1);
+            // Pinned tabs stay first, and there is one preview tab.
+            let pinned = self.open.iter().filter(|t| t.pinned).count();
+            let place = if tab.pinned {
+                place.min(pinned)
+            } else {
+                place.max(pinned)
+            };
+            tab.preview &= !self.open.iter().any(|t| t.preview);
+            self.open.insert(place, tab);
+        }
+    }
+
     /// Drops the tabs of threads that are gone (archived, deleted elsewhere). Returns whether the
     /// active tab went.
     pub fn retain(&mut self, listed: impl Fn(&str) -> bool) -> bool {
+        self.take_back(&listed);
         let before = self.open.len();
+        for (place, tab) in self.open.iter().enumerate() {
+            if !listed(&tab.id) {
+                self.dropped.retain(|(_, held)| held.id != tab.id);
+                let ahead = self.open[..place].iter().map(|t| t.id.clone()).collect();
+                self.dropped.push((ahead, tab.clone()));
+            }
+        }
         self.open.retain(|t| listed(&t.id));
         if self.open.len() == before {
             return false;
@@ -817,5 +869,33 @@ mod tests {
         let tabs = kept(&["a", "b"]);
         assert_eq!(tabs.nth(1), Some("b"));
         assert_eq!(tabs.nth(5), None);
+    }
+
+    /// CP12.13: tabs that left with their threads return to their places on "Undo", the pinned
+    /// one first again, and only those asked for.
+    #[test]
+    fn an_undo_puts_the_dropped_tabs_back_where_they_were() {
+        let mut tabs = kept(&["a", "b", "c", "d"]);
+        tabs.set_pinned("a", true);
+        tabs.activate("d");
+        tabs.retain(|id| id != "a" && id != "c");
+        assert_eq!(ids(&tabs), ["b", "d"]);
+        tabs.put_back("c");
+        // Not listed yet: it waits.
+        tabs.retain(|id| id != "a" && id != "c");
+        assert_eq!(ids(&tabs), ["b", "d"]);
+        tabs.retain(|id| id != "a");
+        assert_eq!(ids(&tabs), ["b", "c", "d"]);
+        tabs.put_back("a");
+        tabs.retain(|_| true);
+        assert_eq!(ids(&tabs), ["a*", "b", "c", "d"]);
+        // A preview comes back as a kept tab when another preview stands.
+        tabs.show("p", false);
+        tabs.retain(|id| id != "p");
+        tabs.show("q", false);
+        tabs.put_back("p");
+        tabs.retain(|_| true);
+        assert_eq!(tabs.preview(), Some("q"));
+        assert!(ids(&tabs).contains(&"p".to_string()));
     }
 }

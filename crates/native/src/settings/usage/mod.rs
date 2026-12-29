@@ -1,9 +1,14 @@
 //! The Usage page of the settings screen (CP7.3): what the model calls and the request ledger
 //! recorded over the last 30 days ([`athena_core::usage::UsageReport`], read through
 //! [`super::api::SettingsApi::usage`]). A headline figure and the totals, each provider's daily
-//! request quota where it has a limit, then tables per day, per model and per purpose (main turn,
-//! review, curator, and the side jobs: titles, the approval judge, compression, delegated agents,
-//! `/btw`).
+//! request quota where it has a limit, the days as bars over a table of them (CP12.13), then
+//! tables per model and per purpose (main turn, review, curator, and the side jobs: titles, the
+//! approval judge, compression, delegated agents, `/btw`).
+//!
+//! **The bars** ([`day_chart`]) are one a day for the whole window, a day without calls in its
+//! place with no bar; cost or tokens by the user's choice (cost when any call cost something). A day
+//! whose calls have no price has a short grey bar under "Cost": unknown, not zero. One series,
+//! one hue; each day's figures are in its tooltip and in the table below.
 //!
 //! It plugs into CP7.1's framework as CP7.2's pages do: [`page`] makes the groups as data from the
 //! report ([`super::spec`]), [`Usage`] holds the read, and [`super::SettingsView::load_usage`] reads
@@ -20,10 +25,10 @@
 //! t3code: `apps/web/src/components/usage/UsagePage.tsx` (the headline figure, the totals grid,
 //! the breakdown tables with a bar under each name, the centred muted text for nothing and for a
 //! failure, the refresh button) and `packages/shared/src/usageFormat.ts` (compact token counts).
-//! Not taken: its daily chart (`UsageProviderChart.tsx`; the day table and its bars stand for it),
-//! the shares by token type (`UsageShareBar.tsx`), the period and metric toggles (the window is
-//! fixed at 30 days, `athena_core::usage::REPORT_DAYS`), the model dialog and price overrides.
-//! Gallery story: `usage`.
+//! The daily bars and the cost/tokens choice after `UsageProviderChart.tsx` (ours are one series:
+//! it stacks providers). Not taken: the shares by token type (`UsageShareBar.tsx`), the period
+//! toggle (the window is fixed at 30 days, `athena_core::usage::REPORT_DAYS`), the model dialog
+//! and price overrides. Gallery story: `usage`.
 
 #[cfg(test)]
 mod real_tests;
@@ -32,17 +37,40 @@ mod tests;
 
 use gpui_kit::{AppContext as _, Context};
 use athena_core::usage::{Bucket, QuotaRow, UsageReport, summarize};
+use athena_core::words::plural;
 use athena_runtime::ledger::{DayCounts, ProviderDays, Snapshot};
 use athena_store::UsageRow;
 
 use super::SettingsView;
-use super::spec::{Block, Cell, GroupSpec, RowSpec, Stat, Table, TableRow};
+use super::spec::{Block, Cell, Chart, ChartBar, GroupSpec, RowSpec, Stat, Table, TableRow};
 use crate::model::fixture::NOW_MS;
+
+/// What the daily bars measure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Metric {
+    Cost,
+    Tokens,
+}
+
+impl Metric {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Metric::Cost => "cost",
+            Metric::Tokens => "tokens",
+        }
+    }
+
+    pub(crate) fn from_key(key: &str) -> Self {
+        if key == "cost" { Metric::Cost } else { Metric::Tokens }
+    }
+}
 
 /// What the page holds: the report once it was read (or why it could not be).
 #[derive(Debug, Default)]
 pub struct Usage {
     report: Option<Result<UsageReport, String>>,
+    /// What the daily bars show (`None`: cost when any call cost something).
+    pub(crate) metric: Option<Metric>,
     /// The newest read asked for: an older answer is dropped.
     ask: u64,
 }
@@ -199,8 +227,12 @@ fn cost_cell(bucket: &Bucket) -> Cell {
 }
 
 /// The page's groups for a read report (none while it is read or when it failed: the renderer
-/// says so).
-pub fn page(report: Option<&Result<UsageReport, String>>, now_ms: i64) -> Vec<GroupSpec> {
+/// says so). `metric`: what the user chose the daily bars to show.
+pub fn page(
+    report: Option<&Result<UsageReport, String>>,
+    now_ms: i64,
+    metric: Option<Metric>,
+) -> Vec<GroupSpec> {
     let Some(Ok(report)) = report else {
         return Vec::new();
     };
@@ -219,7 +251,7 @@ pub fn page(report: Option<&Result<UsageReport, String>>, now_ms: i64) -> Vec<Gr
     vec![
         totals(title, report),
         quotas(report, now_ms),
-        per_day(report),
+        per_day(report, metric),
         per_model(report),
         per_purpose(report),
     ]
@@ -351,17 +383,108 @@ fn table_group(id: &str, title: &str, table: Table, note: &str) -> GroupSpec {
     GroupSpec::new(id, title, vec![row])
 }
 
-fn per_day(report: &UsageReport) -> GroupSpec {
+/// The window's days as bars, oldest first, a day without calls in its place.
+pub fn day_chart(report: &UsageReport, metric: Metric) -> Chart {
+    let today = chrono::NaiveDate::parse_from_str(&report.today, "%Y-%m-%d").ok();
+    let days: Vec<(String, Option<&Bucket>)> = today
+        .into_iter()
+        .flat_map(|today| {
+            (0..report.days.max(0) as u64)
+                .rev()
+                .filter_map(move |ago| today.checked_sub_days(chrono::Days::new(ago)))
+        })
+        .map(|date| {
+            let day = date.format("%Y-%m-%d").to_string();
+            let bucket = report.per_day.iter().find(|d| d.day == day).map(|d| &d.bucket);
+            (day_label(&day), bucket)
+        })
+        .collect();
+    let value = |bucket: &Bucket| match metric {
+        Metric::Cost => bucket.cost.unwrap_or(0.0),
+        Metric::Tokens => bucket.input_tokens.saturating_add(bucket.output_tokens) as f64,
+    };
+    let most = days
+        .iter()
+        .filter_map(|(_, bucket)| bucket.map(value))
+        .fold(0.0_f64, f64::max);
+    let shown = |value: f64| match metric {
+        Metric::Cost => money(value),
+        Metric::Tokens => format!("{} tokens", count(value.round() as u64)),
+    };
+    let bars = days
+        .iter()
+        .map(|(label, bucket)| {
+            let Some(bucket) = bucket else {
+                return ChartBar {
+                    tip: format!("{label}: no calls"),
+                    height: 0,
+                    unknown: false,
+                };
+            };
+            let calls = plural(bucket.calls, "call", "calls");
+            let unknown = metric == Metric::Cost && bucket.cost.is_none();
+            let figure = match metric {
+                Metric::Cost if unknown => "cost unknown".to_string(),
+                Metric::Cost if bucket.priced < bucket.calls => format!(
+                    "{} ({} of {} priced)",
+                    shown(value(bucket)),
+                    count(bucket.priced),
+                    count(bucket.calls)
+                ),
+                _ => shown(value(bucket)),
+            };
+            // A day with calls is never drawn as one without: beside a much larger day, or free.
+            let share = if most > 0.0 { value(bucket) / most } else { 0.0 };
+            let height = if unknown { 0 } else { ((share * 1000.0).round() as u16).max(1) };
+            ChartBar {
+                tip: format!("{label}: {figure}, {calls}"),
+                height,
+                unknown,
+            }
+        })
+        .collect();
+    let what = match metric {
+        Metric::Cost => "Cost",
+        Metric::Tokens => "Tokens",
+    };
+    Chart {
+        id: "days".to_string(),
+        name: format!("{what} by day over the last {} days", report.days),
+        top: if most > 0.0 {
+            shown(most)
+        } else {
+            String::new()
+        },
+        ends: [
+            days.first().map_or_else(String::new, |(label, _)| label.clone()),
+            "Today".to_string(),
+        ],
+        bars,
+    }
+}
+
+fn per_day(report: &UsageReport, metric: Option<Metric>) -> GroupSpec {
     let rows = report
         .per_day
         .iter()
         .map(|d| (day_label(&d.day), &d.bucket));
-    table_group(
-        "days",
-        "Per day",
-        bucket_table("days", "Day", rows),
-        "Days start at midnight in this computer's time zone; days without calls are left out.",
-    )
+    let metric = metric.unwrap_or(match report.totals.cost {
+        Some(cost) if cost > 0.0 => Metric::Cost,
+        _ => Metric::Tokens,
+    });
+    let chart = day_chart(report, metric);
+    let mut note = "Days start at midnight in this computer's time zone; the table leaves out \
+                    days without calls."
+        .to_string();
+    if chart.bars.iter().any(|bar| bar.unknown) {
+        note.push_str(" A short grey bar is a day whose calls have no price.");
+    }
+    let row = RowSpec::new("usage.metric", "Bars show")
+        .choice(&[("cost", "Cost"), ("tokens", "Tokens")], metric.key())
+        .block(Block::Chart(chart))
+        .block(Block::Table(bucket_table("days", "Day", rows)))
+        .block(Block::Note(note));
+    GroupSpec::new("days", "Per day", vec![row])
 }
 
 fn per_model(report: &UsageReport) -> GroupSpec {

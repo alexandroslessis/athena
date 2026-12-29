@@ -77,7 +77,12 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
+use std::collections::HashMap;
+
+use super::data::Status;
+use super::diff::{letter_box, status_color};
 use super::folders::{self, Choices, Folders, Place, same_folder};
+use gpui_kit::component::ActiveTheme as _;
 use super::tree::{Row, RowKind, Step, Tree};
 use super::viewer::{FileView, ViewEvent};
 use crate::design::{
@@ -255,6 +260,12 @@ pub struct FilesPanel {
     pending: usize,
     /// Listings asked for, for the tests.
     lists: Vec<String>,
+    /// The changed files by their path in the tree (CP12.13), and the folders that hold one,
+    /// each with the status all its changes share ([`Status::Modified`] when they differ).
+    changes: HashMap<String, Status>,
+    changed_dirs: HashMap<String, Status>,
+    /// The newest read of the changes: an older one's answer is dropped.
+    changes_read: u64,
     last: Option<std::time::Instant>,
     clip: Option<Clip>,
     edit: Option<Edit>,
@@ -297,6 +308,9 @@ impl FilesPanel {
             reveal: None,
             pending: 0,
             lists: Vec::new(),
+            changes: HashMap::new(),
+            changed_dirs: HashMap::new(),
+            changes_read: 0,
             last: None,
             clip: None,
             edit: None,
@@ -324,6 +338,72 @@ impl FilesPanel {
             self.tree.select(path);
         }
         cx.notify();
+    }
+
+    /// Gives the tree its changed files directly (stories).
+    pub fn seed_changes(&mut self, changes: &[(&str, Status)], cx: &mut Context<Self>) {
+        let changes = changes
+            .iter()
+            .map(|(path, status)| (path.to_string(), *status))
+            .collect();
+        self.set_changes(changes, cx);
+    }
+
+    fn set_changes(&mut self, changes: HashMap<String, Status>, cx: &mut Context<Self>) {
+        let mut dirs: HashMap<String, Status> = HashMap::new();
+        for (path, status) in &changes {
+            let mut path = path.as_str();
+            while let Some((dir, _)) = path.rsplit_once('/') {
+                dirs.entry(dir.to_string())
+                    .and_modify(|held| {
+                        if held != status {
+                            *held = Status::Modified;
+                        }
+                    })
+                    .or_insert(*status);
+                path = dir;
+            }
+        }
+        if changes != self.changes {
+            self.changes = changes;
+            self.changed_dirs = dirs;
+            cx.notify();
+        }
+    }
+
+    /// The mark of the file at `path`.
+    pub fn change_of(&self, path: &str) -> Option<Status> {
+        self.changes.get(path).copied()
+    }
+
+    /// The mark of the folder at `path`: something in it changed.
+    pub fn changed_dir(&self, path: &str) -> Option<Status> {
+        self.changed_dirs.get(path).copied()
+    }
+
+    /// How often the changes were asked for, for the tests.
+    pub fn change_reads(&self) -> u64 {
+        self.changes_read
+    }
+
+    /// Reads which files changed, off the interface's thread.
+    fn read_changes(&mut self, cx: &mut Context<Self>) {
+        let Some((at, backend)) = self.backend_call(cx) else {
+            return;
+        };
+        self.changes_read += 1;
+        let (generation, read) = (self.generation, self.changes_read);
+        cx.spawn(async move |this, cx| {
+            let changes = cx
+                .background_spawn(async move { backend.tree_changes(&at) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.generation == generation && this.changes_read == read {
+                    this.set_changes(changes, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// Shows the file view (stories).
@@ -388,6 +468,8 @@ impl FilesPanel {
         self.generation += 1;
         self.tree.clear();
         self.lists.clear();
+        self.changes.clear();
+        self.changed_dirs.clear();
         self.reveal = None;
         self.pending = 0;
         self.clip = None;
@@ -507,6 +589,7 @@ impl FilesPanel {
     pub fn show(&mut self, cx: &mut Context<Self>) {
         if self.visible && self.session.is_some() && self.tree.begin("") {
             self.list("".to_string(), cx);
+            self.read_changes(cx);
         }
     }
 
@@ -523,6 +606,7 @@ impl FilesPanel {
         for dir in self.tree.invalidate() {
             self.list(dir, cx);
         }
+        self.read_changes(cx);
     }
 
     /// [`Self::refresh`] when on screen and the last read is over two seconds old (the window
@@ -1252,6 +1336,7 @@ impl FilesPanel {
         for dir in dirs {
             self.list(dir, cx);
         }
+        self.read_changes(cx);
         self.scroll_to_reveal();
         cx.notify();
     }
@@ -1644,6 +1729,34 @@ impl FilesPanel {
                             .child(SharedString::from(super::fs::shown_name(&row.name)))
                             .probe()
                             .into_any_element(),
+                    })
+                    .children(match (is_dir, self.change_of(&row.path)) {
+                        // As the Diff tab marks a file: its letter in its colour.
+                        (false, Some(status)) => Some(letter_box(
+                            id2("file-change", ix),
+                            status,
+                            &palette,
+                            &cx.theme().mono_font_family.clone(),
+                        )),
+                        // A folder that holds a change: a dot.
+                        (true, _) => self.changed_dir(&row.path).map(|status| {
+                            div()
+                                .id(id2("file-change-dot", ix))
+                                .flex_shrink_0()
+                                .size(px(16.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .size(px(6.))
+                                        .rounded_full()
+                                        .bg(status_color(status, &palette)),
+                                )
+                                .probe()
+                                .into_any_element()
+                        }),
+                        _ => None,
                     })
                     .when(row.escapes, |d| {
                         d.child(

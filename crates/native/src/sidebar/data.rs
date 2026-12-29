@@ -179,6 +179,8 @@ impl Snapshot {
                 }
             }
             Op::Archive { id } | Op::Delete { id } => self.threads.retain(|t| t.id != *id),
+            // What comes back is read from the backend.
+            Op::Restore { .. } | Op::RestoreProject { .. } => {}
             Op::Move { id, project } => {
                 // Onto a project with a folder the thread moves into it; onto one without, it only
                 // joins it (it keeps its folder).
@@ -352,6 +354,15 @@ pub enum Op {
     RemoveProject {
         id: String,
     },
+    /// Undo of an archive (CP12.13), pinned again when `pinned`.
+    Restore {
+        id: String,
+        pinned: bool,
+    },
+    /// Undo of a project's removal (CP12.13): the backend holds what the removal took.
+    RestoreProject {
+        id: String,
+    },
 }
 
 /// The icon a choice shows before the core answers (a picture shows after the refresh).
@@ -425,6 +436,36 @@ impl RowStatus {
             RowStatus::Working | RowStatus::Waiting => false,
         }
     }
+}
+
+/// The thread "Go to the next thread that needs you" goes to (CP12.13): first those that wait
+/// for an answer, then those that failed, then those that finished, each group oldest first.
+/// After `open`, when it is one of them, else the first. `None` when there is nothing but `open`.
+pub fn next_needing(
+    threads: &[ThreadItem],
+    marks: &Marks<'_>,
+    open: Option<&str>,
+) -> Option<String> {
+    let mut wanted: Vec<(u8, i64, &str)> = threads
+        .iter()
+        .filter_map(|thread| {
+            let rank = match status_of(thread, marks)? {
+                RowStatus::Approval | RowStatus::Input => 0,
+                RowStatus::Failed => 1,
+                RowStatus::Unread => 2,
+                RowStatus::Working | RowStatus::Waiting => return None,
+            };
+            Some((rank, thread.updated_ms, thread.id.as_str()))
+        })
+        .collect();
+    wanted.sort_unstable();
+    let at = wanted.iter().position(|(_, _, id)| open == Some(*id));
+    let next = at.map_or(0, |at| (at + 1) % wanted.len().max(1));
+    wanted
+        .get(next)
+        .map(|(_, _, id)| *id)
+        .filter(|id| open != Some(*id))
+        .map(str::to_string)
 }
 
 /// How many threads need the user: the number on the taskbar icon (CP11.16, `crate::taskbar`).
@@ -829,6 +870,39 @@ mod tests {
             },
         );
         assert!(ids(&tree).contains(&"b".to_string()));
+    }
+
+    /// CP12.13: waiting ones first, then failed, then finished, oldest first, round again.
+    #[core::prelude::v1::test]
+    fn the_next_thread_that_needs_you_goes_by_rank_then_age() {
+        let (unread, failed) = (
+            HashSet::from(["new".to_string(), "old".to_string()]),
+            HashSet::from(["broke".to_string()]),
+        );
+        let marks = Marks {
+            unread: Some(&unread),
+            failed: Some(&failed),
+        };
+        let mut threads = vec![
+            thread("new", "n", "p1", 30),
+            thread("idle", "i", "p1", 1),
+            thread("broke", "b", "p1", 20),
+            thread("asks", "a", "p1", 40),
+            thread("old", "o", "p1", 10),
+            thread("busy", "w", "p1", 5),
+        ];
+        threads[3].waiting = true;
+        threads[5].working = true;
+        let next = |open| next_needing(&threads, &marks, open);
+        assert_eq!(next(None).as_deref(), Some("asks"));
+        assert_eq!(next(Some("idle")).as_deref(), Some("asks"));
+        assert_eq!(next(Some("asks")).as_deref(), Some("broke"));
+        assert_eq!(next(Some("broke")).as_deref(), Some("old"));
+        assert_eq!(next(Some("old")).as_deref(), Some("new"));
+        assert_eq!(next(Some("new")).as_deref(), Some("asks"));
+        // The only one is the open one: nowhere to go.
+        assert_eq!(next_needing(&threads[3..4], &marks, Some("asks")), None);
+        assert_eq!(next_needing(&threads[1..2], &marks, None), None);
     }
 
     #[core::prelude::v1::test]

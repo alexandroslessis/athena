@@ -91,7 +91,8 @@ A thread is one conversation with the agent, in one folder.
    stops the turn.
    A queued message waits above the message box, with **Steer**, **Send now**, **Edit** and
    **Remove from queue** under it. It shows two lines, then an ellipsis; click it to read all of it, and
-   click again to fold it.
+   click again to fold it. **Remove from queue** takes it out at once; **Undo** on the notice at the bottom right puts
+   it back.
    **Steer** on sends the message into the running turn at the agent's next step, without
    stopping it (off, the message waits for the turn to end), while **Send now** stops the turn
    and runs the message at once. Order is kept: only the first queued message can go in early.

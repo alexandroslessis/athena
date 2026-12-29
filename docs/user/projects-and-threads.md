@@ -16,18 +16,19 @@ folder is the **Primary** one: new threads start there (**Make primary** changes
 **Create**.
 
 **To change a project:** right-click its header (or use the gear on it) for **New thread**, **Copy
-path**, **Edit project…**, **Rename project**, **Colour** and **Remove project…**. Removing a folder
+path**, **Edit project…**, **Rename project**, **Colour** and **Remove project**. Removing a folder
 from a project never deletes anything on disk.
 
-**To remove a project:** **Remove project…** (or `Delete` with its header selected) asks first:
-“Remove “athena”? Its 12 threads are archived. Nothing on disk is touched.” **Remove** archives the
-project's threads and takes the project off the sidebar. No thread is deleted: they are in
-**Settings ▸ Archived threads**, and one you **Restore** comes back under **No project**, also when
-you have added the folder as a project again (**Move to project** puts it into one). A new thread
-started in the project's folder makes a group for that folder again.
+**To remove a project:** **Remove project** (or `Delete` with its header selected) archives the
+project's threads and takes the project off the sidebar at once. Nothing on disk is touched and no
+thread is deleted. A notice offers [**Undo**](#undo) for 8 seconds, which puts the project back with
+its icon, threads and pins. After that the threads are in **Settings ▸ Archived threads**, and one
+you **Restore** comes back under **No project**, also when you have added the folder as a project
+again (**Move to project** puts it into one). A new thread started in the project's folder makes a
+group for that folder again.
 
 - While one of the project's threads is running, or has a subagent or a background process still
-  running, the box names it instead and offers **OK** only: stop it (a process has **Stop** on
+  running, a box names it instead and offers **OK** only: stop it (a process has **Stop** on
   its card and in the line under the conversation, see
   [Commands in the background](#commands-in-the-background)), then remove the project.
 - If a thread cannot be archived, the message says which one, and the project and its threads stay as
@@ -46,7 +47,7 @@ Threads whose folder no project covers are grouped by repository automatically; 
 folder at all sit under **No project**. Such an automatic group has the same menu, with **Change
 icon…** in place of **Edit project…**: renaming it, or pressing **Save** in that dialog, makes it a
 project of yours with that folder (its threads, colour and open or closed state come along).
-**Remove project…** works on it as on any project.
+**Remove project** works on it as on any project.
 
 ## Threads
 
@@ -69,7 +70,9 @@ months from 30 days (`1mo`, `2mo`) and years from 12 months (`1y`); a month is c
 
 **What needs you:** a thread that finished, failed or waits for an answer while you were elsewhere
 is marked in the list, and the marked threads are counted in red on Athena's taskbar icon (**9+**
-above nine). A finished or failed thread keeps its mark until you open it, a waiting one until you
+above nine) and at the top of the sidebar (**2 need you**). Click that, or press `F8` (**Go to next
+thread that needs you**), to go to the next of them: first the threads that wait for an answer, then
+the failed ones, then the finished ones, the oldest first in each. A finished or failed thread keeps its mark until you open it, a waiting one until you
 answer; bringing the window to the front clears only the thread it shows. The thread in front of
 you is never counted. The marks do not outlast a restart. To hide the number: **Settings ▸ General ▸
 Show a count on the taskbar icon**. (If it never shows, look at Windows' own **Show badges on taskbar
@@ -80,13 +83,26 @@ apps**, in the taskbar's settings.)
 - **Rename** (also `F2`, or double-click the thread in the sidebar or the title above the
   conversation; with tabs on, a double click in the sidebar keeps the tab instead).
 - **Pin** / **Unpin**: keep it at the top of the sidebar.
-- **Archive**: take it out of the sidebar without deleting it. Archived threads are in **Settings ▸
-  Archived threads**, where **Restore** brings one back and **Delete** removes it for good.
+- **Archive**: take it out of the sidebar without deleting it; a notice offers [**Undo**](#undo).
+  Archived threads are in **Settings ▸ Archived threads**, where **Restore** brings one back and **Delete** removes it for good.
   **Archive idle threads** there archives threads you have not used for a number of days (pinned
   and running threads stay).
 - **Move to project**: put it in another project (dragging it onto the project works too).
 - **Copy thread ID**.
 - **Delete…**: removes the conversation for good, after a question. It cannot be undone.
+
+### Undo
+
+What can be brought back is done at once, without a question, and a notice at the bottom right says
+what happened, with **Undo** for 8 seconds: archiving a thread, removing a project, archiving a
+skill, and taking a queued message out of the queue. **Undo** puts the thread back with its pin and
+tab, the project with everything that was in it, the queued message at its place in the queue (it
+does not go into a turn that started meanwhile). The offer is only good while Athena runs; a thread
+or a skill can still be restored from **Settings** later. What cannot be brought back, such as
+deleting a thread, still asks first.
+
+**The start page.** With no thread open, the middle of the window has **New thread** and your five
+newest threads; click one to open it.
 
 **Threads as tabs.** With **Settings ▸ General ▸ Show threads as tabs** on (it is off at first),
 the threads you open stay as tabs in a bar above the conversation, as Zed keeps files:

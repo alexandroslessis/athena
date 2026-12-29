@@ -89,6 +89,11 @@ impl Archive {
         }
     }
 
+    /// The archived sessions.
+    pub fn ids(&self) -> Vec<String> {
+        self.state().sessions.keys().cloned().collect()
+    }
+
     pub fn is_archived(&self, id: &str) -> bool {
         self.state().sessions.contains_key(id)
     }

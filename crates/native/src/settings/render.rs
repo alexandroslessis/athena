@@ -28,7 +28,7 @@ use gpui_kit::{
 };
 
 use super::spec::{
-    Block, ButtonSpec, Control, FieldKind, FieldSpec, GroupSpec, Look, Opt, Press, RowSpec, RowState, Table,
+    Block, ButtonSpec, Chart, Control, FieldKind, FieldSpec, GroupSpec, Look, Opt, Press, RowSpec, RowState, Table,
     Tone,
 };
 use super::{
@@ -926,6 +926,10 @@ impl SettingsView {
                 .child(self.table(table, palette))
                 .probe()
                 .into_any_element(),
+            Block::Chart(chart) => frame
+                .child(self.chart(chart, palette))
+                .probe()
+                .into_any_element(),
             Block::Note(note) => frame
                 .text_size(text::XS.size())
                 .line_height(px(18.))
@@ -948,6 +952,87 @@ impl SettingsView {
     }
 
     /// A [`Table`]: the heading row, then a hairline above each row.
+    /// The daily bars (CP12.13): a column a day, its bar anchored to the baseline with a gap to
+    /// the next, the top of the scale named above, the first and last day below. The whole
+    /// column answers the pointer, with the day's figures.
+    fn chart(&self, chart: &Chart, palette: &Palette) -> AnyElement {
+        const HEIGHT: f32 = 96.;
+        let name = &chart.id;
+        let caption = |element: &str, text: String| {
+            div()
+                .id(id(format!("{element}:{name}")))
+                .text_size(text::XS.size())
+                .line_height(text::XS.line_height())
+                .text_color(palette.muted_foreground.hsla())
+                .child(text.clone())
+                .probe_text(text)
+        };
+        let bars = chart.bars.iter().enumerate().map(|(at, bar)| {
+            let tip: gpui_kit::SharedString = bar.tip.clone().into();
+            let (height, color) = if bar.unknown {
+                (4., palette.muted_foreground.with_alpha(128))
+            } else if bar.height == 0 {
+                (0., palette.primary)
+            } else {
+                // A day with calls is seen however small beside the largest.
+                ((f32::from(bar.height) * HEIGHT / 1000.).max(2.), palette.primary)
+            };
+            div()
+                .id(id(format!("day:{name}:{at}")))
+                .named(gpui_kit::Role::Label, bar.tip.clone())
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .items_end()
+                .justify_center()
+                .hover(|s| s.bg(palette.accent.hsla()))
+                .tip(move |window, cx| crate::design::tooltip::view(tip.clone(), None, window, cx))
+                .when(height > 0., |column| {
+                    column.child(
+                        div()
+                            .id(id(format!("bar:{name}:{at}")))
+                            .w_full()
+                            .max_w(px(24.))
+                            .h(px(height))
+                            .rounded_t(px(3.))
+                            .bg(color.hsla())
+                            .probe(),
+                    )
+                })
+                .probe()
+        });
+        div()
+            .id(id(format!("chart:{name}")))
+            .named(gpui_kit::Role::Group, chart.name.clone())
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(4.))
+            .py(px(4.))
+            .child(caption("chart-top", chart.top.clone()))
+            .child(
+                div()
+                    .id(id(format!("plot:{name}")))
+                    .flex()
+                    .gap(px(2.))
+                    .h(px(HEIGHT))
+                    .border_b_1()
+                    .border_color(palette.border.hsla())
+                    .children(bars)
+                    .probe(),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .child(caption("chart-first", chart.ends[0].clone()))
+                    .child(caption("chart-last", chart.ends[1].clone())),
+            )
+            .probe()
+            .into_any_element()
+    }
+
     fn table(&self, table: &Table, palette: &Palette) -> AnyElement {
         const GAP: f32 = 12.;
         let name = &table.id;

@@ -85,6 +85,15 @@ pub const GLYPHS: &[&str] = &[
     "layers",
 ];
 
+/// What a project's removal drops from `projects.json` and `project-icons/`
+/// ([`ProjectData::backup`]).
+#[derive(Debug, Clone)]
+pub struct ProjectBackup {
+    entry: Option<Value>,
+    members: Vec<String>,
+    picture: Option<(String, Vec<u8>)>,
+}
+
 /// A project's icon as stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectIcon {
@@ -359,6 +368,62 @@ impl ProjectData {
         });
         self.sweep_pictures(project, None);
         result
+    }
+
+    /// What [`Self::forget_project`] is about to drop: the project's entry, its members and its
+    /// picture's bytes.
+    pub fn backup(&self, project: &str) -> ProjectBackup {
+        let doc = self.doc();
+        let entry = doc
+            .get("projects")
+            .and_then(Value::as_object)
+            .and_then(|projects| projects.get(project))
+            .cloned();
+        let picture = entry
+            .as_ref()
+            .and_then(|e| e.get("icon")?.get("file")?.as_str())
+            .and_then(picture_file_name)
+            .and_then(|name| {
+                let bytes = std::fs::read(self.data_dir.join(ICON_DIR).join(name)).ok()?;
+                Some((name.to_string(), bytes))
+            });
+        let members = self
+            .members()
+            .into_iter()
+            .filter(|(_, pid)| pid == project)
+            .map(|(sid, _)| sid)
+            .collect();
+        ProjectBackup {
+            entry,
+            members,
+            picture,
+        }
+    }
+
+    /// Puts back what [`Self::backup`] held. A thread that has been given to another project
+    /// since stays there.
+    pub fn restore(&self, project: &str, backup: &ProjectBackup) -> Result<()> {
+        if let Some((name, bytes)) = &backup.picture {
+            let folder = self.data_dir.join(ICON_DIR);
+            std::fs::create_dir_all(&folder)?;
+            write_atomic(&folder.join(name), bytes)?;
+        }
+        if backup.entry.is_none() && backup.members.is_empty() {
+            return Ok(());
+        }
+        self.change(|doc| {
+            if let Some(entry) = &backup.entry {
+                object_at(doc, "projects").insert(project.to_string(), entry.clone());
+            }
+            if !backup.members.is_empty() {
+                let sessions = object_at(doc, "sessions");
+                for session in &backup.members {
+                    sessions
+                        .entry(session.clone())
+                        .or_insert_with(|| json!(project));
+                }
+            }
+        })
     }
 
     /// Drops a deleted session's membership.

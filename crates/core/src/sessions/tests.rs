@@ -561,3 +561,119 @@ async fn a_thread_stays_in_the_project_it_was_started_in() {
     assert!(!again.project_members().contains_key(&in_first.id));
     again.runtime().store().shutdown().unwrap();
 }
+
+/// CP12.13: the palette's search over every thread: the best message of each thread with the
+/// words, placed as the thread's own find places it; archived threads and short queries give
+/// nothing, and tool output is not searched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_said_is_found_across_threads() {
+    let f = fixture();
+    let said = |user: &str, reply: &str| {
+        vec![
+            Message::user()
+                .with_text("hello")
+                .with_generated_id_if_missing(),
+            Message::assistant()
+                .with_text("hi")
+                .with_generated_id_if_missing(),
+            Message::user()
+                .with_text(user)
+                .with_generated_id_if_missing(),
+            Message::assistant()
+                .with_text(reply)
+                .with_generated_id_if_missing(),
+        ]
+    };
+    let asked = new_session(&f, said("the parser drops quotes", "Looking."), None);
+    let answered = new_session(
+        &f,
+        said("why?", "Because the tokenizer\nskips every Parser error."),
+        None,
+    );
+    let other = new_session(&f, said("unrelated", "words"), None);
+
+    let found = f.core.search_threads("pars", 20).unwrap();
+    let ids: std::collections::HashSet<_> = found.iter().map(|m| m.session_id.clone()).collect();
+    assert_eq!(ids, [asked.clone(), answered.clone()].into());
+    assert!(!ids.contains(&other));
+    for hit in &found {
+        assert!(
+            hit.line[hit.line_range.clone()].eq_ignore_ascii_case("pars"),
+            "{hit:?}"
+        );
+        // The same place a find in the thread gives.
+        let find = f
+            .core
+            .find_in_thread(&hit.session_id, &hit.query, false)
+            .unwrap();
+        assert!(
+            find.hits
+                .iter()
+                .any(|h| h.turn_row == hit.turn_row && h.reply == hit.reply),
+            "{hit:?} {find:?}"
+        );
+    }
+    // Both words in one message, in either order.
+    let found = f.core.search_threads("quotes parser", 20).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].session_id, asked);
+    assert_eq!(f.core.search_threads("pars", 1).unwrap().len(), 1);
+    assert!(f.core.search_threads("p", 20).unwrap().is_empty());
+    assert!(f.core.search_threads("  ", 20).unwrap().is_empty());
+    assert!(f.core.search_threads("\"(*", 20).unwrap().is_empty());
+    f.core.set_archived(&asked, true).unwrap();
+    let found = f.core.search_threads("pars", 20).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].session_id, answered);
+}
+
+/// CP12.13: the search over every thread with what a user can paste or type: signs, quotes, other
+/// scripts, a page of text. Archived threads and one long thread do not crowd the others out, and
+/// one that cannot be read does not take the others' lines with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_search_over_every_thread_holds_up() {
+    let f = fixture();
+    let say = |texts: &[String]| -> Vec<Message> {
+        texts
+            .iter()
+            .map(|text| {
+                Message::user()
+                    .with_text(text)
+                    .with_generated_id_if_missing()
+            })
+            .collect()
+    };
+    let quiet = new_session(
+        &f,
+        say(&["a long line about many things, one of them the walrus and its -> arrow".into()]),
+        None,
+    );
+    let greek = new_session(&f, say(&["Η αναζήτηση βρίσκει λέξεις, 検索 too".into()]), None);
+    // More matching messages than one read of the index gives, all ranked above the quiet one.
+    let loud: Vec<String> = (0..450).map(|_| "walrus walrus".to_string()).collect();
+    let loud = new_session(&f, say(&loud), None);
+    let shelved: Vec<String> = (0..450).map(|_| "walrus".to_string()).collect();
+    let shelved = new_session(&f, say(&shelved), None);
+    f.core.set_archived(&shelved, true).unwrap();
+    let ids = |query: &str| -> std::collections::HashSet<String> {
+        let found = f.core.search_threads(query, 20).unwrap();
+        found.into_iter().map(|m| m.session_id).collect()
+    };
+    assert_eq!(ids("walrus"), [quiet.clone(), loud.clone()].into());
+    assert_eq!(ids("walrus ->"), ids("walrus"), "a sign is no word");
+    assert_eq!(ids("αναζ"), [greek.clone()].into());
+    assert_eq!(ids("検索"), [greek.clone()].into());
+    for odd in ["->", "\"", "NOT", "a OR", "NEAR(", "content:walrus", "walrus*", "\0\0", "*^:"] {
+        f.core.search_threads(odd, 20).unwrap_or_else(|e| panic!("{odd:?}: {e:#}"));
+    }
+    let page = "walrus, (many) \"words\" ".repeat(5_000);
+    f.core.search_threads(&page, 20).unwrap();
+    f.core.search_threads(&"x".repeat(200_000), 20).unwrap();
+
+    let db = rusqlite::Connection::open(f.core.data_dir().join("sessions.db")).unwrap();
+    let broken = db
+        .execute("UPDATE messages SET json = '{' WHERE session_id = ?1", [&loud])
+        .unwrap();
+    assert_eq!(broken, 450);
+    assert_eq!(ids("walrus"), [quiet].into());
+}

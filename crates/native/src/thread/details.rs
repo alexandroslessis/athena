@@ -896,7 +896,7 @@ pub fn context_ratio(used: usize, max: usize) -> f32 {
 /// The context row's tooltip: what the numbers are (the last request's prompt against the
 /// model's window, not a sum of the turn's requests), in a few words (v0.5.1).
 pub fn context_tooltip(used: usize, max: usize) -> String {
-    format!("Context: {} (last request)", context_label(used, max))
+    format!("{} (last request)", context_label(used, max))
 }
 
 /// The requests row's words: "100 requests", "1 request".

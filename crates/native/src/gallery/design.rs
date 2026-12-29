@@ -387,13 +387,15 @@ pub static TOOLTIP: Story = Story {
     },
 };
 
-const TOAST_STATES: [State; 6] = [
+const TOAST_STATES: [State; 7] = [
     at_rest("info"),
     at_rest("success"),
     at_rest("warning"),
     at_rest("error"),
     at_rest("loading"),
     at_rest("action"),
+    // CP12.13: what was taken, with its "Undo".
+    at_rest("undo"),
 ];
 
 /// The spec each toast state shows.
@@ -407,6 +409,7 @@ pub(super) fn toast_spec(state: &State) -> ToastSpec {
         "error" => ToastSpec::new(Kind::Error, "The turn failed")
             .description("Connection refused (127.0.0.1:11434)."),
         "loading" => ToastSpec::new(Kind::Loading, "Exporting threads"),
+        "undo" => crate::model::undo_toast("Thread archived", "Port the command palette"),
         _ => ToastSpec::new(Kind::Info, "A queued prompt could not start")
             .description("Another turn is running.")
             .action("Open thread"),

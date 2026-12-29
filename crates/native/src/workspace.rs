@@ -45,6 +45,8 @@ use gpui_kit::{
     WindowBounds, assets::IconName, div, point, prelude::FluentBuilder as _, px, size,
 };
 
+use athena_core::find::ThreadMatch;
+
 use crate::{
     design::{
         a11y::AccessibleExt as _,
@@ -58,9 +60,10 @@ use crate::{
     keymap::{self, *},
     notify::{self, Attention, Notifier, Policy},
     taskbar::Taskbar,
-    model::{AppModel, ModelEvent, Selection, ToastLink, fixture},
+    model::{AppModel, ModelEvent, Selection, ToastLink, Undo, fixture},
     palette::{self, Item, Kind, Mode, Palette, PaletteEvent},
-    settings::{Section, SettingsEvent, SettingsView, pages::Native},
+    settings::{Section, SettingsEvent, SettingsView, api::Op as SettingsOp, pages::Native},
+    thread::composer::data::QueueOp,
     panel::{
         RightPanel, RightPanelEvent,
         finder::{FileFinder, FinderEvent},
@@ -267,6 +270,8 @@ pub struct Workspace {
     palette_trap: FocusHandle,
     /// What had the focus when the palette opened.
     palette_return: Option<FocusHandle>,
+    /// The thread whose find bar is to be shown once its view is made ([`Self::open_said`]).
+    show_find: Option<String>,
     finder_trap: FocusHandle,
     palette_subscription: Option<Subscription>,
     /// What had the focus when the finder opened: closing gives it back.
@@ -449,6 +454,7 @@ impl Workspace {
             palette: None,
             palette_trap: cx.focus_handle(),
             palette_return: None,
+            show_find: None,
             first_run_checked: false,
             finder_trap: cx.focus_handle(),
             palette_subscription: None,
@@ -690,7 +696,7 @@ impl Workspace {
             .as_ref()
             .map(|v| v.read(cx).model().clone());
         if thread == current {
-            return;
+            return self.show_found(window, cx);
         }
         self.details_over = false;
         // A menu or a selection of the thread left behind is not this one's.
@@ -752,6 +758,7 @@ impl Workspace {
                 },
             )
         });
+        self.show_found(window, cx);
     }
 
     /// The open thread's header.
@@ -787,6 +794,11 @@ impl Workspace {
                     // A command of the app typed in the composer (`/new`, `/settings`): the same
                     // handler the palette and the shortcuts reach.
                     ComposerViewEvent::App(id) => this.run_command(id, window, cx),
+                    ComposerViewEvent::Discarded {
+                        session,
+                        admission_id,
+                        text,
+                    } => this.offer_queued(session, admission_id, text, cx),
                 }
             })
         });
@@ -930,9 +942,13 @@ impl Workspace {
             return;
         }
         let snapshot = model.snapshot();
-        let listed = |key: &str| match key.strip_prefix("new:") {
-            Some(project) => snapshot.project(project).is_some(),
-            None => snapshot.thread(key).is_some(),
+        // What "Undo" can still bring back keeps its draft however old it is.
+        let listed = |key: &str| {
+            model.taken_away(key.strip_prefix("new:").unwrap_or(key))
+                || match key.strip_prefix("new:") {
+                    Some(project) => snapshot.project(project).is_some(),
+                    None => snapshot.thread(key).is_some(),
+                }
         };
         if self
             .state
@@ -1188,7 +1204,13 @@ impl Workspace {
                 // one: a custom editor command checked off the UI thread, a failure's toast.
                 // Nothing else from it may act on the open screen (CP8.9 review).
                 let current = this.settings.as_ref().is_some_and(|v| v == emitter);
-                if current || matches!(event, SettingsEvent::Editor(_) | SettingsEvent::Notice(_)) {
+                let told = matches!(
+                    event,
+                    SettingsEvent::Editor(_)
+                        | SettingsEvent::Notice(_)
+                        | SettingsEvent::SkillArchived { .. }
+                );
+                if current || told {
                     this.on_settings_event(event, window, cx)
                 }
             },
@@ -1290,6 +1312,13 @@ impl Workspace {
             }
             SettingsEvent::Notice(spec) => {
                 self.push_toast(spec.clone(), cx);
+            }
+            SettingsEvent::SkillArchived { name, folder } => {
+                let undo = Undo::Skill {
+                    name: name.clone(),
+                    folder: folder.clone(),
+                };
+                self.offer_undo("Skill archived", name.clone(), undo, cx);
             }
             SettingsEvent::Notifications(on) => {
                 self.set_notifications(*on);
@@ -1395,6 +1424,7 @@ impl Workspace {
                 self.changed(cx);
             }
             SidebarEvent::KeepThread(id) => self.keep_tab(id, cx),
+            SidebarEvent::NextNeedsYou => self.next_needing_you(cx),
             SidebarEvent::ProjectAdopted { old, new } => {
                 let old = new_thread_key(old);
                 if let Some(draft) = self.state.drafts.typed(&old).cloned() {
@@ -1897,9 +1927,109 @@ impl Workspace {
             Some(ToastLink::Screen { screen, target }) => {
                 self.open_screen(&OpenScreen { screen, target }, window, cx)
             }
+            Some(ToastLink::Undo(undo)) => self.undo(undo, cx),
             None => {}
         }
         self.dismiss_toast(id, cx);
+    }
+
+    /// "Go to the next thread that needs you" (CP12.13).
+    fn next_needing_you(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.model.read(cx).next_needing() {
+            self.model.update(cx, |m, cx| m.open(&id, cx));
+        }
+    }
+
+    /// Offers "Undo" for a toast that is not the model's own.
+    fn offer_undo(&mut self, title: &str, description: String, undo: Undo, cx: &mut Context<Self>) {
+        let id = self.push_toast(crate::model::undo_toast(title, description), cx);
+        self.toast_links.insert(id, ToastLink::Undo(undo));
+    }
+
+    fn offer_queued(
+        &mut self,
+        session: &str,
+        admission_id: &str,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let undo = Undo::Queued {
+            session: session.to_string(),
+            admission_id: admission_id.to_string(),
+        };
+        let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or(text);
+        self.offer_undo("Removed from the queue", line.trim().to_string(), undo, cx);
+    }
+
+    /// "Undo" on a toast: brings back what it says was taken.
+    fn undo(&mut self, undo: Undo, cx: &mut Context<Self>) {
+        match undo {
+            Undo::Thread { id, pinned, reopen } => {
+                self.state.tabs.put_back(&id);
+                self.model
+                    .update(cx, |m, cx| m.restore_thread(&id, pinned, reopen, cx));
+            }
+            Undo::Project { id, reopen } => {
+                let threads = self
+                    .sidebar
+                    .update(cx, |s, cx| s.undo_remove_project(&id, reopen, cx));
+                for thread in threads {
+                    self.state.tabs.put_back(&thread);
+                }
+            }
+            Undo::Skill { name, folder } => self.restore_skill(name, folder, cx),
+            Undo::Queued {
+                session,
+                admission_id,
+            } => self.restore_queued(session, admission_id, cx),
+        }
+    }
+
+    fn restore_skill(&mut self, name: String, folder: String, cx: &mut Context<Self>) {
+        let api = self.model.read(cx).backend().and_then(|b| b.settings());
+        let Some(api) = api else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_spawn(async move { api.apply(&SettingsOp::SkillUnarchive { name, folder }) })
+                .await;
+            let _ = this.update(cx, |this, cx| match done {
+                Ok(_) => {
+                    if let Some(view) = this.settings.clone() {
+                        view.update(cx, |view, cx| view.reread_skills(cx));
+                    }
+                }
+                Err(why) => {
+                    let spec = ToastSpec::new(toast::Kind::Error, "Could not bring the skill back")
+                        .description(crate::settings::redact::shown(&why));
+                    this.push_toast(spec, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn restore_queued(&mut self, session: String, admission_id: String, cx: &mut Context<Self>) {
+        let Some(backend) = self.model.read(cx).backend() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let done = cx
+                .background_spawn(async move {
+                    backend.queue_op(&session, &QueueOp::Restore(admission_id))
+                })
+                .await;
+            if let Err(why) = done {
+                let _ = this.update(cx, |this, cx| {
+                    let spec =
+                        ToastSpec::new(toast::Kind::Error, "Could not bring the prompt back")
+                            .description(why);
+                    this.push_toast(spec, cx);
+                });
+            }
+        })
+        .detach();
     }
 
     /// The settings as t3code's large modal (`AppRouteModal.tsx`): a centred panel over a dimmed
@@ -1988,6 +2118,7 @@ impl Workspace {
                     .on_action(|_: &ShowChangesTab, _, _| {})
                     .on_action(|_: &ToggleDetails, _, _| {})
                     .on_action(|_: &ShowSubagents, _, _| {})
+                    .on_action(|_: &NextThatNeedsYou, _, _| {})
                     .on_action(|_: &OpenInEditor, _, _| {})
                     .on_action(|_: &FindInThread, _, _| {})
                     .named(gpui_kit::Role::Dialog, "Settings")
@@ -2128,6 +2259,71 @@ impl Workspace {
         items
     }
 
+    /// Searches what was said for the palette's `query` ("In threads", CP12.13), off the
+    /// interface's thread. The palette drops an answer for text that is no longer in it.
+    fn search_said(&mut self, query: String, cx: &mut Context<Self>) {
+        let Some(backend) = self.model.read(cx).backend() else {
+            if let Some(view) = self.palette.clone() {
+                view.update(cx, |palette, cx| palette.set_found(&query, Vec::new(), cx));
+            }
+            return;
+        };
+        let asked = query.clone();
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move {
+                    backend.search_threads(&asked, palette::SAID_LIMIT)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(view) = this.palette.clone() else {
+                    return;
+                };
+                let found = found.unwrap_or_else(|why| {
+                    tracing::warn!("searching the threads: {why}");
+                    Vec::new()
+                });
+                let snapshot = this.model.read(cx).snapshot();
+                let found = found
+                    .into_iter()
+                    .filter_map(|found| {
+                        let title = snapshot.thread(&found.session_id)?.display_title();
+                        Some((found, title.to_string()))
+                    })
+                    .collect();
+                view.update(cx, |palette, cx| palette.set_found(&query, found, cx));
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the thread of a line the palette found, at that place (the thread's find, on it).
+    fn open_said(&mut self, found: &ThreadMatch, window: &mut Window, cx: &mut Context<Self>) {
+        let id = found.session_id.clone();
+        self.model.update(cx, |m, cx| m.open(&id, cx));
+        let Some(thread) = self.model.read(cx).thread().cloned() else {
+            return;
+        };
+        if thread.read(cx).session() != id {
+            return;
+        }
+        thread.update(cx, |thread, cx| thread.find_at(found, cx));
+        self.show_find = Some(id);
+        self.show_found(window, cx);
+    }
+
+    /// Shows the find bar [`Self::open_said`] asked for, once the thread's view is the one.
+    fn show_found(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.thread_view.clone() else {
+            return;
+        };
+        let session = view.read(cx).model().read(cx).session().to_string();
+        if self.show_find.as_deref() == Some(session.as_str()) {
+            self.show_find = None;
+            view.update(cx, |view, cx| view.open_find(window, cx));
+        }
+    }
+
     /// Opens the palette in `mode`, or closes it when it is already open in that mode.
     pub fn open_palette(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() {
@@ -2146,6 +2342,14 @@ impl Workspace {
             window,
             |this, _, event: &PaletteEvent, window, cx| match event {
                 PaletteEvent::Dismiss => this.close_palette(window, cx),
+                PaletteEvent::Typed(query) => this.search_said(query.clone(), cx),
+                PaletteEvent::Open(found) => {
+                    let found = found.clone();
+                    this.palette_return = None;
+                    this.close_palette(window, cx);
+                    this.focus(window, cx);
+                    this.open_said(&found, window, cx);
+                }
                 PaletteEvent::Run(item) => {
                     let item = item.clone();
                     // What runs may take away what had the keyboard (another thread, a
@@ -2178,7 +2382,8 @@ impl Workspace {
     pub fn run_item(&mut self, item: &Item, window: &mut Window, cx: &mut Context<Self>) {
         match item.kind {
             Kind::Action => self.run_command(&item.id, window, cx),
-            Kind::Thread => {
+            // A line found in a thread opens it at its place (`PaletteEvent::Open`).
+            Kind::Thread | Kind::Said => {
                 self.model.update(cx, |m, cx| m.open(&item.id, cx));
             }
             // A project: a new thread in it (what t3code's palette does).
@@ -2209,6 +2414,7 @@ impl Workspace {
             "textSize.decrease" => self.step_text(-1, window, cx),
             "textSize.reset" => self.reset_text(window, cx),
             "thread.find" => self.find_in_thread(window, cx),
+            "thread.nextNeedsYou" => self.next_needing_you(cx),
             "tabs.next" if self.state.thread_tabs => self.walk_tabs(false, cx),
             "tabs.previous" if self.state.thread_tabs => self.walk_tabs(true, cx),
             "tabs.close" if self.state.thread_tabs => self.close_active_tab(cx),
@@ -2420,7 +2626,16 @@ impl Workspace {
                 )
                 .into_any_element()
             }
-            Selection::None => empty::no_active_thread().into_any_element(),
+            Selection::None => {
+                let model = self.model.clone();
+                let sidebar = self.sidebar.clone();
+                empty::no_active_thread(
+                    empty::recent_threads(snapshot, self.model.read(cx).now_ms()),
+                    move |id, _, cx| model.update(cx, |m, cx| m.open(id, cx)),
+                    move |_, cx| sidebar.update(cx, |s, cx| s.new_thread_here(cx)),
+                )
+                .into_any_element()
+            }
         };
         // A sent message open in its editor takes what is dropped; else the message box does.
         let edited = self
@@ -2661,6 +2876,9 @@ impl Render for Workspace {
             let this = cx.entity();
             div()
                 .id("toasts")
+                // A click on a toast is the toast's: not the backdrop's under it, which would
+                // close the settings modal.
+                .occlude()
                 .absolute()
                 .right(px(toast::INSET))
                 .bottom(px(toast::INSET))
@@ -2871,6 +3089,7 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &ToggleDetails, _, cx| this.toggle_details(cx)))
             .on_action(cx.listener(|this, _: &ShowSubagents, _, cx| this.show_subagents(cx)))
+            .on_action(cx.listener(|this, _: &NextThatNeedsYou, _, cx| this.next_needing_you(cx)))
             .on_action(cx.listener(|this, subagent: &OpenSubagent, _, cx| {
                 this.open_subagent(subagent, cx)
             }))

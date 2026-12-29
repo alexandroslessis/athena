@@ -36,6 +36,10 @@ A file-edit card in the conversation has **Open diff**, which opens this tab on 
 colours; pictures show as pictures. From a file you can **Copy contents**, **Copy path** or
 **Open in editor**; a file with uncommitted changes offers its diff.
 
+In a git repository the tree marks what is not committed as the **Diff** tab does: a new or changed
+file has its letter in its colour (**A** added, **M** modified, **R** renamed), and a folder that
+holds a change has a dot.
+
 **A project with more than one folder.** The **Files** tab then has an arrow beside it: it lists
 the project's folders, the primary one first and the one shown ticked (two folders of the same
 name show their paths). Pick one to see its tree. Everything in the tab is about the folder shown:

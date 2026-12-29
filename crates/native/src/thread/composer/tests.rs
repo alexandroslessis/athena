@@ -2004,3 +2004,129 @@ mod input;
 mod asking;
 
 mod skills;
+
+/// CP12.13: the ring shows from 70% of the window, with its panel's "Compact now".
+#[test]
+fn the_context_ring_shows_from_seventy_percent_and_compacts() {
+    let ringed = |used: usize| {
+        rig_with(
+            Target::Thread("t1".into()),
+            (800., 600.),
+            move |b: &FixtureBackend| {
+                b.set_controls("t1", controls(|c| c.context = Some((used, 200_000))))
+            },
+        )
+    };
+    assert!(ringed(139_000).layout().get("context-ring").is_err());
+    let mut rig = ringed(188_000);
+    let layout = rig.layout();
+    let mut check = layout.check();
+    check
+        .inside("context-ring", "composer")
+        .same_row("context-ring", "model-chip");
+    check.assert();
+    rig.click("context-ring");
+    let layout = rig.layout();
+    let mut check = layout.check();
+    check
+        .inside("context-panel-numbers", "context-panel")
+        .inside("compact-now", "context-panel");
+    check.assert();
+    rig.click("compact-now");
+    assert!(
+        rig.ops().iter().any(|op| matches!(
+            op,
+            ComposerOp::Compact { focus, .. } if focus.is_empty()
+        )),
+        "{:?}",
+        rig.ops()
+    );
+    assert!(rig.layout().get("context-panel").is_err(), "closed");
+}
+
+/// CP12.13: "Compact now" is no message: the edit of a queued prompt in the input stays, and so
+/// does the draft it put aside.
+#[test]
+fn compact_now_leaves_what_is_in_the_input() {
+    let mut rig = rig_with(
+        Target::Thread("t1".into()),
+        (800., 600.),
+        |b: &FixtureBackend| {
+            b.set_controls(
+                "t1",
+                controls(|c| {
+                    c.context = Some((188_000, 200_000));
+                    c.queue = vec![queued("q1", "first")];
+                }),
+            )
+        },
+    );
+    rig.set_text("my draft");
+    rig.click("queued-edit-0");
+    rig.set_text("first, edited");
+    rig.click("context-ring");
+    rig.click("compact-now");
+    assert!(rig.ops().iter().any(|op| matches!(op, ComposerOp::Compact { .. })));
+    assert_eq!(rig.text(), "first, edited");
+    assert_eq!(rig.read_model(|m| m.editing().map(str::to_string)).as_deref(), Some("q1"));
+    rig.click("queued-cancel-0");
+    assert_eq!(rig.text(), "my draft");
+}
+
+/// CP12.13: a turn compacted the thread with the ring's panel open: the panel goes with the ring
+/// and does not come back by itself.
+#[test]
+fn the_context_panel_closes_with_its_ring() {
+    let full = |used: usize| controls(|c| c.context = Some((used, 200_000)));
+    let mut rig = rig_with(
+        Target::Thread("t1".into()),
+        (800., 600.),
+        |b: &FixtureBackend| b.set_controls("t1", full(188_000)),
+    );
+    rig.click("context-ring");
+    assert_eq!(rig.open_menu(), Some(Menu::Context));
+    rig.backend.set_controls("t1", full(20_000));
+    rig.model(|m, cx| m.invalidate(cx));
+    assert_eq!(rig.open_menu(), None);
+    rig.type_text("typed on");
+    assert_eq!(rig.text(), "typed on", "the keyboard is in the input again");
+    rig.backend.set_controls("t1", full(188_000));
+    rig.model(|m, cx| m.invalidate(cx));
+    assert!(rig.present("context-ring") && !rig.present("context-panel"));
+}
+
+/// CP12.13: a queued prompt taken out and put back shows its row when its turn starts, with the
+/// files that went with it.
+#[test]
+fn a_prompt_put_back_in_the_queue_shows_its_row_with_its_files() {
+    let mut rig = running_rig(vec![queued("q1", "read this")]);
+    let thread = rig.thread.clone().unwrap();
+    let file = crate::thread::data::FileChip {
+        name: "notes.txt".into(),
+        size: Some(12),
+    };
+    rig.cx.update(|cx| {
+        thread.update(cx, |t, _| {
+            t.forget_prompt("q1");
+            t.expect_prompt_with("q1", "read this", Vec::new(), vec![file.clone()]);
+        })
+    });
+    rig.click("queued-remove-0");
+    assert_eq!(rig.expected(), 0);
+    let discarded = rig.events.borrow().iter().any(|e| {
+        matches!(e, ComposerViewEvent::Discarded { admission_id, text, .. }
+            if admission_id == "q1" && text == "read this")
+    });
+    assert!(discarded, "the frame is told, to offer Undo");
+    let restore = QueueOp::Restore("q1".into());
+    crate::model::Backend::queue_op(&*rig.backend, "t1", &restore).unwrap();
+    rig.model(|m, cx| m.invalidate(cx));
+    assert_eq!(rig.expected(), 1);
+    assert_eq!(rig.controls().queue[0].id, "q1");
+    rig.emit(started("q1"));
+    let shown = rig.read(|cx| match &thread.read(cx).rows().last().unwrap().kind {
+        RowKind::User { text, files, .. } => Some((text.to_string(), files.clone())),
+        _ => None,
+    });
+    assert_eq!(shown, Some(("read this".to_string(), vec![file])));
+}

@@ -194,12 +194,15 @@ pub struct ContextRow {
 pub struct Done {
     /// Something to tell ("Saved 3 threads."); empty when "Saved" says it all.
     pub message: String,
+    /// The folder an archived skill has in the archive ([`Op::SkillUnarchive`]).
+    pub archived_as: Option<String>,
 }
 
 impl Done {
     pub fn say(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            archived_as: None,
         }
     }
 }
@@ -281,6 +284,9 @@ pub enum Op {
     SkillPinned { name: String, pinned: bool },
     SkillArchive(String),
     SkillRestore(String),
+    /// "Undo" of [`Op::SkillArchive`] (CP12.13): the skill comes back from the folder it was put
+    /// in ([`Done::archived_as`]).
+    SkillUnarchive { name: String, folder: String },
     SkillCreate {
         name: String,
         category: String,

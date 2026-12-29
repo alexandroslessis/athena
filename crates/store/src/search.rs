@@ -53,6 +53,8 @@ pub struct SearchHit {
     pub session_id: String,
     pub role: String,
     pub snippet: String,
+    /// The message's place in its session's conversation ([`crate::Store::load_messages`]).
+    pub seq: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,7 +250,7 @@ impl crate::Store {
             };
             let sql = format!(
                 "SELECT r.id, r.session_id, r.role,
-                        snippet(search_fts, 0, '>>>', '<<<', '...', 40)
+                        snippet(search_fts, 0, '>>>', '<<<', '...', 40), r.seq
                  FROM search_fts JOIN search_rows r ON r.id = search_fts.rowid
                  JOIN sessions s ON s.id = r.session_id
                  WHERE search_fts MATCH ?
@@ -271,6 +273,7 @@ impl crate::Store {
                         session_id: row.get(1)?,
                         role: row.get(2)?,
                         snippet: row.get(3)?,
+                        seq: row.get::<_, i64>(4)? as usize,
                     })
                 })?
                 .collect()

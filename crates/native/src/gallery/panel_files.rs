@@ -31,7 +31,7 @@ use crate::{
     },
     panel::{
         RightPanel, Tab,
-        data::{DiffData, Revert, Scope},
+        data::{DiffData, Revert, Scope, Status},
         finder::{FileFinder, Indexing},
         fixture::FixtureDiffs,
         fixture_files::sample_project,
@@ -46,8 +46,10 @@ const fn at_rest(name: &'static str) -> State {
     }
 }
 
-const STATES: [State; 7] = [
+const STATES: [State; 8] = [
     at_rest("tree"),
+    // CP12.13: new and changed files with the diff's letter, their folders with a dot.
+    at_rest("changes"),
     at_rest("code"),
     at_rest("markdown"),
     at_rest("image"),
@@ -80,7 +82,19 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<RightPanel> {
         panel.show_tab(Tab::Files, cx);
         let files = panel.files().clone();
         files.update(cx, |f, cx| match name.as_str() {
-            "tree" => {
+            "tree" | "changes" => {
+                if name == "changes" {
+                    f.seed_changes(
+                        &[
+                            ("src/lib.rs", Status::Modified),
+                            ("src/main.rs", Status::Added),
+                            ("src/util/strings.rs", Status::Renamed),
+                            ("docs/guide/intro.md", Status::Added),
+                            ("README.md", Status::Modified),
+                        ],
+                        cx,
+                    );
+                }
                 let listing = |dir: &str| (dir.to_string(), project.list(dir, false).unwrap());
                 f.seed(
                     vec![listing(""), listing("src"), listing("docs"), listing("docs/guide")],

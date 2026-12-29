@@ -595,6 +595,7 @@ impl SettingsApi for FixtureSettings {
             | Op::SkillPinned { .. }
             | Op::SkillArchive(_)
             | Op::SkillRestore(_)
+            | Op::SkillUnarchive { .. }
             | Op::SkillCreate { .. }
             | Op::SkillEdit { .. }
             | Op::StagedApply { .. }

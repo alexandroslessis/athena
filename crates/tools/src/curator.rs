@@ -643,20 +643,25 @@ impl SkillStore {
     /// Moves a skill's folder into `.archive/`. Only curator-managed,
     /// unpinned skills of this folder.
     pub fn archive(&self, name: &str) -> Result<(), String> {
-        self.archive_skill(name, true)
+        self.archive_skill(name, true).map(|_| ())
     }
 
     /// [`Self::archive`] for the user's own delete (the Star map): any skill of this folder that
-    /// isn't pinned, curator-managed or not. Restorable.
-    pub fn archive_by_user(&self, name: &str) -> Result<(), String> {
+    /// isn't pinned, curator-managed or not. Restorable. Answers its folder's name in the
+    /// archive, which is not the skill's when an older one of that name is there
+    /// ([`Self::restore_archived_as`]).
+    pub fn archive_by_user(&self, name: &str) -> Result<String, String> {
         self.archive_skill(name, false)
     }
 
-    pub(crate) fn archive_skill(&self, name: &str, curator: bool) -> Result<(), String> {
-        let (skill, _) = self.move_to_archive(name, curator)?;
+    pub(crate) fn archive_skill(&self, name: &str, curator: bool) -> Result<String, String> {
+        let (skill, moved) = self.move_to_archive(name, curator)?;
         let who = if curator { "curator" } else { "user" };
         self.commit(&format!("{who}: archive {skill}"));
-        Ok(())
+        Ok(moved
+            .file_name()
+            .map(|folder| folder.to_string_lossy().into_owned())
+            .unwrap_or(skill))
     }
 
     /// [`Self::archive_skill`] without the history commit (a batch commits once, at its end, and
@@ -744,10 +749,16 @@ impl SkillStore {
     /// Moves an archived skill back: to where it was when that's
     /// free, else to the top of the skills folder.
     pub fn restore_archived(&self, name: &str) -> Result<(), String> {
+        self.restore_archived_as(name, name)
+    }
+
+    /// [`Self::restore_archived`] of the skill `name` from the archive's `folder`: the one that
+    /// was archived last, also beside an older one of the same name (CP12.13, "Undo").
+    pub fn restore_archived_as(&self, folder: &str, name: &str) -> Result<(), String> {
         let archived = self
             .archived()
             .into_iter()
-            .find(|a| a.name == name)
+            .find(|a| a.name == folder)
             .ok_or_else(|| format!("'{name}' is not in the archive."))?;
         if self.find_any(name).is_some() {
             return Err(format!(

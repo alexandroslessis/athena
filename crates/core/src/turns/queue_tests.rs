@@ -716,3 +716,92 @@ async fn a_steered_prompt_takes_its_image_with_it() {
 
 /// A 1 x 1 PNG.
 const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+/// CP12.13: a discarded prompt comes back at its place, whatever was discarded after it, and
+/// keeps its Steer switch while the same turn runs.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn discarded_prompts_come_back_at_their_places() {
+    let mut f = fixture(1).await;
+    f.submit(prompt("a")).await.unwrap();
+    let question = f.question().await;
+    for id in ["b", "c", "d"] {
+        f.queue_up(id).await;
+    }
+    assert!(f.steer("c", true));
+    let c = f
+        .core
+        .discard_queued(&f.session, "c", &*f.hooks)
+        .unwrap();
+    let b = f
+        .core
+        .discard_queued(&f.session, "b", &*f.hooks)
+        .unwrap();
+    assert!(f.core.discard_queued(&f.session, "b", &*f.hooks).is_none());
+    assert_eq!(f.queue(), [("d".into(), false)]);
+    // Undone in either order.
+    assert!(f.core.restore_queued(&f.session, &c, &*f.hooks));
+    assert_eq!(f.queue(), [("c".into(), true), ("d".into(), false)]);
+    assert!(f.core.restore_queued(&f.session, &b, &*f.hooks));
+    assert_eq!(
+        f.queue(),
+        [("b".into(), false), ("c".into(), true), ("d".into(), false)]
+    );
+    assert!(!f.core.restore_queued(&f.session, &b, &*f.hooks), "queued already");
+    f.core.answer_clarify(&question, "yes".into());
+    f.until(|e| matches!(e, CoreEvent::Idle { .. })).await;
+    assert_eq!(f.shown(), ["prompt a", "prompt b", "prompt c", "prompt d"]);
+}
+
+/// CP12.13: "Undo" after the thread went on. Restored after its turns ended, a prompt waits in
+/// the queue with "Send now"; restored into a turn that began meanwhile, it does not go into it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_restored_later_waits_instead_of_going_in() {
+    let mut f = fixture(1).await;
+    f.submit(prompt("a")).await.unwrap();
+    f.question().await;
+    f.queue_up("b").await;
+    f.queue_up("c").await;
+    assert!(f.steer("b", true));
+    f.core.stop(&f.session);
+    f.idle().await;
+    // Discarded while nothing ran.
+    let b = f
+        .core
+        .discard_queued(&f.session, "b", &*f.hooks)
+        .unwrap();
+    assert!(f.send_now("c").await);
+    f.idle().await;
+    assert!(f.core.restore_queued(&f.session, &b, &*f.hooks));
+    assert_eq!(f.queue(), [("b".into(), true)], "nothing runs: as it was");
+    assert_eq!(f.requests(), 2, "a restore starts nothing");
+    assert!(f.send_now("b").await);
+    f.idle().await;
+    assert_eq!(f.shown(), ["prompt a", "prompt c", "prompt b"]);
+    f.core.runtime().store().delete_session(&f.session).unwrap();
+    assert!(!f.core.restore_queued(&f.session, &b, &*f.hooks), "no thread");
+}
+
+/// CP12.13: a prompt discarded behind one turn and put back behind the next one does not go into
+/// that one, though a turn ran both times and its Steer was on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_put_back_does_not_go_into_another_turn() {
+    let mut f = fixture(2).await;
+    f.submit(prompt("a")).await.unwrap();
+    f.question().await;
+    f.queue_up("b").await;
+    assert!(f.steer("b", true));
+    let b = f
+        .core
+        .discard_queued(&f.session, "b", &*f.hooks)
+        .unwrap();
+    f.core.stop(&f.session);
+    f.idle().await;
+    f.submit(prompt("next")).await.unwrap();
+    let question = f.question().await;
+    assert!(f.core.restore_queued(&f.session, &b, &*f.hooks));
+    assert_eq!(f.queue(), [("b".into(), false)]);
+    f.core.answer_clarify(&question, "yes".into());
+    let events = f.idle().await;
+    assert!(delivered(&events).is_empty(), "{events:?}");
+    assert_eq!(started(&events), ["b"], "a turn of its own");
+}

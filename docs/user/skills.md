@@ -47,8 +47,8 @@ about it, and buttons:
 - **Edit**: change its `SKILL.md` and **Save**. The text is checked like the agent's own writes,
   with the same security scan.
 - **Pin** / **Unpin**: a pinned skill is left alone by the curator.
-- **Archive**: moves it to the skills archive, where the agent cannot load it; the **Archived**
-  list at the bottom of the page has **Restore**.
+- **Archive**: moves it to the skills archive, where the agent cannot load it; a notice offers
+  **Undo** for 8 seconds, and the **Archived** list at the bottom of the page has **Restore**.
 
 A skill that came with the app (**Built in**) can be pinned or switched off, not edited or
 archived here. One from a shared folder is marked with that folder and can only be switched off.

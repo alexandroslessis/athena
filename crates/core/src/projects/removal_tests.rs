@@ -629,3 +629,83 @@ async fn a_branch_is_not_switched_under_another_running_thread() {
     assert_eq!(head(&repo), "third");
     f.core.runtime().store().shutdown().unwrap();
 }
+
+/// CP12.13: "Undo" of a removal puts back the project under its old id with its icon, members,
+/// archived threads and pins, and keeps what the user changed since.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_removal_is_undone_whole() {
+    let f = fixture().await;
+    let folder = f.folder("mine", true);
+    let made = f
+        .core
+        .create_project("mine", vec![folder.display().to_string()], None)
+        .unwrap();
+    let picture = f.work.path().join("icon.png");
+    let png = image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 10, 10, 255]));
+    png.save(&picture).unwrap();
+    f.core
+        .set_project_icon(&made.id, crate::project_data::IconChoice::Picture(picture))
+        .unwrap();
+    let pin = f.thread(&folder, "pinned");
+    f.core.runtime().store().set_pinned(&pin, true).unwrap();
+    let plain = f.thread(&folder, "plain");
+    let moved = f.thread(&folder, "moved later");
+    let shelved = f.thread(&folder, "shelved");
+    f.core.set_archived(&shelved, true).unwrap();
+    let icons = f.core.project_icons();
+    let before = (groups(&f.core), f.core.projects(), f.core.project_members());
+
+    let removed = f.core.remove_project(&made.id).unwrap();
+    assert!(f.core.projects().is_empty());
+    f.core.restore_project(&removed).unwrap();
+
+    assert_eq!((groups(&f.core), f.core.projects(), f.core.project_members()), before);
+    assert_eq!(f.core.project_icons(), icons);
+    assert!(f.core.kept_out_sessions().is_empty());
+    assert!(pinned(&f.core, &pin) && !pinned(&f.core, &plain));
+    assert!(is_archived(&f.core, &shelved), "it was archived before");
+    // Twice does no harm.
+    f.core.restore_project(&removed).unwrap();
+    assert_eq!(f.core.projects().len(), 1);
+
+    // What the user did in between stays: a thread given to another project.
+    let removed = f.core.remove_project(&made.id).unwrap();
+    let other = f.core.create_project("Box", vec![], None).unwrap();
+    f.core.set_archived(&moved, false).unwrap();
+    f.core.set_session_project(&moved, Some(&other.id)).unwrap();
+    f.core.restore_project(&removed).unwrap();
+    assert_eq!(f.core.project_members().get(&moved), Some(&other.id));
+
+    // An automatic project has no row: its threads come back to it.
+    let auto = f.folder("auto", true);
+    let thread = f.thread(&auto, "in auto");
+    let removed = f
+        .core
+        .remove_project(&auto.display().to_string())
+        .unwrap();
+    f.core.restore_project(&removed).unwrap();
+    assert!(!is_archived(&f.core, &thread));
+    assert!(!f.core.kept_out_sessions().contains(&thread));
+    f.core.runtime().store().shutdown().unwrap();
+}
+
+/// CP12.13: "Undo" of an archive brings the pin back, also when the thread is back already (it
+/// ran again), and says a deleted thread is gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_archive_is_undone_with_its_pin() {
+    let mut f = fixture().await;
+    let folder = f.folder("mine", true);
+    let pin = f.thread(&folder, "pinned");
+    f.core.runtime().store().set_pinned(&pin, true).unwrap();
+    f.core.set_archived(&pin, true).unwrap();
+    f.restart();
+    assert!(f.core.unarchive(&pin, true).unwrap());
+    assert!(!is_archived(&f.core, &pin) && pinned(&f.core, &pin));
+    f.core.set_archived(&pin, true).unwrap();
+    f.core.reopened(&pin);
+    assert!(f.core.unarchive(&pin, true).unwrap());
+    assert!(pinned(&f.core, &pin));
+    f.core.runtime().store().delete_session(&pin).unwrap();
+    assert!(!f.core.unarchive(&pin, true).unwrap());
+    f.core.runtime().store().shutdown().unwrap();
+}

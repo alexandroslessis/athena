@@ -184,8 +184,10 @@ impl QueuedItem {
 /// A change to the queue.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QueueOp {
-    /// Take a prompt out.
+    /// Take a prompt out. The backend keeps it for [`QueueOp::Restore`].
     Remove(String),
+    /// Put a taken-out prompt back at its place ("Undo", CP12.13).
+    Restore(String),
     /// Stop the running turn and run it now ("Send now").
     SendNow(String),
     /// Turn its Steer switch on or off.

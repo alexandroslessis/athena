@@ -71,12 +71,16 @@ pub static TITLE_BAR: Story = Story {
     },
 };
 
-const PALETTE_STATES: [State; 5] = [
+const PALETTE_STATES: [State; 7] = [
     at_rest("empty"),
     at_rest("filtered"),
     at_rest("no-match"),
+    // CP12.13: what was said, under "In threads", the word in the line in bold.
+    at_rest("in-threads"),
     // CP12.10: a command found by another word; every action with its own sign.
     at_rest("other-word"),
+    // CP12.13: the way to the next thread that needs you, found by another word.
+    at_rest("needs-you"),
     at_rest("actions"),
 ];
 
@@ -96,15 +100,19 @@ fn palette_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement 
     let query = match state.name {
         "filtered" => "tog",
         "no-match" => "zzzz",
+        "in-threads" => "side",
         "other-word" => "dark",
+        "needs-you" => "waiting",
         _ => "",
     };
     let state_name = state.name;
     let entity = cx.new(|cx| {
         // A representative few of each kind: the whole list is taller than the story.
         let mut items = Vec::new();
+        // The way to the next thread that needs you is far down the list.
+        let actions = if state_name == "needs-you" { usize::MAX } else { 5 };
         for (kind, count) in [
-            (palette::Kind::Action, 5),
+            (palette::Kind::Action, actions),
             (palette::Kind::Thread, 2),
             (palette::Kind::Project, 1),
         ] {
@@ -127,6 +135,44 @@ fn palette_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement 
         let mut p = Palette::new(mode, items, window, cx);
         if !query.is_empty() {
             p.set_query(query, window, cx);
+        }
+        // The search has answered: nothing was said with it.
+        if state_name == "no-match" {
+            p.set_found(query, Vec::new(), cx);
+        }
+        if state_name == "in-threads" {
+            let said = |id: &str, line: &str, title: &str| {
+                let at = line.to_lowercase().find(query).unwrap_or(0);
+                (
+                    athena_core::find::ThreadMatch {
+                        session_id: id.into(),
+                        speaker: athena_core::transcript::Speaker::User,
+                        query: query.into(),
+                        turn_row: Some(1),
+                        reply: None,
+                        line: line.into(),
+                        line_range: at..at + query.len(),
+                    },
+                    title.to_string(),
+                )
+            };
+            p.set_found(
+                query,
+                vec![
+                    said(
+                        "t4",
+                        "Why does the sidebar get wider after a restart?",
+                        "Fix the sidebar width",
+                    ),
+                    said(
+                        "t5",
+                        "\u{2026}the list beside the conversation should keep the side it was on \
+                         when the window is narrow\u{2026}",
+                        "Port the command palette to the new list component",
+                    ),
+                ],
+                cx,
+            );
         }
         p
     });

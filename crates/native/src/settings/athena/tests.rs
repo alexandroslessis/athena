@@ -578,9 +578,9 @@ fn a_skill_is_pinned_archived_restored_edited_and_created() {
     rig.typed("edit.content", "---\nname: release-checklist\ndescription: New.\n---\n\n# New\n");
     rig.button("edit.actions", "save");
     assert!(rig.fixture().athena().contents["release-checklist"].contains("# New"));
+    // Archived at once: it can be brought back, so it is not asked about (CP12.13).
     rig.button(row, "archive");
-    assert_eq!(rig.question().as_deref(), Some("Archive the skill release-checklist?"));
-    rig.accept();
+    assert_eq!(rig.question(), None);
     assert!(rig.fixture().athena().skills.archived.iter().any(|a| a.name == "release-checklist"));
     assert!(rig.has("row:skill.missing"), "the open skill is gone");
     rig.button("skill.back", "back");

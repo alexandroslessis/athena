@@ -79,7 +79,7 @@ use crate::sidebar::data::{
 };
 use crate::panel::{
     backend as panel_backend,
-    data::{DiffData, DiffList, DiffRequest, Entry},
+    data::{DiffData, DiffList, DiffRequest, Entry, Scope, Status},
     folders::Place,
     fs::{Copied, FileRead, IndexSummary, Listing, Refused},
 };
@@ -165,6 +165,16 @@ pub trait Backend: Send + Sync + 'static {
         _case_sensitive: bool,
     ) -> Result<athena_core::find::Found, String> {
         Ok(athena_core::find::Found::default())
+    }
+    /// The threads in which something with the words of `query` was said, with the line found
+    /// (the command palette's "In threads", CP12.13, `Core::search_threads`). The store's index
+    /// and the found threads' messages: blocking.
+    fn search_threads(
+        &self,
+        _query: &str,
+        _limit: usize,
+    ) -> Result<Vec<athena_core::find::ThreadMatch>, String> {
+        Ok(Vec::new())
     }
     /// Sends a prompt in a thread (the dev-only input until Phase 5's composer). The turn's
     /// events arrive through [`Backend::events`].
@@ -634,6 +644,11 @@ pub trait Backend: Send + Sync + 'static {
             "The file tree is not available here.".to_string(),
         ))
     }
+    /// The changed files of the shown folder by their path in the tree, for its marks (CP12.13,
+    /// `panel::backend::tree_changes`). Runs `git`: blocking.
+    fn tree_changes(&self, _at: &Place) -> HashMap<String, Status> {
+        HashMap::new()
+    }
     /// The Files tab: reads the file `path` names (relative to the shown folder, absolute or a
     /// `file:` link), or says why it is not shown. Blocks.
     fn project_read(&self, _at: &Place, _path: &str) -> Result<FileRead, Refused> {
@@ -801,6 +816,9 @@ pub struct NativeHooks {
 /// `TurnStarted`, it raced with the turn's first edit); `None` inside: not a repository. Read by
 /// `Backend::turn_base` (CP8.4, finding 30).
 type TurnBases = Arc<Mutex<HashMap<String, Option<String>>>>;
+
+/// What the fixture's archive or removal took: the project with its place, and the threads.
+type Taken = (Option<(usize, crate::sidebar::data::ProjectItem)>, Vec<crate::sidebar::data::ThreadItem>);
 
 /// The model each session was given while a turn ran, until [`NativeHooks::between_turns`] has
 /// applied it: the composer's footer reads it, so a read between the core taking the deferred pick
@@ -1137,6 +1155,10 @@ pub struct CoreBackend {
     limits: Mutex<attach::Limits>,
     /// The copies sends are making, by thread.
     copies: crate::thread::composer::data::RunningCopies,
+    /// The projects removed in this run, by the id asked, for "Undo" (CP12.13).
+    removed: Mutex<HashMap<String, athena_core::projects::RemovedProject>>,
+    /// The prompts discarded from queues in this run, by thread and admission id, likewise.
+    discarded: Mutex<HashMap<(String, String), athena_core::Discarded>>,
 }
 
 impl CoreBackend {
@@ -1210,6 +1232,8 @@ impl CoreBackend {
             editor: Mutex::default(),
             limits: Mutex::default(),
             copies: Default::default(),
+            removed: Mutex::default(),
+            discarded: Mutex::default(),
         }
     }
 
@@ -1543,8 +1567,27 @@ impl Backend for CoreBackend {
             },
             Op::RemoveProject { id } => {
                 let adopted = is_folder_group(id).then(|| self.adopted(id)).flatten();
-                core.remove_project(adopted.as_ref().unwrap_or(id))
-                    .map_err(failed)
+                let removed = core
+                    .remove_project(adopted.as_ref().unwrap_or(id))
+                    .map_err(failed)?;
+                self.removed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(id.clone(), removed);
+                Ok(())
+            }
+            Op::Restore { id, pinned } => match core.unarchive(id, *pinned).map_err(failed)? {
+                true => Ok(()),
+                false => Err("That thread no longer exists.".to_string()),
+            },
+            Op::RestoreProject { id } => {
+                let mut removed = self.removed.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(project) = removed.get(id) else {
+                    return Err("It can't be brought back any more.".to_string());
+                };
+                core.restore_project(project).map_err(failed)?;
+                removed.remove(id);
+                Ok(())
             }
             Op::NewProject {
                 name,
@@ -1643,6 +1686,16 @@ impl Backend for CoreBackend {
 
     fn todos(&self, session: &str) -> Result<Vec<athena_tools::TodoItem>, String> {
         self.core.todos(session).map_err(|e| format!("{e:#}"))
+    }
+
+    fn search_threads(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<athena_core::find::ThreadMatch>, String> {
+        self.core
+            .search_threads(query, limit)
+            .map_err(|e| format!("{e:#}"))
     }
 
     fn find_in_thread(
@@ -2228,7 +2281,25 @@ impl Backend for CoreBackend {
         let hooks = self.hooks();
         match op {
             QueueOp::Remove(id) => {
-                core.remove_queued(session, id, &*hooks);
+                let discarded = core
+                    .discard_queued(session, id, &*hooks)
+                    .ok_or_else(|| "That prompt has already started.".to_string())?;
+                self.discarded
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert((session.to_string(), id.clone()), discarded);
+                Ok(())
+            }
+            QueueOp::Restore(id) => {
+                let key = (session.to_string(), id.clone());
+                let mut held = self.discarded.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(discarded) = held.get(&key) else {
+                    return Err("It can't be brought back any more.".to_string());
+                };
+                if !core.restore_queued(session, discarded, &*hooks) {
+                    return Err("The thread could not take it back.".to_string());
+                }
+                held.remove(&key);
                 Ok(())
             }
             QueueOp::SetSteer { id, on } => core
@@ -2355,6 +2426,13 @@ impl Backend for CoreBackend {
         inherit_ignored: bool,
     ) -> Result<Listing, Refused> {
         panel_backend::project_list(&self.core, at, dir, inherit_ignored)
+    }
+
+    fn tree_changes(&self, at: &Place) -> HashMap<String, Status> {
+        panel_backend::tree_changes(&self.core, at).unwrap_or_else(|why| {
+            tracing::warn!("the tree's changes: {why}");
+            HashMap::new()
+        })
     }
 
     fn project_read(&self, at: &Place, path: &str) -> Result<FileRead, Refused> {
@@ -2584,6 +2662,10 @@ pub struct FixtureBackend {
     failure: Mutex<Option<String>>,
     /// Why the next project removals have to wait, when a test or story set one.
     removal_blocked: Mutex<Option<String>>,
+    /// What an archive or a removal took, by its id, for "Undo".
+    removed: Mutex<HashMap<String, Taken>>,
+    /// The prompts discarded from a queue, with their places, likewise.
+    discarded: Mutex<HashMap<String, (usize, QueuedItem)>>,
     sender: Mutex<Option<mpsc::UnboundedSender<CoreEvent>>>,
     histories: Mutex<HashMap<String, Arc<Vec<HistoryItem>>>>,
     /// What [`Backend::background_processes`] answers, by thread.
@@ -2782,6 +2864,8 @@ impl FixtureBackend {
             log: Mutex::default(),
             failure: Mutex::default(),
             removal_blocked: Mutex::default(),
+            removed: Mutex::default(),
+            discarded: Mutex::default(),
             sender: Mutex::default(),
             histories: Mutex::default(),
             processes: Mutex::default(),
@@ -3502,10 +3586,34 @@ impl Backend for FixtureBackend {
         if let Some(message) = &*self.failure.lock().unwrap_or_else(|e| e.into_inner()) {
             return Err(message.clone());
         }
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .apply(op);
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut removed = self.removed.lock().unwrap_or_else(|e| e.into_inner());
+        match op {
+            Op::Archive { id } => {
+                let threads = state.threads.iter().filter(|t| t.id == *id);
+                removed.insert(id.clone(), (None, threads.cloned().collect()));
+            }
+            Op::RemoveProject { id } => {
+                let at = state.projects.iter().position(|p| p.id == *id);
+                let project = at.map(|at| (at, state.projects[at].clone()));
+                let threads = state.threads.iter().filter(|t| t.project == *id);
+                removed.insert(id.clone(), (project, threads.cloned().collect()));
+            }
+            Op::Restore { id, .. } | Op::RestoreProject { id } => {
+                let Some((project, threads)) = removed.remove(id) else {
+                    return Err("It can't be brought back any more.".to_string());
+                };
+                if let Some((at, project)) = project {
+                    let at = at.min(state.projects.len());
+                    state.projects.insert(at, project);
+                }
+                state.threads.extend(threads);
+                // Newest first, as the list is read.
+                state.threads.sort_by_key(|t| std::cmp::Reverse(t.updated_ms));
+            }
+            _ => {}
+        }
+        state.apply(op);
         Ok(())
     }
 
@@ -3619,6 +3727,43 @@ impl Backend for FixtureBackend {
                 _ => None,
             })
             .collect())
+    }
+
+    /// The first message of each fixture thread that holds the query, newest thread first.
+    fn search_threads(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<athena_core::find::ThreadMatch>, String> {
+        let query = query.trim();
+        if query.chars().count() < athena_core::find::MIN_QUERY_CHARS {
+            return Ok(Vec::new());
+        }
+        let mut threads = self
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .threads
+            .clone();
+        threads.sort_by_key(|t| std::cmp::Reverse(t.updated_ms));
+        let found = threads.into_iter().filter_map(|thread| {
+            let hit = self
+                .find_in_thread(&thread.id, query, false)
+                .ok()?
+                .hits
+                .into_iter()
+                .next()?;
+            Some(athena_core::find::ThreadMatch {
+                session_id: thread.id,
+                speaker: hit.speaker,
+                query: query.to_string(),
+                turn_row: hit.turn_row,
+                reply: hit.reply,
+                line: hit.line,
+                line_range: hit.line_range,
+            })
+        });
+        Ok(found.take(limit).collect())
     }
 
     /// The core's search over the fixture history's messages, placed as the core places them
@@ -4334,7 +4479,20 @@ impl Backend for FixtureBackend {
             return Err(message);
         }
         self.update_controls(session, |c| match op {
-            QueueOp::Remove(id) | QueueOp::SendNow(id) => c.queue.retain(|q| &q.id != id),
+            QueueOp::Remove(id) => {
+                if let Some(at) = c.queue.iter().position(|q| &q.id == id) {
+                    let item = c.queue.remove(at);
+                    let mut held = self.discarded.lock().unwrap_or_else(|e| e.into_inner());
+                    held.insert(id.clone(), (at, item));
+                }
+            }
+            QueueOp::Restore(id) => {
+                let mut held = self.discarded.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some((at, item)) = held.remove(id) {
+                    c.queue.insert(at.min(c.queue.len()), item);
+                }
+            }
+            QueueOp::SendNow(id) => c.queue.retain(|q| &q.id != id),
             QueueOp::SetSteer { id, on } => {
                 if let Some(item) = c.queue.iter_mut().find(|q| &q.id == id) {
                     item.steer = *on;
@@ -4462,6 +4620,24 @@ impl Backend for FixtureBackend {
         inherit_ignored: bool,
     ) -> Result<Listing, Refused> {
         self.project().list(&at.session, dir, inherit_ignored)
+    }
+
+    /// The files of the fixture's working-tree diff.
+    fn tree_changes(&self, at: &Place) -> HashMap<String, Status> {
+        let request = DiffRequest {
+            session: at.session.clone(),
+            folder: at.folder.clone(),
+            scope: Scope::WorkingTree,
+            turn: Default::default(),
+        };
+        self.diff_list(&request)
+            .map(|list| {
+                list.entries
+                    .into_iter()
+                    .map(|entry| (entry.path, entry.status))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn project_read(&self, at: &Place, path: &str) -> Result<FileRead, Refused> {

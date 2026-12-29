@@ -130,7 +130,7 @@ pub use athena_tools::model_choice::{ModelPick, ModelTask};
 pub use questions::{APPROVAL_CHOICES, Ask, OpenQuestion};
 pub use sessions::{Branch, BranchError, BranchPoint, BranchRequest, NewSession, SessionSummary};
 pub use turns::{
-    NoHooks, Outcome, RetryShown, SubmitError, SubmitTurn, Submitted, Truncate, TurnEnd, TurnHooks,
+    Discarded, NoHooks, Outcome, RetryShown, SubmitError, SubmitTurn, Submitted, Truncate, TurnEnd, TurnHooks,
     TurnSettings, files_left,
 };
 
@@ -165,6 +165,9 @@ pub struct Core {
     branches: branch::Links,
     /// The turns the user stopped, which the store does not say.
     stopped: stopped::StoppedTurns,
+    /// Each session's queue order as last seen, the discarded prompts kept at their places, so
+    /// several can be put back in any order (`Core::discard_queued`, CP12.13).
+    queue_order: Mutex<HashMap<String, Vec<String>>>,
     /// Session id → the git identity of its workspace (`workspace.rs`), kept beside the store.
     workspaces: Arc<workspace::Workspaces>,
     /// Archived sessions and the auto-archive sweep (`archive.rs`).
@@ -239,6 +242,7 @@ impl Core {
             questions,
             watching,
             branch_keys: Mutex::default(),
+            queue_order: Mutex::default(),
         });
         // Subagents run on the configured models (CP11.23).
         core.runtime

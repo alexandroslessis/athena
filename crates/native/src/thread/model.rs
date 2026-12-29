@@ -509,6 +509,9 @@ pub struct ThreadModel {
     /// Prompts the composer sent, by the core's admission id: the user's row is shown when the
     /// turn with that id starts (a queued prompt appears when its turn begins).
     expected: Vec<ExpectedPrompt>,
+    /// Those of prompts the user took out of the queue, with their pictures and files, for
+    /// "Undo" (CP12.13).
+    withdrawn: Vec<ExpectedPrompt>,
     /// The messages the user typed, from the backend's index (the navigator's marks older than
     /// the loaded rows); `index_generation` drops a read that arrives after a newer one began.
     index: Vec<athena_core::transcript::UserMessage>,
@@ -746,6 +749,7 @@ impl ThreadModel {
             head_watch: None,
             exporting: false,
             expected: Vec::new(),
+            withdrawn: Vec::new(),
             turn_base: None,
             turn_generation: 0,
             refine_waiting: None,
@@ -1421,6 +1425,7 @@ impl ThreadModel {
                 self.read_processes(cx);
                 self.refresh_find(cx);
                 self.continue_jump(cx);
+                self.land_wanted(cx);
                 cx.notify();
                 return;
             }
@@ -1439,6 +1444,7 @@ impl ThreadModel {
             self.read_children(cx);
         }
         self.continue_jump(cx);
+        self.land_wanted(cx);
         self.open_unsent(cx);
         cx.notify();
     }
@@ -2683,6 +2689,46 @@ impl ThreadModel {
         cx.notify();
     }
 
+    /// Opens the find at a place found from outside (the command palette's "In threads",
+    /// CP12.13): the same words, at that message.
+    pub fn find_at(&mut self, found: &athena_core::find::ThreadMatch, cx: &mut Context<Self>) {
+        self.find.open = true;
+        self.find.placing = true;
+        self.find.query = found.query.clone();
+        self.find.case_sensitive = false;
+        self.find.generation += 1;
+        self.find.answered = None;
+        self.find.current = None;
+        self.find.landed = false;
+        self.find.pending = false;
+        self.find.target = None;
+        self.find.keep_place = false;
+        self.find.wanted = Some((found.turn_row, found.reply));
+        self.run_find(cx);
+        cx.notify();
+    }
+
+    /// Goes to the message asked for from outside, once the search has answered for the query
+    /// and the thread is loaded.
+    fn land_wanted(&mut self, cx: &mut Context<Self>) {
+        if self.phase != ThreadPhase::Ready || !self.find.open || self.find.answered.is_none() {
+            return;
+        }
+        let Some(wanted) = self.find.wanted.take() else {
+            return;
+        };
+        let at = self
+            .find
+            .found
+            .hits
+            .iter()
+            .position(|hit| (hit.turn_row, hit.reply) == wanted);
+        self.find.current = at.or_else(|| self.nearest_hit(cx));
+        self.find.landed = false;
+        self.land_find(cx);
+        cx.notify();
+    }
+
     /// The conversation was laid out below the bar that opened: a match gone to before that was
     /// brought into view in a taller list, and may be cut now.
     pub(super) fn find_placed(&mut self, cx: &mut Context<Self>) {
@@ -2704,6 +2750,7 @@ impl ThreadModel {
             return;
         }
         self.find.open = false;
+        self.find.wanted = None;
         self.find.pending = false;
         self.find.target = None;
         self.find.reveal = false;
@@ -2727,6 +2774,7 @@ impl ThreadModel {
         }
         self.find.query = query.to_string();
         self.find.case_sensitive = case_sensitive;
+        self.find.wanted = None;
         self.find.generation += 1;
         self.find.current = None;
         self.find.landed = false;
@@ -2825,6 +2873,13 @@ impl ThreadModel {
             }
         }
         self.find.answered = Some((query, case));
+        // A message was asked for: that one, now or when the thread is in.
+        if self.find.wanted.is_some() && self.find.open {
+            self.find.keep_place = false;
+            self.land_wanted(cx);
+            cx.notify();
+            return;
+        }
         // The bar was closed while it searched: the answer is kept for the count, but the
         // thread stays where the reader left it.
         if !self.find.open {
@@ -3343,6 +3398,30 @@ impl ThreadModel {
     /// The send of admission `id` failed or was withdrawn: no row will come for it.
     pub fn forget_prompt(&mut self, id: &str) {
         self.expected.retain(|expected| expected.id != id);
+    }
+
+    /// The user took the queued prompt `id` out: its row is not waited for unless it comes back
+    /// ([`Self::expect_queued`]).
+    pub fn withdraw_prompt(&mut self, id: &str) {
+        if let Some(at) = self.expected.iter().position(|expected| expected.id == id) {
+            let prompt = self.expected.remove(at);
+            self.withdrawn.push(prompt);
+        }
+    }
+
+    /// The queue holds prompt `id`: its row is waited for, as it was sent here when it was taken
+    /// out and put back.
+    pub fn expect_queued(&mut self, id: &str, typed: impl FnOnce() -> Typed) {
+        if self.expects(id) {
+            return;
+        }
+        match self.withdrawn.iter().position(|prompt| prompt.id == id) {
+            Some(at) => {
+                let prompt = self.withdrawn.remove(at);
+                self.expected.push(prompt);
+            }
+            None => self.expect_prompt(id, typed()),
+        }
     }
 
     /// The prompts the thread waits to show (the composer's tests read it).

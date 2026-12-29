@@ -94,6 +94,12 @@ Whether a picture you attach reaches the model as a picture depends on the model
   in **Another model takes images** to tell Athena it does. This only counts while **General ▸
   Images** is on its default.
 
+## The context ring
+
+From 70% of the window on, a small ring stands left of the model's name in the message box (in the
+warning colour from 90%). Its tooltip has the numbers, the last request's prompt against the
+window; click it for **Compact now**, which does what `/compact` does (after a running reply).
+
 ## Context window per model
 
 The context window is how many tokens a model can read at once. Athena uses it to know when to

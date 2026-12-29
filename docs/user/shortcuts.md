@@ -34,11 +34,15 @@ The same list is always in the app: **Settings ▸ Keybindings**, and **Show all
 | Close tab | `Ctrl+W` | |
 | Reopen closed tab | `Ctrl+Shift+T` | |
 | Show subagents | Not bound | |
+| Go to next thread that needs you | `F8` | |
 
 The command palette (`Ctrl+K`) finds threads, projects and actions by name: type the start of a word
 in it, a part of it, or its letters close together (`tgl` finds **Toggle sidebar**). Actions are also
 found by other words (`dark` or `light` finds **Cycle theme**, `preferences` finds **Open settings**).
 Before you type, **New thread in** *project* is first and your five newest threads stand under it.
+From two letters on it also searches what was said in your threads, a moment after you stop
+typing: the heading **In threads** lists each thread with such a message, with the line found, and
+picking one opens the thread at that message (archived threads are not searched).
 `Up` and `Down` move, `Enter` runs, `Esc` closes, as the line at the bottom says. **Show project files**
 and **Show changes** open the right panel on the Files or the Diff tab; pressed again while that
 tab shows, they close it. **Show subagents** does the same for the Subagents tab, and is listed in a

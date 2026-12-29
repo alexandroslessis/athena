@@ -621,7 +621,7 @@ pub fn delete(
         )));
     }
     match skills.archive_by_user(id) {
-        Ok(()) => Ok(format!(
+        Ok(_) => Ok(format!(
             "archived '{id}' — it can be restored from the skills archive"
         )),
         Err(message) => Err(LearningError::Rejected(message)),

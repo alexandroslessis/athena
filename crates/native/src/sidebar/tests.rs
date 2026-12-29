@@ -579,7 +579,7 @@ fn delete_asks_first_and_only_the_answer_deletes() {
 }
 
 /// A question asked from the keyboard is not answered by the key still held down (Enter on a
-/// menu item or on the dialog's "Remove project…" repeating): Enter counts after a key-up.
+/// menu item or on the dialog's "Remove project" repeating): Enter counts after a key-up.
 #[core::prelude::v1::test]
 fn a_held_key_never_answers_the_question_it_opened() {
     let mut rig = rig();
@@ -724,7 +724,6 @@ fn a_project_is_added_renamed_and_removed_through_the_model() {
     rig.type_text("manuals");
     rig.press("enter");
     rig.with(|s, _, cx| s.request_remove_project("prj_engine", cx));
-    rig.click("confirm-accept");
     assert_eq!(
         rig.ops(),
         vec![
@@ -987,7 +986,6 @@ fn removing_a_project_forgets_its_colour_and_closed_folder() {
     rig.with(|s, _, cx| s.set_folder_closed("prj_engine", true, cx));
     rig.with(|s, _, cx| s.set_project_color("prj_docs", Some("lime"), cx));
     rig.with(|s, _, cx| s.request_remove_project("prj_engine", cx));
-    rig.click("confirm-accept");
     let prefs = rig.with(|s, _, _| s.prefs().clone());
     assert!(!prefs.colors.contains_key("prj_engine"));
     assert!(!prefs.collapsed.contains("prj_engine"));
@@ -1034,35 +1032,14 @@ impl Rig {
     }
 }
 
+/// No question (CP12.13): "Undo" brings it back.
 #[core::prelude::v1::test]
-fn remove_says_how_many_threads_it_archives_and_they_go_with_the_project() {
-    for (id, name, detail) in [
-        (
-            "prj_athena",
-            "athena",
-            "Its 3 threads are archived. Nothing on disk is touched.",
-        ),
-        (
-            "prj_engine",
-            "engine",
-            "Its thread is archived. Nothing on disk is touched.",
-        ),
-        ("prj_docs", "docs", "Nothing on disk is touched."),
-        (
-            AUTO,
-            "scratch-repo",
-            "Its thread is archived. Nothing on disk is touched.",
-        ),
-    ] {
+fn a_removal_is_done_at_once_and_its_threads_go_with_the_project() {
+    for id in ["prj_athena", "prj_engine", "prj_docs", AUTO] {
         let mut rig = rig();
         let before = rig.snapshot();
         rig.with(|s, _, cx| s.request_remove_project(id, cx));
-        let question = rig.confirm().expect("a question");
-        assert_eq!(question.title, format!("Remove \"{name}\"?"));
-        assert_eq!(question.detail, detail);
-        assert_eq!(question.accept, "Remove");
-        assert!(rig.ops().is_empty(), "nothing before the answer");
-        rig.click("confirm-accept");
+        assert!(rig.confirm().is_none(), "{id}");
         assert_eq!(rig.ops(), vec![Op::RemoveProject { id: id.into() }]);
         let after = rig.snapshot();
         assert!(after.project(id).is_none(), "{id}");
@@ -1092,7 +1069,6 @@ fn removing_closes_what_was_open_of_the_project_and_nothing_else() {
         });
         let before = rig.selected();
         rig.with(|s, _, cx| s.request_remove_project(project, cx));
-        rig.click("confirm-accept");
         let expected = if stays { before } else { Selection::None };
         assert_eq!(rig.selected(), expected, "{open}");
     }
@@ -1172,7 +1148,6 @@ fn a_refused_removal_puts_the_project_back_as_it_was() {
         let open = rig.selected();
         rig.backend.fail_with(Some("\"hi\" has a subagent running."));
         rig.with(|s, _, cx| s.request_remove_project("prj_athena", cx));
-        rig.click("confirm-accept");
         assert_eq!(rig.ops().len(), 1);
         assert!(rig.snapshot().project("prj_athena").is_some());
         assert_eq!(rig.selected(), open);
@@ -1189,8 +1164,8 @@ fn an_automatic_projects_menu_removes_renames_and_colours_it() {
     let mut rig = rig();
     rig.right_click(&header);
     rig.press_each("up enter");
-    let question = rig.confirm().expect("Remove project…");
-    assert_eq!(question.title, "Remove \"scratch-repo\"?");
+    assert!(rig.confirm().is_none(), "Undo instead of a question");
+    assert_eq!(rig.ops(), vec![Op::RemoveProject { id: AUTO.into() }]);
     // New thread, Copy path, Change icon…, Rename project.
     let mut rig = self::rig();
     rig.right_click(&header);
@@ -1255,15 +1230,13 @@ fn renaming_or_saving_an_automatic_project_makes_it_the_users() {
         }]
     );
     assert_eq!(rig.snapshot().project(AUTO).unwrap().kind, ProjectKind::User);
-    // Delete on an automatic project's row asks, as on a user's.
+    // Delete on an automatic project's row removes it, as on a user's.
     let mut rig = self::rig();
     rig.focus();
     rig.with(|s, _, cx| s.set_cursor(Some(RowKey::Folder(AUTO.into())), cx));
     rig.press("delete");
-    assert!(matches!(
-        rig.confirm().map(|c| c.kind),
-        Some(ConfirmKind::RemoveProject(id)) if id == AUTO
-    ));
+    assert!(rig.confirm().is_none(), "{:?}", rig.confirm());
+    assert_eq!(rig.ops(), vec![Op::RemoveProject { id: AUTO.into() }]);
 }
 
 #[core::prelude::v1::test]
@@ -1404,7 +1377,7 @@ fn new_project_makes_an_empty_project_with_a_glyph_and_its_folders_in_order() {
 }
 
 #[core::prelude::v1::test]
-fn edit_project_changes_folders_and_remove_asks_first() {
+fn edit_project_changes_folders_and_removes() {
     let mut rig = rig();
     // Only the user's own projects open the dialog.
     rig.with(|s, window, cx| s.open_edit_project(NO_PROJECT, window, cx));
@@ -1432,16 +1405,11 @@ fn edit_project_changes_folders_and_remove_asks_first() {
     rig.in_dialog(|d, _, cx| d.cancel(cx));
     assert!(rig.dialog().is_none());
     assert_eq!(rig.ops().len(), 1);
-    // Remove closes the dialog and asks; only the answer removes.
+    // Remove closes the dialog and removes.
     rig.with(|s, window, cx| s.open_edit_project("prj_engine", window, cx));
     rig.in_dialog(|d, _, cx| d.remove(cx));
     assert!(rig.dialog().is_none());
-    assert_eq!(rig.ops().len(), 1, "nothing removed before the answer");
-    let confirm = rig
-        .with(|s, _, _| s.confirming().cloned())
-        .expect("a question");
-    assert!(confirm.detail.ends_with("Nothing on disk is touched."), "{}", confirm.detail);
-    rig.click("confirm-accept");
+    assert!(rig.confirm().is_none());
     assert_eq!(
         rig.ops().last(),
         Some(&Op::RemoveProject {

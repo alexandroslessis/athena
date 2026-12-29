@@ -87,9 +87,11 @@ use gpui_kit::{
 
 use super::ask::Nav;
 use super::data::{
-    EFFORTS, FAVOURITES, MODELS_SHOWN, RECENT, Mode, ModelEntry, ModelMemory, effort_label, sendable,
-    short_model, visible_queue,
+    EFFORTS, FAVOURITES, MODELS_SHOWN, RECENT, Mode, ModelEntry, ModelMemory, context_label,
+    Controls, effort_label, sendable, short_model, visible_queue,
 };
+use crate::thread::details::{context_ratio, context_tooltip};
+use gpui_kit::component::progress::ProgressCircle;
 use super::editor;
 use super::mention::{self, AppCommand, Chip, Trigger, Typed};
 use super::model::{Choices, ComposerEvent, ComposerModel};
@@ -144,6 +146,10 @@ const AGENT_FLOOR: f32 = 32.;
 pub const LABEL_MIN: f32 = 36.;
 /// The permissions menu's width.
 const MODES_WIDTH: f32 = 288.;
+/// The share of the model's window from which the message box shows the context ring.
+pub const RING_FROM: f32 = 0.7;
+/// The context ring's panel.
+const CONTEXT_WIDTH: f32 = 224.;
 /// The model picker's size.
 const PICKER_WIDTH: f32 = 560.;
 const PICKER_HEIGHT: f32 = 340.;
@@ -219,6 +225,8 @@ pub enum Menu {
     /// The model menu, or the effort menu, of the subagent in this row of the panel (CP11.23).
     ChildModel(usize),
     ChildEffort(usize),
+    /// The context ring's panel (CP12.13).
+    Context,
 }
 
 impl Menu {
@@ -243,6 +251,19 @@ pub enum ComposerViewEvent {
     /// An app command the user typed (`/new`, `/settings`): the frame's command id
     /// (`keymap::COMMANDS`).
     App(&'static str),
+    /// A queued prompt was discarded ([`ComposerEvent::Discarded`]).
+    Discarded {
+        session: String,
+        admission_id: String,
+        text: String,
+    },
+}
+
+/// The context's tokens, the model's window and the share taken, when the ring shows them.
+fn ringed(controls: &Controls) -> Option<(usize, usize, f32)> {
+    let (used, max) = controls.context?;
+    let ratio = context_ratio(used, max);
+    (ratio >= RING_FROM).then_some((used, max, ratio))
 }
 
 /// Where the input's text ends, relative to the input, as it was last painted.
@@ -276,6 +297,8 @@ pub struct ComposerView {
     /// One focus handle per row of the permissions menu (in [`Mode::ALL`]'s order), for the
     /// arrows.
     mode_focus: [FocusHandle; Mode::ALL.len()],
+    /// "Compact now" in the context ring's panel.
+    compact_focus: FocusHandle,
     /// One focus handle per row of the agent menu ("No agent" first), and its scroll.
     agent_focus: Vec<FocusHandle>,
     agent_scroll: ScrollHandle,
@@ -439,6 +462,7 @@ impl ComposerView {
             cx.observe_in(&model, window, |this, _, window, cx| {
                 this.sync_ask(window, cx);
                 this.sync_agent_menu(window, cx);
+                this.sync_context_menu(window, cx);
                 this.settle_typed_names(cx);
                 cx.notify();
             }),
@@ -466,6 +490,7 @@ impl ComposerView {
             menu: None,
             closed_by_outside: None,
             mode_focus: std::array::from_fn(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
+            compact_focus: cx.focus_handle().tab_index(0).tab_stop(true),
             agent_focus: Vec::new(),
             agent_scroll: ScrollHandle::new(),
             stash: None,
@@ -1110,6 +1135,15 @@ impl ComposerView {
                     ),
                 ));
             }
+            ComposerEvent::Discarded {
+                session,
+                admission_id,
+                text,
+            } => cx.emit(ComposerViewEvent::Discarded {
+                session: session.clone(),
+                admission_id: admission_id.clone(),
+                text: text.clone(),
+            }),
             ComposerEvent::Problem { title, why } => {
                 cx.emit(ComposerViewEvent::Notice(
                     ToastSpec::new(Kind::Error, title.clone()).description(why.clone()),
@@ -1260,6 +1294,7 @@ impl ComposerView {
                 window.focus(&self.agent_focus[at], cx);
                 self.agent_scroll.scroll_to_item(at);
             }
+            Menu::Context => window.focus(&self.compact_focus, cx),
             // Its keys are the panel's ([`Self::ask_key`]).
             Menu::ChildEffort(row) => {
                 self.nav.effort_at = super::models::effort_row(self.nav.picks.get(row));
@@ -1318,6 +1353,19 @@ impl ComposerView {
         self.agent_rows(agents + 1, cx);
         if on_gone_row {
             window.focus(&self.agent_focus[agents], cx);
+        }
+    }
+
+    /// The conversation shrank below the ring's share with its panel open (a turn compacted it):
+    /// the panel closes with the ring, and the keyboard is not left on it.
+    fn sync_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu != Some(Menu::Context) || ringed(self.model.read(cx).controls()).is_some() {
+            return;
+        }
+        if self.compact_focus.is_focused(window) {
+            self.close_menu(window, cx);
+        } else {
+            self.menu = None;
         }
     }
 
@@ -1653,6 +1701,7 @@ impl Render for ComposerView {
             .children(agent_chip)
             .children(agent_panel)
             .child(div().flex_1().min_w(px(4.)))
+            .children(self.context_ring(&controls, running, &palette, cx))
             .child(self.model_menu(&controls, &palette, window, cx))
             .child(div().ml(px(4.)).flex_shrink_0().child(primary))
             .probe();
@@ -2335,6 +2384,141 @@ impl ComposerView {
             .when(open, |d| {
                 d.child(self.mode_panel(controls.mode, palette, cx))
             })
+            .into_any_element()
+    }
+
+    /// The context ring (CP12.13): from [`RING_FROM`] of the model's window on, beside the model
+    /// chip, its numbers in the tooltip; a click opens "Compact now".
+    fn context_ring(
+        &self,
+        controls: &Controls,
+        running: bool,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (used, max, ratio) = ringed(controls)?;
+        let open = self.menu == Some(Menu::Context);
+        let color = if ratio >= 0.9 {
+            palette.warning_foreground
+        } else {
+            palette.muted_foreground
+        };
+        let view = cx.entity();
+        let tooltip = context_tooltip(used, max);
+        let button = div()
+            .id("context-ring")
+            .control(gpui_kit::Role::Button, tooltip.clone(), palette.ring.hsla())
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .rounded(radius::MD)
+            .cursor_pointer()
+            .when(open, |d| d.bg(palette.accent.hsla()))
+            .hover(|s| s.bg(palette.accent.hsla()))
+            .tip(move |window, cx| {
+                crate::design::tooltip::view(tooltip.clone().into(), None, window, cx)
+            })
+            .on_click(move |event, window, cx| {
+                view.update(cx, |this, cx| {
+                    this.chip_clicked(Menu::Context, event, window, cx)
+                })
+            })
+            .child(
+                ProgressCircle::new("context-ring-circle")
+                    .value(ratio * 100.)
+                    .color(color.hsla())
+                    .size(px(16.)),
+            )
+            .probe();
+        let panel = open.then(|| self.context_panel(used, max, running, palette, cx));
+        Some(
+            div()
+                .id("context-menu")
+                .relative()
+                .flex()
+                .flex_shrink_0()
+                .child(button)
+                .children(panel)
+                .into_any_element(),
+        )
+    }
+
+    fn context_panel(
+        &self,
+        used: usize,
+        max: usize,
+        running: bool,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let out = cx.entity();
+        let view = cx.entity();
+        let numbers = context_label(used, max);
+        let row = div()
+            .id("compact-now")
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(8.))
+            .py(px(6.))
+            .rounded(menu::LIST.row_radius())
+            .text_size(text::SM.size())
+            .line_height(text::SM.line_height())
+            .child(icon(IconName::FoldVertical).with_size(KitSize::Size(px(14.))));
+        // A turn in flight is compacted by itself when it needs it, and `/compact` waits for it.
+        let row = if running {
+            row.named(gpui_kit::Role::Label, "Compact now, after this reply")
+                .track_focus(&self.compact_focus)
+                .text_color(palette.muted_foreground.hsla())
+                .child("After this reply")
+        } else {
+            row.control(gpui_kit::Role::MenuItem, "Compact now", palette.ring.hsla())
+                .track_focus(&self.compact_focus)
+                .cursor_pointer()
+                .hover(|s| s.bg(palette.accent.hsla()))
+                .on_click(move |_, window, cx| {
+                    view.update(cx, |this, cx| {
+                        this.close_menu(window, cx);
+                        this.model.update(cx, |m, cx| m.compact_now(cx));
+                    })
+                })
+                .child("Compact now")
+        };
+        div()
+            .id("context-panel")
+            .key_context(MENU_CONTEXT)
+            .on_action(cx.listener(|this, _: &CloseMenu, window, cx| this.close_menu(window, cx)))
+            .on_mouse_down_out(move |down: &MouseDownEvent, window, cx| {
+                out.update(cx, |this, cx| this.close_by_outside_click(down, window, cx))
+            })
+            .occlude()
+            .absolute()
+            .bottom(relative(1.))
+            .right_0()
+            .mb(px(8.))
+            .w(px(CONTEXT_WIDTH))
+            .flex()
+            .flex_col()
+            .p(menu::LIST.inset)
+            .rounded(menu::LIST.radius)
+            .border_1()
+            .border_color(palette.panel_edge.hsla())
+            .bg(palette.panel_surface.over(palette.background).hsla())
+            .text_color(palette.popover_foreground.hsla())
+            .child(
+                div()
+                    .id("context-panel-numbers")
+                    .px(px(8.))
+                    .py(px(4.))
+                    .text_size(text::XS.size())
+                    .line_height(text::XS.line_height())
+                    .text_color(palette.muted_foreground.hsla())
+                    .child(numbers.clone())
+                    .probe_text(numbers),
+            )
+            .child(row.probe())
+            .probe()
             .into_any_element()
     }
 

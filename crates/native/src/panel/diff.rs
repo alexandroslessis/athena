@@ -1154,7 +1154,7 @@ fn parse_one(entry: &Entry, text: &str) -> Result<DiffFile, String> {
 
 // --- drawing --------------------------------------------------------------------------------------
 
-fn status_color(status: Status, palette: &Palette) -> gpui_kit::Hsla {
+pub(crate) fn status_color(status: Status, palette: &Palette) -> gpui_kit::Hsla {
     match status {
         Status::Added => palette.success_foreground.hsla(),
         Status::Deleted => palette.destructive_foreground.hsla(),
@@ -1214,7 +1214,7 @@ fn counts(
 }
 
 /// The status letter in a small tinted box.
-fn letter_box(id: ElementId, status: Status, palette: &Palette, mono: &SharedString) -> AnyElement {
+pub(crate) fn letter_box(id: ElementId, status: Status, palette: &Palette, mono: &SharedString) -> AnyElement {
     let color = status_color(status, palette);
     div()
         .id(id)

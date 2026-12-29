@@ -185,10 +185,37 @@ pub enum Block {
     Stats(Vec<Stat>),
     /// A table with a heading row.
     Table(Table),
+    /// A bar a day (the Usage page, CP12.13).
+    Chart(Chart),
     /// A muted explanation.
     Note(String),
     /// Muted lines in the middle of the card (nothing to show).
     Message(Vec<String>),
+}
+
+/// [`Block::Chart`]: bars over one scale, oldest first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chart {
+    pub id: String,
+    /// What the whole chart shows, for a screen reader.
+    pub name: String,
+    /// The value at the top of the scale.
+    pub top: String,
+    /// The labels under the first and the last bar.
+    pub ends: [String; 2],
+    pub bars: Vec<ChartBar>,
+}
+
+/// One bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChartBar {
+    /// Its day and figures, in the tooltip.
+    pub tip: String,
+    /// Its height in thousandths of the scale.
+    pub height: u16,
+    /// There is something on the day whose size is not known (calls with no price): a short
+    /// grey stub, not an empty day.
+    pub unknown: bool,
 }
 
 /// One figure of [`Block::Stats`].

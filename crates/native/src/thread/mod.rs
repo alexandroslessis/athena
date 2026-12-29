@@ -23,6 +23,7 @@ use serde::Deserialize;
 
 pub mod ansi;
 pub mod background_line;
+pub mod blocks;
 pub mod branch_menu;
 pub mod python_menu;
 pub mod cards;
@@ -34,11 +35,13 @@ pub mod details;
 pub mod details_tip;
 pub mod diff;
 pub mod edge;
+pub mod failure;
 pub mod find;
 pub mod head;
 pub mod header;
 pub mod header_data;
 pub mod item_menu;
+pub mod links;
 pub mod selector;
 #[cfg(test)]
 mod header_tests;
@@ -57,6 +60,7 @@ pub mod subagent_row;
 pub mod subagent_view;
 #[cfg(test)]
 mod tests;
+pub mod todo;
 pub mod tools;
 pub mod turn_actions;
 pub mod view;

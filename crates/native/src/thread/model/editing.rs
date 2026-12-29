@@ -23,6 +23,7 @@ use super::{
 use crate::model::Backend;
 use crate::thread::composer::data::SentMessage;
 use crate::thread::composer::mention::Typed;
+use crate::thread::failure::{Did, Failure};
 
 /// What the pencil says when it can't be used.
 pub const TURN_RUNS: &str = "Can't be edited while a turn runs";
@@ -242,6 +243,7 @@ impl ThreadModel {
         self.retry_ask = None;
         self.read_index(cx);
         self.read_skills(cx);
+        self.read_todos(false, cx);
         self.refresh_find(cx);
         self.refresh_header(cx);
         let Some(ix) = ix else {
@@ -275,11 +277,15 @@ impl ThreadModel {
         self.restart(cx);
         // This end is the turn's: what the backend says of a running one is older.
         self.ended_seen = true;
-        let why = end.error.clone().filter(|why| !why.is_empty());
-        let mut says = format!(
-            "{} The thread is as it was before.",
-            why.unwrap_or_else(|| "The turn did not start.".to_string())
-        );
+        let kind = end.failure.as_ref().map(|(kind, _)| *kind);
+        let why = end
+            .failure
+            .as_ref()
+            .map(|(_, detail)| detail.clone())
+            .or_else(|| end.error.clone())
+            .filter(|why| !why.is_empty())
+            .unwrap_or_else(|| "The turn did not start.".to_string());
+        let mut says = "The thread is as it was before.".to_string();
         if let Some(left) = athena_core::files_left(&end.files_left) {
             says.push(' ');
             says.push_str(&left);
@@ -290,12 +296,15 @@ impl ThreadModel {
             cx.emit(ThreadEvent::EditGivenBack);
         }
         // After the page being read, which goes in front of it.
-        let notice = RowKind::Notice {
-            error: true,
-            text: says.into(),
-            compaction: false,
+        let mut failure = Failure::of(kind, &why, Did::default());
+        failure.did = Some(says.into());
+        // The turn it would re-run is gone: the one before has its own.
+        failure.retry = false;
+        let failed = RowKind::Failure {
+            failure: Box::new(failure),
+            open: false,
         };
-        self.push(notice, None, cx);
+        self.push(failed, None, cx);
         self.read_index(cx);
         self.refresh_find(cx);
         self.files_changed(cx);

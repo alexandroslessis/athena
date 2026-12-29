@@ -372,6 +372,7 @@ fn a_woken_turn_starts_with_a_line_that_leads_to_the_panel_and_has_no_retry() {
             text: "It is blue.".into(),
             user_row: Some(7),
             last_row: Some(9),
+            failure: None,
         }
         .to_core("s"),
     );

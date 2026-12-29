@@ -55,7 +55,7 @@ fn kinds(rig: &mut Rig) -> Vec<&'static str> {
                 RowKind::User { .. } => "user",
                 RowKind::Assistant { .. } => "reply",
                 RowKind::Reasoning { .. } => "reasoning",
-                RowKind::Notice { error: true, .. } => "error",
+                RowKind::Failure { .. } | RowKind::Notice { error: true, .. } => "error",
                 RowKind::Notice { .. } => "notice",
                 RowKind::Footer(_) => "footer",
                 _ => "other",
@@ -205,6 +205,7 @@ fn the_row_goes_with_the_turn_however_it_ends() {
                 text: String::new(),
                 user_row: Some(0),
                 last_row: None,
+                failure: None,
             }
             .to_core("s"),
         );

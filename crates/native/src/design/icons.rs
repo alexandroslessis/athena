@@ -32,6 +32,9 @@ icon_assets!(
         Columns2,
         ChartColumn,
         CloudUpload,
+        // A to-do step to do and one cancelled (CP12.12).
+        Circle,
+        CircleSlash,
         CircleDashed,
         CircleDot,
         CircleDotDashed,

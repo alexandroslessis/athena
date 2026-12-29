@@ -193,6 +193,7 @@ fn a_turn_that_ends_with_a_call_running_stops_its_spinner() {
             text: String::new(),
             user_row: None,
             last_row: None,
+            failure: None,
         }
         .to_core("s"),
     );
@@ -588,8 +589,8 @@ fn ten_thousand_lines_of_output_stay_a_screenful_and_are_parsed_once() {
     let layout = rig.layout();
     let list = layout.bounds(&format!("output:{}", entries[0]));
     assert!(
-        (list.size.height - px(16. * 18.)).abs() < px(1.),
-        "a screenful of lines, not 10,000: {:?}",
+        (list.size.height - px(20. * 18.)).abs() < px(1.),
+        "folded (CP12.12), not 10,000 lines: {:?}",
         list.size.height
     );
     let ptr = rig.read(|m, _| match &m.rows()[0].kind {

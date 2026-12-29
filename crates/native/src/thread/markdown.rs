@@ -1,11 +1,16 @@
 //! Messages as markdown: GPUI Kit's `TextView` with our extensions, set up the same way for every
 //! message (history, streaming, reasoning).
 //!
-//! - **Code blocks** get a header row: the language and a copy button in the block's top right
-//!   corner (Kit's `code_block_actions`), the code moved down to leave the row clear, t3code's
-//!   colours (`bg-secondary`, `border-border/70`; dark: `bg-input/32`, no border). t3code puts a
-//!   language icon at the left and the wrap and copy buttons at the right; Kit anchors the actions
-//!   at the right only, so the language label sits beside the copy button.
+//! - **Code blocks** get a header row: the language, the wrap switch and a copy button in the
+//!   block's top right corner (Kit's `code_block_actions`), the code moved down to leave the row
+//!   clear, t3code's colours (`bg-secondary`, `border-border/70`; dark: `bg-input/32`, no border).
+//!   t3code puts a language icon at the left and the wrap and copy buttons at the right; Kit
+//!   anchors the actions at the right only, so the language label sits beside them. Unwrapped, a
+//!   block scrolls sideways (with its header: Kit keeps the actions inside the scrolled box).
+//! - **Long code blocks** of a thread's message fold to [`blocks::FOLD_LINES`] lines, with "Show
+//!   all 214 lines" in the header ([`folding`], CP12.12). Kit styles all blocks of a message
+//!   alike, so one button opens all of a message's, and a shorter block there that the same
+//!   height may cut has the button too ([`blocks::may_be_cut`]).
 //! - **GitHub alerts** (`> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`) are Kit block
 //!   surfaces: a coloured left border and an icon with the label, the blocks inside stay the
 //!   document's (selection and copy go through them).
@@ -26,8 +31,8 @@
 //! `app-codeblock_closeup-dark.png`.
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ClipboardItem, FontWeight, InteractiveElement as _, IntoElement,
-    Overflow, ParentElement as _, SharedString, StyleRefinement, Styled as _, Window,
+    AnyElement, App, ClickEvent, ClipboardItem, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, Overflow, ParentElement as _, SharedString, StyleRefinement, Styled as _, Window,
     assets::IconName,
     base::text::CodeBlock,
     component::ActiveTheme as _,
@@ -41,10 +46,12 @@ use gpui_kit::{
 };
 
 use super::OpenFileInPanel;
+use super::blocks;
 use super::data::file_target;
+use super::model::ThreadModel;
 use crate::design::{
     Color,
-    button::{self, Variant, icon_button},
+    button::{self, Button, Variant, icon_button},
     icons::icon,
     tokens::{Palette, radius, text},
 };
@@ -170,8 +177,9 @@ thread_local! {
         .parser_revision(2);
 }
 
-/// The text style: code blocks with room for their header, tables that scroll sideways.
-fn style(cx: &App) -> TextViewStyle {
+/// The text style: code blocks with room for their header, tables that scroll sideways. `folded`:
+/// code blocks are cut after [`blocks::FOLD_LINES`] lines.
+fn style(folded: bool, cx: &App) -> TextViewStyle {
     let theme = cx.design_theme();
     let (palette, dark) = (theme.palette, theme.appearance.is_dark());
     let mut code = StyleRefinement::default()
@@ -185,6 +193,21 @@ fn style(cx: &App) -> TextViewStyle {
         // `border-border/70`
         palette.border.fade(179).hsla()
     });
+    if !blocks::prefs(cx).wrap_code {
+        code = code.whitespace_nowrap();
+        code.overflow.x = Some(Overflow::Scroll);
+        // The wheel up and down stays the thread's.
+        code.restrict_scroll_to_axis = Some(true);
+    }
+    if folded {
+        // The header, the lines and the two borders: what is below is clipped. (A block of
+        // exactly the limit loses its bottom padding, nothing more.)
+        // Kit's code text is the theme's code size, its lines 1.6 of it.
+        let size = cx.theme().mono_font_size;
+        let line = (size * 1.6).round();
+        code = code.max_h(px(CODE_HEADER + 2.) + line * blocks::FOLD_LINES as f32);
+        code.overflow.y = Some(Overflow::Hidden);
+    }
     let mut table = StyleRefinement::default().rounded(radius::LG);
     table.overflow.x = Some(Overflow::Scroll);
     TextViewStyle::default().code_block(code).table(table)
@@ -218,16 +241,47 @@ pub fn user_message(view: TextView, cx: &App) -> TextView {
 /// every one of the lines holds text (the gap after a first paragraph took the second one).
 pub fn user_message_cut(view: TextView, lines: usize, cx: &App) -> TextView {
     user_message(view, cx)
-        .style(style(cx).paragraph_gap(rems(0.)))
+        .style(style(false, cx).paragraph_gap(rems(0.)))
         .max_lines(lines)
 }
 
 fn message_with(view: TextView, extensions: MarkdownExtensions, cx: &App) -> TextView {
-    view.style(style(cx))
+    view.style(style(false, cx))
         .markdown_extensions(extensions)
         .code_block_actions(code_header)
         .on_link_click(link_clicked)
         .selectable(true)
+}
+
+/// `view`, a message of row `key` of the thread `model` with the markdown `source`: a long code
+/// block is folded until the reader asks for all of it.
+pub fn folding(
+    view: TextView,
+    source: &str,
+    model: &Entity<ThreadModel>,
+    key: u64,
+    cx: &App,
+) -> TextView {
+    if !blocks::has_long_code(source) {
+        return view;
+    }
+    let unfolded = model.read(cx).code_unfolded(key);
+    let model = model.clone();
+    view.style(style(!unfolded, cx))
+        .code_block_actions(move |block, _, cx| {
+            let code = block.code();
+            let lines = code.lines().count();
+            let fold = blocks::may_be_cut(&code, blocks::prefs(cx).wrap_code).then(|| {
+                let model = model.clone();
+                Button::new("fold-code", blocks::fold_label(lines, unfolded))
+                    .variant(Variant::GhostMuted)
+                    .size(button::Size::Xs)
+                    .on_click(move |_, _, cx| {
+                        model.update(cx, |m, cx| m.toggle_code_fold(key, cx))
+                    })
+            });
+            header(block, fold, cx)
+        })
 }
 
 /// `view` set up as a rendered markdown *file* of the Files tab (`folder`: the file's own folder,
@@ -235,7 +289,7 @@ fn message_with(view: TextView, extensions: MarkdownExtensions, cx: &App) -> Tex
 /// message, except that a relative link names a file next to this one ([`preview_link`]).
 pub fn preview(view: TextView, cx: &App, folder: String) -> TextView {
     let extensions = EXTENSIONS.with(Clone::clone);
-    view.style(style(cx))
+    view.style(style(false, cx))
         .markdown_extensions(extensions)
         .code_block_actions(code_header)
         .on_link_click(move |url, _, window, cx| match preview_link(url, &folder) {
@@ -251,7 +305,7 @@ pub fn preview(view: TextView, cx: &App, folder: String) -> TextView {
 /// no project to open a file from).
 pub fn document(view: TextView, cx: &App) -> TextView {
     let extensions = EXTENSIONS.with(Clone::clone);
-    view.style(style(cx))
+    view.style(style(false, cx))
         .markdown_extensions(extensions)
         .code_block_actions(code_header)
         .on_link_click(|url, _, _, cx| {
@@ -301,8 +355,13 @@ fn join_folder(folder: &str, path: &str) -> String {
     parts.join("/")
 }
 
-/// A code block's header: the language and the copy button.
+/// A code block's header: the language, the wrap switch and the copy button.
 fn code_header(block: &CodeBlock, _: &mut Window, cx: &mut App) -> AnyElement {
+    header(block, None, cx)
+}
+
+/// The header, with the button of a folded block before the others.
+fn header(block: &CodeBlock, fold: Option<Button>, cx: &App) -> AnyElement {
     let theme = cx.design_theme();
     let (palette, dark) = (theme.palette, theme.appearance.is_dark());
     let code = block.code();
@@ -328,6 +387,8 @@ fn code_header(block: &CodeBlock, _: &mut Window, cx: &mut App) -> AnyElement {
                 .child(lang)
                 .probe()
         }))
+        .children(fold)
+        .child(blocks::wrap_button("wrap-code", false, cx).size(button::Size::Xs))
         .child(
             icon_button("copy-code", IconName::Copy, "Copy code")
                 .variant(Variant::GhostMuted)

@@ -65,6 +65,9 @@ const LIVE_STATES: [State; 4] = [
     at_rest("scrolled-up"),
 ];
 
+/// What the provider of `thread-live`'s failed turn says.
+const RATE_LIMITED: &str = "Rate limit exceeded: 429 Too Many Requests, please try again in 20s";
+
 /// The thread view of `session` over the fixture histories, in a 720 x 560 frame.
 fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
     let name = state.name;
@@ -99,14 +102,15 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
                             .events
                             .push(crate::thread::recording::Recorded::TurnEnded {
                                 outcome: "error".into(),
-                                error: Some(
-                                    "The model provider is rate-limiting requests (mock). Your \
-                                 message was not answered.\nWait a moment, then retry."
-                                        .into(),
-                                ),
+                                error: Some(RATE_LIMITED.into()),
                                 text: String::new(),
                                 user_row: Some(1),
                                 last_row: None,
+                                // As the core sends a provider's error.
+                                failure: Some((
+                                    athena_llm::conversation::message::MessageErrorKind::RateLimit,
+                                    RATE_LIMITED.into(),
+                                )),
                             });
                         model.replay(&failed, cx);
                     }
@@ -1123,6 +1127,7 @@ pub fn tools_model(
             text: String::new(),
             user_row: Some(1),
             last_row: None,
+            failure: None,
         });
     }
     model.replay_turn(&recording, cx);
@@ -1655,6 +1660,7 @@ fn edge_recording() -> Recording {
             text: String::new(),
             user_row: Some(1),
             last_row: Some(6),
+            failure: None,
         },
         Recorded::TurnStarted,
         Recorded::Status {
@@ -1671,6 +1677,7 @@ fn edge_recording() -> Recording {
             text: String::new(),
             user_row: Some(7),
             last_row: None,
+            failure: None,
         },
     ]);
     Recording {
@@ -2634,4 +2641,147 @@ pub static THREAD_COMPACTION: Story = Story {
     themes: Themes::T3,
     states: &[at_rest("divider"), at_rest("live"), at_rest("done")],
     render: compaction_cell,
+};
+
+// --- easier to read (CP12.12) -------------------------------------------------------------------
+
+/// The history of one state of `thread-readable`: a reply with a long code block, or a turn that
+/// failed.
+fn readable_history(name: &str) -> Vec<HistoryItem> {
+    let user = HistoryItem::User {
+        text: "Show me the parser.".into(),
+        images: Vec::new(),
+        files: Vec::new(),
+        at_ms: NOW_MS - 120_000,
+        row: Some(1),
+        skills: Vec::new(),
+    };
+    if name.starts_with("failed") {
+        return vec![
+            user,
+            HistoryItem::Failed {
+                text: "Your request was not processed. Send it again if you still want me to \
+                       carry it out."
+                    .into(),
+                kind: athena_llm::conversation::message::MessageErrorKind::Authentication,
+                error: "Authentication error: 401 Unauthorized: invalid x-api-key \
+                        (request id req_011CZ8)"
+                    .into(),
+            },
+            HistoryItem::TurnFooter {
+                files: Vec::new(),
+                user_row: Some(1),
+                last_row: None,
+                broken: true,
+            },
+        ];
+    }
+    let mut code = String::from("```rust\n");
+    for n in 1..=40 {
+        code.push_str(&format!("let token_{n} = lexer.next()?; // {n}\n"));
+    }
+    code.push_str("```");
+    vec![
+        user,
+        HistoryItem::Assistant {
+            text: code,
+            at_ms: NOW_MS - 60_000,
+        },
+    ]
+}
+
+/// The turn of one state of `thread-readable`: a long output with addresses in it, or a to-do
+/// list.
+fn readable_recording(name: &str) -> Recording {
+    let (tool, args, result) = if name == "todo" {
+        let todos = json!([
+            {"id": "1", "content": "Read the parser", "status": "completed"},
+            {"id": "2", "content": "Move it to its own crate", "status": "in_progress"},
+            {"id": "3", "content": "Run the tests", "status": "pending"},
+            {"id": "4", "content": "Rewrite the old tokenizer", "status": "cancelled"},
+        ]);
+        ("todo_list", json!({"todos": todos}), json!({"todos": todos}))
+    } else {
+        let mut output: String = (1..=30).map(|n| format!("compiled module {n}\n")).collect();
+        output.push_str(
+            "  Local:   http://localhost:5173/\n  Docs:    https://vite.dev/guide/.\n  \
+             Not a link: javascript:alert(1) http://user@example.com\n",
+        );
+        (
+            "terminal",
+            json!({"command": "npm run build"}),
+            json!({"output": output, "exit_code": 0, "duration_ms": 2100}),
+        )
+    };
+    Recording {
+        prompt: "Build it.".into(),
+        events: vec![
+            Recorded::TurnStarted,
+            Recorded::ToolStarted {
+                tool: "a".into(),
+                name: tool.into(),
+                args,
+            },
+            Recorded::ToolCompleted {
+                tool: "a".into(),
+                name: tool.into(),
+                text: result.to_string(),
+                is_error: false,
+            },
+        ],
+    }
+}
+
+fn readable_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
+    let name = state.name;
+    let view = window.use_keyed_state(
+        gpui_kit::ElementId::Name(format!("readable-story-{name}").into()),
+        cx,
+        |window, cx| {
+            let replayed = name == "output" || name == "todo";
+            let session = if replayed { "rec" } else { "history" };
+            let backend = FixtureBackend::new(fixture::snapshot());
+            backend.set_history("history", readable_history(name));
+            backend.set_history("rec", Vec::new());
+            let model = cx.new(|cx| {
+                let mut model =
+                    ThreadModel::new(session, backend as _, cx).with_clock(|| NOW_MS);
+                if replayed {
+                    model.replay_turn(&readable_recording(name), cx);
+                    model.expand_all(cx);
+                }
+                model
+            });
+            ThreadView::new(model, None, window, cx)
+        },
+    );
+    div()
+        .id("thread-frame")
+        .w(px(600.))
+        .h(px(560.))
+        .flex()
+        .child(view)
+        .probe()
+        .into_any_element()
+}
+
+/// CP12.12: a long code block and a long output folded, addresses in the output as links, the
+/// to-do list's card with the step at work, and a failed turn in plain words, its "Details"
+/// closed and open.
+pub static THREAD_READABLE: Story = Story {
+    name: "thread-readable",
+    title: "Thread: easier to read",
+    size: (660., 600.),
+    themes: Themes::T3,
+    states: &[
+        at_rest("code"),
+        at_rest("output"),
+        at_rest("todo"),
+        at_rest("failed"),
+        State {
+            name: "failed-details",
+            interaction: Interaction::Click("failure-details:2"),
+        },
+    ],
+    render: readable_cell,
 };

@@ -1091,6 +1091,49 @@ mod tests {
         }
     }
 
+    /// CP12.12: what each state of `thread-readable` and of the to-do list's row is about is
+    /// there and inside the thread.
+    #[core::prelude::v1::test]
+    fn the_easier_to_read_stories_show_what_they_are_about() {
+        each_state(&crate::gallery::thread::THREAD_READABLE, |state, layout, check, _, _| {
+            let shown = |name: &str| {
+                layout
+                    .dump()
+                    .entries
+                    .iter()
+                    .any(|e| e.path.last().is_some_and(|n| n.starts_with(name)))
+            };
+            match state.name {
+                "code" => {
+                    assert!(shown("fold-code") && shown("wrap-code"));
+                    check.inside("fold-code", "thread-frame");
+                }
+                "output" => assert!(shown("fold-button:") && shown("output:")),
+                "todo" => assert!(shown("todo-step:") && shown("activity-step")),
+                "failed" => {
+                    assert!(shown("failure-providers:") && shown("failure-retry:"));
+                    assert!(!shown("failure-raw:"));
+                }
+                _ => assert!(shown("failure-raw:") && shown("failure-copy:")),
+            }
+        });
+        each_state(
+            &crate::gallery::details::THREAD_DETAILS_TODOS,
+            |state, layout, check, _, _| {
+                check.inside("details-todos", "thread-details");
+                if state.name == "todos-open" {
+                    check.inside("details-todos-list", "details-todos-menu");
+                    for n in 0..4 {
+                        check.apart(&format!("details-todo:{n}"), &format!("details-todo:{}", n + 1));
+                    }
+                }
+                let count = layout.get("details-todos-count").expect("the row");
+                // The cancelled step is not counted.
+                assert_eq!(count.text.as_deref(), Some("1 of 4"));
+            },
+        );
+    }
+
     /// CP12.4: the line at the end of the conversation in each of its states, both themes: its
     /// parts apart and inside the thread, its details inside the list, and the sidebar's lane kept.
     #[core::prelude::v1::test]

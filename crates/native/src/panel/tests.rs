@@ -609,6 +609,7 @@ fn a_turn_ending_reads_the_diff_again_and_the_footer_follows_git() {
             text: "done".into(),
             user_row: None,
             last_row: None,
+            failure: None,
         }
         .to_core("t1"),
     );

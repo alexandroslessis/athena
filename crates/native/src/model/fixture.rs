@@ -253,6 +253,15 @@ pub fn history(id: &str) -> Vec<HistoryItem> {
             user("Try it on the small window.", 3 * MIN),
             HistoryItem::Failed {
                 text: "Your request was not processed. Send it again if you still want me to carry it out.".into(),
+                kind: athena_llm::conversation::message::MessageErrorKind::Network,
+                error: "error sending request for url (http://127.0.0.1:11434/v1/chat/completions): connection refused".into(),
+            },
+            // As a stored turn ends: its Retry is with the error.
+            HistoryItem::TurnFooter {
+                files: Vec::new(),
+                user_row: Some(4),
+                last_row: None,
+                broken: true,
             },
         ],
         _ => vec![

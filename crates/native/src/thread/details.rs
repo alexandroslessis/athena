@@ -52,6 +52,9 @@
 //!   it is, with a full warning bar and "over the window" in its name and tooltip (CP10.1).
 //! - **Requests**, under it: how many model requests the thread has made (`100`), from the
 //!   same controls, so it refreshes with the meter (CP10.1). No maximum and no bar.
+//! - **To-do list** (CP12.12), once the agent has one: "3 of 7" of its steps done. A split row
+//!   that opens the steps with their state ([`super::item_menu`]). t3code: its plan button and
+//!   `PlanSidebar.tsx`.
 //! - **Subagents** (CP12.4), after the agent's row once the thread has had one: how many wait for
 //!   the user, else how many run, else how many there were. A split row that opens the list
 //!   ([`super::item_menu`]): those that run or wait (how each stands, its time), then the ended
@@ -169,6 +172,13 @@ const PYTHON_SPLIT: SplitIds = SplitIds {
     chevron: "details-python-chevron",
     hairline: "details-python-hairline",
     group: "details-python-group",
+};
+/// The same parts of the "To-do list" row.
+const TODOS_SPLIT: SplitIds = SplitIds {
+    split: "details-todos-split",
+    chevron: "details-todos-chevron",
+    hairline: "details-todos-hairline",
+    group: "details-todos-group",
 };
 /// The same parts of the "Subagents" row.
 const SUBAGENTS_SPLIT: SplitIds = SplitIds {
@@ -918,7 +928,9 @@ impl ThreadDetails {
         let muted = palette.muted_foreground.hsla();
         let waiting = all.iter().filter(|item| item.waits()).count();
         let running = all.iter().filter(|item| Item::active(item)).count();
-        let (count, ink) = if waiting > 0 {
+        let (count, ink) = if items == Items::Todos {
+            (super::todo::count(self.thread.read(cx).todos()), muted)
+        } else if waiting > 0 {
             (format!("{waiting} waiting for you"), palette.warning_foreground.hsla())
         } else if running > 0 {
             (format!("{running} running"), muted)
@@ -944,6 +956,18 @@ impl ThreadDetails {
                 "Subagents",
                 format!("Subagents: {count}"),
                 "Show subagents",
+            ),
+            Items::Todos => (
+                (
+                    TODOS_SPLIT,
+                    "details-todos",
+                    "details-todos-label",
+                    "details-todos-count",
+                ),
+                IconName::ListChecks,
+                "To-do list",
+                format!("To-do list: {count} done"),
+                "Show to-do list",
             ),
         };
         let (split, row_id, label_id, count_id) = ids;
@@ -983,6 +1007,7 @@ impl ThreadDetails {
         let popover = match items {
             Items::Skills => "details-skills-popover",
             Items::Subagents => "details-subagents-popover",
+            Items::Todos => "details-todos-popover",
         };
         Some(
             selector::popover(
@@ -1834,6 +1859,11 @@ impl Render for ThreadDetails {
             let first = sections.is_empty();
             let row = agent_row(&agent, &palette);
             sections.push(section("details-agent", vec![row], &palette, first));
+        }
+        // What the agent says it is doing, over what it gave to others (CP12.12).
+        if let Some(row) = self.items_row(Items::Todos, &palette, cx) {
+            let first = sections.is_empty();
+            sections.push(section("details-todos-section", vec![row], &palette, first));
         }
         // Between the agent's row and the context, as t3code has its "Lineage".
         if let Some(row) = self.items_row(Items::Subagents, &palette, cx) {

@@ -4,10 +4,15 @@
 //! generic), and the turn's footer ([`footer_row`]: changed files as a tree, then `turn_actions`).
 //!
 //! Costs: a card draws what its model holds. Output is parsed when it arrives (`tools::Output`),
-//! never here; a command's output is a `uniform_list` (only the visible lines are built, whatever
-//! the length); a diff shows its first 60 lines; an
+//! never here; only the lines of an output that are on screen are built, whatever its length (a
+//! running command's `uniform_list`, a finished one's [`Rows`]); a diff shows its first 60 lines; an
 //! opened group draws its last 150 calls. Nothing here reads the core: clicks call the thread
 //! model, and "open the diff" / "open the screen" are actions the workspace answers.
+//!
+//! **Long output** (CP12.12): a finished output of more than [`blocks::FOLD_LINES`] lines is
+//! folded ("Show all 214 lines"; a command's to its end) and, unfolded, scrolls with the
+//! conversation. A switch beside Copy wraps long lines ([`blocks`]); the addresses a command
+//! printed can be clicked ([`links`]).
 //!
 //! **Live output** (CP10.3): a running command's card (`terminal`, `run_script`) opens by itself on
 //! its output, the last [`LIVE_LINES`] lines and then a scroll inside; the list follows the end
@@ -39,6 +44,7 @@
 use athena_core::words::plural;
 use crate::design::tokens::TextWeight as _;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -58,10 +64,12 @@ use gpui_kit::{
 };
 
 use super::ansi;
+use super::blocks::{self, Rows};
 use super::data::duration_label;
 use super::diff::{Diff, Kind as DiffKind, compact_count};
 use super::edge::{self, ICON_BOX, ICON_GAP, NEST};
-use super::model::{Row, ThreadModel};
+use super::links;
+use super::model::{Row, SUBAGENT_ROW, ThreadModel};
 use super::tools::{
     Detail, LIVE_LINES, Node, Output, Screen, Status, ToolCard, ToolKind, command_text,
     shown_folder,
@@ -85,8 +93,6 @@ use crate::theme::DesignTheme as _;
 pub fn line_h() -> f32 {
     text::XS.line_height().as_f32() + 2.
 }
-/// An output list shows at most this many lines before it scrolls.
-pub const MAX_LINES: usize = 16;
 /// A diff shows its first lines; the rest is "N more lines".
 pub const MAX_DIFF: usize = 60;
 /// An opened group draws its last calls only.
@@ -120,6 +126,7 @@ fn tool_icon(kind: ToolKind) -> IconName {
         ToolKind::Delegate => IconName::Bot,
         ToolKind::Memory => IconName::Brain,
         ToolKind::Skill => IconName::BookOpen,
+        ToolKind::Todo => IconName::ListChecks,
         ToolKind::Generic => IconName::Wrench,
     }
 }
@@ -202,6 +209,13 @@ fn calls_view(
     let palette = cx.design_theme().palette;
     let now = model.read(cx).now_ms();
     let summary = group.summary(now);
+    // The step the agent is at, in the newest "Working for" line (CP12.12).
+    let step: Option<SharedString> = {
+        let read = model.read(cx);
+        (read.step_in_header() == Some(key))
+            .then(|| read.step_at_work().map(|step| step.to_string().into()))
+            .flatten()
+    };
     let toggle = model.clone();
     let drawn = if group.open { drawn_calls(calls) } else { Vec::new() };
     let skipped = calls.len() - drawn.len();
@@ -229,8 +243,11 @@ fn calls_view(
         .child(
             div()
                 .id(("work-label", key as usize))
-                .min_w_0()
-                .truncate()
+                // The step gives way to it, not it to the step.
+                .map(|d| match step.is_some() {
+                    true => d.flex_shrink_0(),
+                    false => d.min_w_0().truncate(),
+                })
                 .child(summary.label.clone())
                 .probe_text(summary.label.clone()),
         )
@@ -241,6 +258,16 @@ fn calls_view(
                 .child(format!("\u{b7} {}", summary.steps))
                 .probe(),
         )
+        .when_some(step, |d, step| {
+            d.child(
+                div()
+                    .id(("work-step", key as usize))
+                    .min_w_0()
+                    .truncate()
+                    .child(format!("\u{b7} {step}"))
+                    .probe_text(format!("\u{b7} {step}")),
+            )
+        })
         .when(summary.failed, |d| {
             d.child(
                 div()
@@ -672,6 +699,27 @@ fn copy_button(
         .into_any_element()
 }
 
+/// The row over a long text's lines: the wrap switch and a Copy of all of it.
+fn output_tools(key: usize, output: &Output, cx: &App) -> AnyElement {
+    let output = output.clone();
+    div()
+        .id(("output-tools", key))
+        .flex()
+        .justify_end()
+        .gap(px(2.))
+        .child(blocks::wrap_button(("wrap-output", key), true, cx))
+        .child(
+            button::icon_button(("copy-text", key), IconName::Copy, "Copy output")
+                .variant(Variant::GhostMuted)
+                .size(button::Size::Micro)
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(output.plain()))
+                }),
+        )
+        .probe()
+        .into_any_element()
+}
+
 /// The surface details sit on: t3code's command block (`rounded-lg border border-border
 /// bg-muted/50`).
 fn surface(id: (&'static str, usize), palette: &Palette) -> gpui_kit::Stateful<gpui_kit::Div> {
@@ -724,7 +772,7 @@ fn body(
             let mono = cx.theme().mono_font_family.clone();
             d.child(call_box(("call", e.key as usize), &call, &block, &e.call_scroll, palette, &mono))
         })
-        .child(body_inner(e, &block, folder.as_deref(), palette, dark, cx))
+        .child(body_inner(model, row_key, e, &block, folder.as_deref(), palette, dark, cx))
         .when(e.card.process_running(), |d| d.child(process_actions(model, e, cx)));
     // Copy and Copy all of the whole card (CP11.10); the text is built on the press.
     crate::menu::copyable(body, move |cx| whole.read(cx).entry_text(row_key, entry))
@@ -756,6 +804,8 @@ fn process_actions(model: &Entity<ThreadModel>, e: &ToolEntry, cx: &App) -> AnyE
 }
 
 fn body_inner(
+    model: &Entity<ThreadModel>,
+    row_key: u64,
     e: &ToolEntry,
     block: &Block,
     folder: Option<&str>,
@@ -769,6 +819,20 @@ fn body_inner(
     let mono = cx.theme().mono_font_family.clone();
     let running = card.status == Status::Running || card.process_running();
     let wrapper = div().min_w_0();
+    // A finished output of many lines is folded: a command's to its end, the others' to their
+    // beginning.
+    let fold = |tail: bool| {
+        let (model, entry) = (model.clone(), e.key);
+        let around = model.clone();
+        Fold {
+            unfolded: e.unfolded,
+            tail,
+            scroll: Rc::new(move |by, cx: &mut App| scroll_around(&around, row_key, by, cx)),
+            toggle: Rc::new(move |cx: &mut App| {
+                model.update(cx, |m, cx| m.toggle_output_fold(row_key, entry, cx))
+            }),
+        }
+    };
     match &card.detail {
         Detail::Command {
             command, output, ..
@@ -794,6 +858,9 @@ fn body_inner(
                                         .child(block.code("command", command))
                                         .probe(),
                                 )
+                                .when(!running, |d| {
+                                    d.child(blocks::wrap_button(("wrap-output", key), true, cx))
+                                })
                                 .child(copy_button(
                                     ("copy-output", key),
                                     command,
@@ -821,16 +888,30 @@ fn body_inner(
                                 .probe(),
                         )
                     })
-                    .child(output_block(
-                        ("output", key),
-                        block,
-                        output,
-                        &e.scroll,
-                        running.then_some(&e.pinned),
-                        palette,
-                        dark,
-                        &mono,
-                    ))
+                    .child(match running {
+                        true => output_block(
+                            ("output", key),
+                            block,
+                            output,
+                            &e.scroll,
+                            Some(&e.pinned),
+                            true,
+                            palette,
+                            dark,
+                            &mono,
+                        ),
+                        false => finished_output(
+                            ("output", key),
+                            block,
+                            output,
+                            fold(true),
+                            true,
+                            palette,
+                            dark,
+                            &mono,
+                            cx,
+                        ),
+                    })
                     .when_some(card.shown_note(), |d, note| {
                         d.child(
                             div()
@@ -895,15 +976,17 @@ fn body_inner(
             .child(
                 surface(("text", key), palette)
                     .font_family(mono.clone())
-                    .child(output_block(
+                    .when(!output.is_empty(), |d| d.child(output_tools(key, output, cx)))
+                    .child(finished_output(
                         ("output", key),
                         block,
                         output,
-                        &e.scroll,
-                        None,
+                        fold(false),
+                        false,
                         palette,
                         dark,
                         &mono,
+                        cx,
                     ))
                     .probe(),
             )
@@ -964,20 +1047,31 @@ fn body_inner(
                                     .probe(),
                             )
                         })
-                        .child(output_block(
+                        .when(!result.is_empty(), |d| d.child(output_tools(key, result, cx)))
+                        .child(finished_output(
                             ("output", key),
                             block,
                             result,
-                            &e.scroll,
-                            None,
+                            fold(false),
+                            false,
                             palette,
                             dark,
                             &mono,
+                            cx,
                         ))
                         .probe(),
                 )
                 .into_any_element()
         }
+        Detail::Todo { steps } => wrapper
+            .child(
+                surface(("todo", key), palette)
+                    .children(steps.iter().enumerate().map(|(ix, step)| {
+                        super::todo::step_row(("todo-step", key), ix, steps, step, block, palette)
+                    }))
+                    .probe(),
+            )
+            .into_any_element(),
         // Its subagents have lines of their own (`subagent_row.rs`).
         Detail::None | Detail::Delegate(_) => wrapper.into_any_element(),
     }
@@ -996,9 +1090,13 @@ fn line_view(
     block: &Block,
     part: usize,
     ix: usize,
+    // Its addresses can be clicked (a command's output).
+    linked: bool,
+    // Long lines wrap: the row is as tall as its lines, as [`Rows`] measured them.
+    wraps: bool,
 ) -> AnyElement {
     let base = palette.muted_foreground.hsla();
-    let highlights: Vec<(Range<usize>, HighlightStyle)> = line
+    let mut highlights: Vec<(Range<usize>, HighlightStyle)> = line
         .spans
         .iter()
         .map(|span| {
@@ -1025,12 +1123,25 @@ fn line_view(
             (span.range.clone(), style)
         })
         .collect();
-    // One line each (the list is uniform): a line wider than the card ends in an ellipsis instead
-    // of being cut mid-letter at the edge (CP8.5 review).
+    let found = match linked {
+        true => links::find(&line.text),
+        false => Vec::new(),
+    };
+    if !found.is_empty() {
+        highlights = with_links(highlights, &found, palette.primary.hsla());
+    }
+    // One line each: a line wider than the card ends in an ellipsis instead of being cut
+    // mid-letter at the edge (CP8.5 review), unless the reader has long lines wrap.
     let text = block
         .row(part, ix, SharedString::from(line.text.clone()))
-        .highlights(highlights);
-    let row = div().h(px(line_h())).min_w_0().text_color(base);
+        .highlights(highlights)
+        .links(found);
+    let row = match wraps {
+        true => div().line_height(px(line_h())),
+        false => div().h(px(line_h())),
+    }
+    .min_w_0()
+    .text_color(base);
     match number {
         // Its number in a gutter, outside the text a selection takes.
         Some((number, gutter)) => row
@@ -1051,21 +1162,173 @@ fn line_view(
             )
             // Not a flex item: one is measured without its width first, and a long line then
             // had no ellipsis.
-            .child(div().truncate().child(text))
+            .child(div().when(!wraps, |d| d.truncate()).child(text))
             .into_any_element(),
-        None => row.truncate().child(text).into_any_element(),
+        None => row.when(!wraps, |d| d.truncate()).child(text).into_any_element(),
     }
 }
 
-/// The lines of `output` in a virtual list at most [`MAX_LINES`] tall. `follow` is a running
-/// command's live output ([`LIVE_LINES`] tall): the list stays at its end while `pinned` is set;
-/// a wheel up inside it clears that, coming back to the bottom sets it again.
+/// `spans` with the addresses `found` drawn as links, over whatever the program's colours were.
+fn with_links(
+    spans: Vec<(Range<usize>, HighlightStyle)>,
+    found: &[links::Link],
+    color: Hsla,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let mut out: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+    for (range, style) in spans {
+        let mut from = range.start;
+        for link in found {
+            if link.range.end <= from || link.range.start >= range.end {
+                continue;
+            }
+            if link.range.start > from {
+                out.push((from..link.range.start, style));
+            }
+            from = link.range.end;
+        }
+        if from < range.end {
+            out.push((from..range.end, style));
+        }
+    }
+    out.extend(found.iter().map(|link| {
+        let style = HighlightStyle {
+            color: Some(color),
+            underline: Some(UnderlineStyle {
+                thickness: px(1.),
+                color: None,
+                wavy: false,
+            }),
+            ..Default::default()
+        };
+        (link.range.clone(), style)
+    }));
+    out.sort_by_key(|(range, _)| range.start);
+    out
+}
+
+/// How many digits the widest line number of `output` has (0: it has no numbers).
+fn number_digits(numbers: Option<&Arc<Vec<Option<u32>>>>) -> usize {
+    numbers
+        .and_then(|numbers| numbers.iter().flatten().max())
+        .map_or(0, |n| n.to_string().len())
+}
+
+/// How a finished output is folded when it is long, and what its button does.
+struct Fold {
+    unfolded: bool,
+    /// Folded to its end (a command's output), else to its beginning.
+    tail: bool,
+    toggle: Rc<dyn Fn(&mut App)>,
+    /// Scrolls what the card is in, for a drag held beyond its edge.
+    scroll: crate::select::ScrollBy,
+}
+
+/// Scrolls what the row `row_key` is in by `by`: the conversation, or a subagent's timeline.
+fn scroll_around(model: &Entity<ThreadModel>, row_key: u64, by: Pixels, cx: &mut App) {
+    if row_key != SUBAGENT_ROW {
+        let scroller = model.read(cx).scroller().clone();
+        scroller.update(cx, |list, cx| list.scroll_by(by, cx));
+    } else if let Some(handle) = model.read(cx).nested_scroll() {
+        let (at, most) = (handle.offset(), handle.max_offset().y);
+        handle.set_offset(gpui_kit::point(at.x, (at.y - by).max(-most).min(px(0.))));
+    }
+}
+
+/// The lines of a finished `output`: all of them, or [`blocks::FOLD_LINES`] of them until the
+/// reader asks for the rest ([`Rows`]: it scrolls with the conversation).
+fn finished_output(
+    id: (&'static str, usize),
+    block: &Block,
+    output: &Output,
+    fold: Fold,
+    linked: bool,
+    palette: &Palette,
+    dark: bool,
+    mono: &SharedString,
+    cx: &App,
+) -> AnyElement {
+    let muted = palette.muted_foreground.hsla();
+    let Some(lines) = output.lines().cloned() else {
+        // Not parsed yet (it parses as the card opens): the text alone, clipped.
+        return div().h(px(line_h())).text_color(muted).child("...").into_any_element();
+    };
+    let (part, lines, _) = block.lines("output", lines);
+    if lines.is_empty() {
+        return div().text_color(muted).child("No output.").into_any_element();
+    }
+    let n = lines.len();
+    block.scrolls_with(part, fold.scroll.clone());
+    let long = blocks::folds(n);
+    let range = match long && !fold.unfolded {
+        true if fold.tail => n - blocks::FOLD_LINES..n,
+        true => 0..blocks::FOLD_LINES,
+        false => 0..n,
+    };
+    let numbers = output.numbers().cloned();
+    let digits = number_digits(numbers.as_ref());
+    let wraps = blocks::prefs(cx).wrap_output;
+    let palette = *palette;
+    let row_block = block.clone();
+    let rows_lines = lines.clone();
+    let height = line_h();
+    let mut rows = Rows::new(range, height, digits, 12., move |ix, gutter, _, _| {
+        let number = numbers
+            .as_ref()
+            .and_then(|numbers| numbers.get(ix).copied().flatten())
+            .map(|n| (n, gutter));
+        line_view(
+            number,
+            &rows_lines[ix],
+            &palette,
+            dark,
+            &row_block,
+            part,
+            ix,
+            linked,
+            wraps,
+        )
+    });
+    if wraps {
+        rows = rows.wrapped(lines);
+    }
+    let list = div()
+        .id(id)
+        .font_family(mono.clone())
+        .child(rows)
+        .probe();
+    if !long {
+        return list.into_any_element();
+    }
+    let toggle = fold.toggle.clone();
+    let button = div()
+        .id(("fold", id.1))
+        .flex()
+        .child(
+            Button::new(("fold-button", id.1), blocks::fold_label(n, fold.unfolded))
+                .variant(Variant::GhostMuted)
+                .size(button::Size::Micro)
+                .on_click(move |_, _, cx| toggle(cx)),
+        )
+        .probe();
+    let both = div().flex().flex_col().gap(px(2.));
+    // The button stands where the lines that are not shown would be.
+    match fold.tail {
+        true => both.child(button).child(list),
+        false => both.child(list).child(button),
+    }
+    .into_any_element()
+}
+
+/// The lines of a running command's `output` in a virtual list [`LIVE_LINES`] tall: the list stays
+/// at its end while `pinned` is set; a wheel up inside it clears that, coming back to the bottom
+/// sets it again.
 pub(super) fn output_block(
     id: (&'static str, usize),
     block: &Block,
     output: &Output,
     scroll: &UniformListScrollHandle,
     follow: Option<&Arc<AtomicBool>>,
+    linked: bool,
     palette: &Palette,
     dark: bool,
     mono: &SharedString,
@@ -1089,11 +1352,7 @@ pub(super) fn output_block(
     if lines.is_empty() {
         return div()
             .text_color(palette.muted_foreground.hsla())
-            .child(if follow.is_some() {
-                "Waiting for output..."
-            } else {
-                "No output."
-            })
+            .child("Waiting for output...")
             .into_any_element();
     }
     let n = lines.len();
@@ -1104,7 +1363,6 @@ pub(super) fn output_block(
     {
         scroll.scroll_to_item(n - 1, ScrollStrategy::Bottom);
     }
-    let shown = if follow.is_some() { LIVE_LINES } else { MAX_LINES };
     block.scrolls(part, scroll.clone());
     let palette = *palette;
     let numbers = output.numbers().cloned();
@@ -1131,13 +1389,15 @@ pub(super) fn output_block(
                             .as_ref()
                             .and_then(|numbers| numbers.get(ix).copied().flatten())
                             .map(|n| (n, gutter));
-                        line_view(number, &rows[ix], &palette, dark, &row_block, part, ix)
+                        line_view(
+                            number, &rows[ix], &palette, dark, &row_block, part, ix, linked, false,
+                        )
                     })
                     .collect::<Vec<_>>()
             })
             .track_scroll(scroll)
             .on_scroll(follow_wheel(scroll, follow.cloned()))
-            .h(px(n.min(shown) as f32 * line_h()))
+            .h(px(n.min(LIVE_LINES) as f32 * line_h()))
             .font_family(mono.clone())
             .probe(),
         )

@@ -133,6 +133,19 @@ double-click the title to rename it. The menu (also a right click there) has **R
   what subagents did, notes, errors and what a `/command` answered can all be selected with the
   mouse (`Ctrl+C` copies). Right-click one for **Copy** (what you selected, else the whole block)
   and **Copy all**.
+- **Long code and output:** a code block or a command's output of more than 20 lines is folded.
+  **Show all 214 lines** (in the top right corner of a code block, beside the output's lines) opens it, **Show less** folds it again; a command's
+  output shows its last lines while folded, other output its first. One button opens every long
+  block of a message. **Wrap long lines**, beside **Copy**, breaks long lines to the width; with
+  it off, code scrolls sideways and a long line of output is cut. It is one choice for code blocks (on at first) and one for output
+  (off at first), and Athena remembers both.
+- **Addresses in command output:** an `http` or `https` address in the output of a command is a
+  link: click it to open it in your browser. Nothing opens by itself. An address with a user name,
+  other letters or hidden characters in it is left as plain text, and `0.0.0.0` opens as
+  `localhost`.
+- **The to-do list:** when the agent keeps one for a long task, its card shows the steps with
+  their marks (to do, in progress, done, cancelled), and while a turn runs the step at work is
+  named beside **Working for**. The latest list is also a row of the thread details card (below).
 - **The message navigator:** with two or more of your messages and room on the left of the text,
   a thin column of marks shows one mark per message you wrote, in the whole thread, from the
   moment it opens (a long thread is read a part at a time, but every message has its mark). Point
@@ -149,7 +162,7 @@ double-click the title to rename it. The menu (also a right click there) has **R
   inside one message (a word at the end of one message and the start of the next is not found),
   and line breaks and runs of spaces within a message count as one space. A phrase with
   formatting inside it (`the parser` where only "parser" is bold) is not found as one phrase;
-  each word is. `Esc` closes the bar
+  each word is. A folded code block in a message with a match is opened. `Esc` closes the bar
   and leaves the thread where you are; the next `Ctrl+F` brings back the same words.
 - **When the context was compacted:** when Athena summarizes a long conversation to free up
   context (on its own near the window, or with `/compact`), the thread shows "Compacting context"
@@ -179,6 +192,10 @@ double-click the title to rename it. The menu (also a right click there) has **R
   - **Requests** is how many model requests the thread has made (`100`). The tooltip says what is
     counted: the thread's own requests, its subagents' and the background review's included.
     There is no maximum; the provider's daily limit is on the **Usage** page.
+
+  Once the agent has written a to-do list, a **To-do list** row says how far it is (`3 of 7`,
+  the cancelled steps not counted). Click it (its name or its arrow) for the steps with their
+  marks.
 
   Once the thread has had a subagent, a **Subagents** row says how many wait for you, else how many
   run, else how many there were. Click it (its name or its arrow) for the list: each one's name, how
@@ -267,7 +284,8 @@ double-click the title to rename it. The menu (also a right click there) has **R
     activation failure, only an interpreter that is gone.
 - **Under an answer:** point at the last reply of a turn (or reach it with the keyboard) for
   **Copy**, **Retry**, **Branch from here** and the time. A turn that failed or that you stopped
-  keeps its **Retry** button in sight, also after a restart, until you write the next message.
+  keeps its **Retry** button in sight (a failed one [under its error](#when-a-turn-fails)), also
+  after a restart, until you write the next message.
 - **What a turn used:** hover the time under the turn's last reply. A turn of
   one request reads `12.3k in, 480 out` (the same number as **Context**); a longer one reads
   `6.3M sent in total over 37 requests, 76k out`, because every request sends the whole
@@ -295,6 +313,19 @@ refuses and a used-up quota are not tried again. How often: **Settings ▸ Gener
 requests**. With a [fallback](providers-and-models.md#side-jobs-and-fallbacks) set, an endpoint that is
 down is tried only once more before the fallback answers. A subagent's wait shows on its line.
 
+### When a turn fails
+
+The conversation says in plain words what happened ("The provider refused the API key."), what
+Athena did before it gave up (it tried again, or moved to the fallback model) and what you can do,
+with a button where there is one:
+
+- **Open Providers** opens that page of the settings.
+- **Retry** runs your message again. It is offered on the newest turn only, in place of the one
+  under the reply.
+- **Details** shows the provider's own text, with **Copy**.
+
+A turn that hit one of Athena's own limits says so in one line. A right click copies the whole.
+
 ### Commands in the background
 
 The agent can start a command that goes on after its step: a server, a watcher, a long build.
@@ -309,6 +340,9 @@ The agent can start a command that goes on after its step: a server, a watcher, 
   panel, a command shows the end of its output, each has its time and its own **Stop**, and the
   arrow button beside a command takes you to its card. The line's **Stop** ends everything it lists, not the
   agent's turn.
+- **A server's address:** when a command in the background prints an address of this computer
+  (`http://localhost:5173`), the line gets **Open**, which opens it in your browser. With more
+  than one such command, each has its own **Open** under **Details**.
 - **A request that waits** (a subagent needs approval or has a question) gets a
   line of its own above that one, such as "2 subagents need approval"; **Open approval** (or **Open
   question**) shows the request and the subagent.

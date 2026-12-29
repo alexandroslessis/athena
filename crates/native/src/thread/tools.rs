@@ -38,6 +38,7 @@ use std::sync::Arc;
 
 use athena_core::delegation::{ProcessSnapshot, ProcessState};
 use athena_core::words::plural;
+use athena_tools::TodoItem;
 use serde_json::Value;
 
 use super::retry::RequestRetry;
@@ -57,6 +58,7 @@ pub enum ToolKind {
     Delegate,
     Memory,
     Skill,
+    Todo,
     Generic,
 }
 
@@ -81,6 +83,7 @@ impl ToolKind {
             "delegate_task" => ToolKind::Delegate,
             "memory" => ToolKind::Memory,
             "skill_manage" => ToolKind::Skill,
+            "todo_list" => ToolKind::Todo,
             _ => ToolKind::Generic,
         }
     }
@@ -293,6 +296,7 @@ impl SubTool {
             "memory" => "Used memory",
             "skill_view" => "Read a skill",
             "skill_manage" => "Changed a skill",
+            "todo_list" => "Updated the to-do list",
             // Another server's or a plugin's: its own name.
             other => return other.to_string(),
         };
@@ -440,6 +444,8 @@ pub enum Detail {
     /// The result as plain text (read, search, web).
     Text(Output),
     Delegate(Vec<Subtask>),
+    /// The to-do list as the call left it (CP12.12).
+    Todo { steps: Vec<TodoItem> },
     Write {
         message: String,
         link: Screen,
@@ -739,6 +745,7 @@ impl ToolCard {
             }
             Detail::Text(output) => !output.is_empty(),
             Detail::Delegate(tasks) => !tasks.is_empty(),
+            Detail::Todo { steps } => !steps.is_empty(),
             Detail::Write { message, .. } => !message.is_empty(),
             Detail::Generic { args, result } => !args.is_empty() || !result.is_empty(),
         }
@@ -771,6 +778,7 @@ impl ToolCard {
                 }
             }
             Detail::Write { message, .. } => parts.push(message.clone()),
+            Detail::Todo { steps } => parts.push(super::todo::plain(steps)),
             Detail::Generic { args, result } => {
                 parts.push(args.clone());
                 parts.push(result.plain());
@@ -956,7 +964,7 @@ impl ToolCard {
         };
         let owned = |key: &str| str_of(args, key).map(str::to_string);
         let text = match self.kind {
-            ToolKind::Command | ToolKind::Edit | ToolKind::Delegate => None,
+            ToolKind::Command | ToolKind::Edit | ToolKind::Delegate | ToolKind::Todo => None,
             ToolKind::Read => joined("paths")
                 .filter(|p| !p.is_empty())
                 .or_else(|| owned("path")),
@@ -1132,6 +1140,24 @@ impl ToolCard {
             ToolKind::Skill => {
                 self.title = skill_title(args);
             }
+            ToolKind::Todo => {
+                let writes = args
+                    .get("todos")
+                    .and_then(Value::as_array)
+                    .is_some_and(|todos| !todos.is_empty());
+                self.title = match writes {
+                    true => "Updated the to-do list",
+                    false => "Read the to-do list",
+                }
+                .to_string();
+                // A merge names only what changed: the list shows when the result is in.
+                let merge = args.get("merge").and_then(Value::as_bool) == Some(true);
+                let steps = match merge {
+                    true => Vec::new(),
+                    false => super::todo::steps_of(args),
+                };
+                self.detail = Detail::Todo { steps };
+            }
             ToolKind::Generic => {
                 self.title = self.name.clone();
                 self.subtitle = super::data::tool_summary(&self.name, args);
@@ -1196,6 +1222,17 @@ impl ToolCard {
             ToolKind::Search => self.finish_search(json.as_ref()),
             ToolKind::Web => self.finish_web(json.as_ref()),
             ToolKind::Delegate => self.finish_delegate(json.as_ref(), error.as_deref()),
+            ToolKind::Todo => match (self.status, &json) {
+                (Status::Done, Some(json)) => {
+                    let steps = super::todo::steps_of(json);
+                    if !steps.is_empty() {
+                        self.subtitle = format!("{} done", super::todo::count(&steps));
+                    }
+                    self.detail = Detail::Todo { steps };
+                }
+                // A refused list is read as it came.
+                _ => self.detail = Detail::Text(Output::new(result)),
+            },
             ToolKind::Memory | ToolKind::Skill => {
                 let message = json
                     .as_ref()
@@ -2535,7 +2572,7 @@ mod tests {
     #[test]
     fn an_unknown_tool_shows_its_name_arguments_and_result_as_they_are() {
         let card = done(
-            "todo_list",
+            "clipboard",
             json!({"todos": [{"id": "1"}]}),
             json!({"todos": []}),
         );

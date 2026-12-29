@@ -37,6 +37,8 @@ pub struct ToolEntry {
     pub card: ToolCard,
     /// The user opened the card (it stays open when the call ends).
     pub open: bool,
+    /// The reader asked for all of its long output ([`super::blocks`], CP12.12).
+    pub unfolded: bool,
     /// The user closed a running command's card, which opens by itself on its live output
     /// (CP10.3): it stays closed while it runs. Read through [`Self::shown_open`].
     pub closed_live: bool,
@@ -80,6 +82,7 @@ impl ToolEntry {
             call_id: call_id.to_string(),
             card,
             open: false,
+            unfolded: false,
             closed_live: false,
             pinned: Arc::new(AtomicBool::new(true)),
             started_ms: None,

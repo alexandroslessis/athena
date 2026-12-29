@@ -202,6 +202,12 @@ impl TimelineScroller {
         )
     }
 
+    /// The list moved by `distance` (down when it is positive), as a wheel would.
+    pub fn scroll_by(&mut self, distance: Pixels, cx: &mut Context<Self>) {
+        self.list.scroll_by(distance);
+        cx.notify();
+    }
+
     /// Row `ix` brought into view, whole when it fits: one that is on screen whole stays where it
     /// is, one cut off at an edge is moved by what is cut, and another one's top is put at the
     /// viewport's. One taller than the viewport stays wherever a part of it shows.

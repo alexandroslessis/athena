@@ -399,6 +399,11 @@ impl Workspace {
         // The panel reads only while it is open: it is open from the start when it was left open.
         let open = state.right_panel.open;
         right_panel.update(cx, |panel, cx| panel.set_visible(open, cx));
+        // The wrap switches as they were left (CP12.12).
+        cx.set_global(crate::thread::blocks::BlockPrefs {
+            wrap_code: !state.code_unwrapped,
+            wrap_output: state.output_wrapped,
+        });
         let show_hidden = state.show_hidden;
         let (files_folders, diff_folders) =
             (state.panel_folders.clone(), state.diff_folders.clone());
@@ -421,6 +426,16 @@ impl Workspace {
             // The thread on screen is looked at only while the window is in front.
             cx.observe_window_activation(window, |this, window, cx| {
                 this.window_activated(window, cx);
+            }),
+            cx.observe_global::<crate::thread::blocks::BlockPrefs>(|this, cx| {
+                let prefs = crate::thread::blocks::prefs(cx);
+                if (this.state.code_unwrapped, this.state.output_wrapped)
+                    != (!prefs.wrap_code, prefs.wrap_output)
+                {
+                    this.state.code_unwrapped = !prefs.wrap_code;
+                    this.state.output_wrapped = prefs.wrap_output;
+                    this.changed(cx);
+                }
             }),
         ];
         let listed = !matches!(model.read(cx).phase(), crate::model::Phase::Starting);
@@ -1081,6 +1096,7 @@ impl Workspace {
             "skill" | "skills" => (Section::Skills, screen.target.as_str()),
             "staging" => (Section::Staging, ""),
             "learned" => (Section::Learning, ""),
+            "providers" => (Section::Providers, ""),
             "user" => (Section::Memory, "user"),
             _ => (Section::Memory, "memory"),
         };

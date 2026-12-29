@@ -66,6 +66,7 @@ fn kind(kind: &RowKind) -> &'static str {
         RowKind::Reasoning { .. } => "reasoning",
         RowKind::Work(_) => "work",
         RowKind::Footer(_) => "footer",
+        RowKind::Failure { .. } => "error",
         RowKind::Notice { error: true, .. } => "error",
         RowKind::Notice {
             compaction: true, ..
@@ -158,6 +159,7 @@ fn every_kind_of_row_starts_on_one_left_edge() {
             text: String::new(),
             user_row: Some(3),
             last_row: Some(4),
+            failure: None,
         }
         .to_core("s"),
     );
@@ -244,7 +246,11 @@ fn every_kind_of_row_starts_on_one_left_edge() {
     for key in of(&all, "notice") {
         starts_at(&layout, &format!("notice-text:{key}"), key, 0.);
     }
-    for key in of(&all, "error").into_iter().chain(of(&all, "compacting")) {
+    for key in of(&all, "error") {
+        starts_at(&layout, &format!("failure-icon:{key}"), key, 0.);
+        starts_at(&layout, &format!("failure-title:{key}"), key, NEST);
+    }
+    for key in of(&all, "compacting") {
         starts_at(&layout, &format!("notice-icon:{key}"), key, 0.);
         starts_at(&layout, &format!("notice-text:{key}"), key, NEST);
     }

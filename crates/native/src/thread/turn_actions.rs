@@ -103,7 +103,12 @@ pub fn row(
         .and_then(|ix| read.rows()[ix].at_ms)
         .or(row.at_ms);
     // A turn that failed or was stopped keeps Retry in sight while nothing came after it.
-    let kept = footer.broken && !footer.woken && read.newest_footer() == Some(key) && !read.is_live();
+    // Where the error above offers Retry itself, it is not said twice.
+    let kept = footer.broken
+        && !footer.woken
+        && read.newest_footer() == Some(key)
+        && !read.is_live()
+        && !read.failure_offers_retry(key);
     let disabled = footer.busy || footer.user_row.is_none() || !read.can_retry(key);
     // Under a reply the first button's glyph is on the edge, its box outside it (CP11.10).
     let first_inset = button::Size::Xs.inset(!kept);

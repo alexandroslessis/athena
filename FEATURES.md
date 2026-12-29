@@ -113,6 +113,13 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   and diffs, reasoning, what subagents did, notes, errors) can be selected and has a right-click
   menu with Copy and Copy all; in YOLO the note after untrusted content is one short line with
   "Details" for every source, counted when it repeats in a turn, CP11.10),
+  (CP12.12: the agent's to-do list is a checklist in its card and a "3 of 7" row of the details card
+  with the steps in a pop-up list, the step at work named while a turn runs; `http` and `https`
+  addresses in command output are links that open in the browser on a click, and a background
+  command that prints a local address has **Open** in its line; code blocks and output over 20 lines
+  fold behind "Show all N lines" and `Ctrl+F` opens one that holds a match, with a remembered line
+  wrap switch beside Copy; a failed turn says in plain words what happened, what Athena did and what
+  to do, with **Open Providers** and **Retry**, the raw text under **Details**),
   a composer with modes (Manual, Plan, Accept edits, Auto, YOLO; a thread starts in Auto, or in the
   mode Settings ▸ General sets as the default for new threads, CP11.1), a model picker that stays
   open after a model so the effort can be chosen (CP11.1; it opens on the current model, CP11.9; favourites and the last picks stand on top, kept in `native-ui.json`, then the others under their provider's name, in the endpoints' order, each under the readable name its endpoint gives, and the same list serves a subagent's model and Settings; `/` lists commands, then skills, the ones used last first; `@` shows each kind with its own icon and a plain note; the permissions menu names every mode with what it asks; an approval of a long change says how much it shows and opens the rest, CP12.9), a red Stop button while a turn runs (CP11.9), `/` anywhere in a message (skills only after the first word) with skills as chips: several per message, kept in drafts, the queue and the sent message, a click opens the skill's text in the right panel (CP11.11), attachments and a queue (a long queued prompt folds at ten lines with "Show more" /

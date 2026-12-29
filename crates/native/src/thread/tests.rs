@@ -222,6 +222,7 @@ fn ended() -> CoreEvent {
         text: String::new(),
         user_row: None,
         last_row: None,
+        failure: None,
     }
     .to_core("s")
 }
@@ -598,6 +599,7 @@ fn a_turn_seen_from_the_middle_is_read_back_from_the_store_when_it_ends() {
             text: String::new(),
             user_row: None,
             last_row: None,
+            failure: None,
         }
         .to_core("s"),
     );
@@ -608,6 +610,7 @@ fn a_turn_seen_from_the_middle_is_read_back_from_the_store_when_it_ends() {
                 RowKind::User { text, .. } => format!("user:{text}"),
                 RowKind::Assistant { body } => format!("reply:{}", body.text(cx)),
                 RowKind::Notice { text, .. } => format!("notice:{text}"),
+                RowKind::Failure { failure, .. } => format!("notice:{}", failure.title),
                 _ => "other".to_string(),
             })
             .collect()
@@ -700,6 +703,7 @@ fn a_recorded_turn_replays_into_its_rows() {
                 RowKind::Taint { .. } => "taint".to_string(),
                 RowKind::Skills { .. } => "skills".to_string(),
                 RowKind::Background(_) => "background".to_string(),
+                RowKind::Failure { .. } => "failure".to_string(),
             })
             .collect()
     });
@@ -976,6 +980,7 @@ fn errors_and_statuses_become_notice_rows() {
             text: String::new(),
             user_row: None,
             last_row: None,
+            failure: None,
         }
         .to_core("s"),
     );
@@ -984,6 +989,7 @@ fn errors_and_statuses_become_notice_rows() {
             .iter()
             .filter_map(|r| match &r.kind {
                 RowKind::Notice { error, text, .. } => Some((*error, text.to_string())),
+                RowKind::Failure { failure, .. } => Some((true, failure.title.to_string())),
                 _ => None,
             })
             .collect()
@@ -1335,6 +1341,7 @@ mod skills;
 mod subagents;
 mod left_edge;
 mod now;
+mod readable;
 mod retry;
 mod timeline;
 mod tools;

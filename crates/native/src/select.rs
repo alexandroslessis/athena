@@ -45,6 +45,7 @@ use gpui_kit::{
 };
 
 use crate::thread::ansi;
+use crate::thread::links::Link;
 
 /// How often a drag held above or below a list scrolls it by a line.
 const SCROLL_EVERY: Duration = Duration::from_millis(60);
@@ -316,12 +317,23 @@ impl Selected {
     }
 }
 
-/// A virtual list a drag scrolls when it is held beyond its edge: which part its rows are.
+/// What a drag scrolls when it is held beyond the edge of a part's rows: which part they are.
 #[derive(Clone)]
 struct Scroller {
     part: usize,
-    handle: UniformListScrollHandle,
+    handle: Scrolls,
 }
+
+#[derive(Clone)]
+enum Scrolls {
+    /// The rows' own virtual list.
+    List(UniformListScrollHandle),
+    /// What the rows are in: the conversation (CP12.12, [`Block::scrolls_with`]).
+    Around(ScrollBy),
+}
+
+/// Scrolls something by a distance (down when it is positive).
+pub type ScrollBy = Rc<dyn Fn(Pixels, &mut App)>;
 
 /// One row as it was painted this frame.
 struct Painted {
@@ -345,6 +357,8 @@ struct State {
     scrolling: bool,
     /// The blocks built since the selection's window began its last frame.
     built: std::collections::HashSet<SharedString>,
+    /// The address the mouse went down on, opened if it comes up on it again (CP12.12).
+    pressed_link: Option<(WindowId, String)>,
 }
 
 #[derive(Clone, Default)]
@@ -568,7 +582,19 @@ impl Block {
 
     /// The virtual list that shows the lines part `part`: a drag held beyond its edge scrolls it.
     pub fn scrolls(&self, part: usize, handle: UniformListScrollHandle) {
-        *self.0.scroll.borrow_mut() = Some(Scroller { part, handle });
+        *self.0.scroll.borrow_mut() = Some(Scroller {
+            part,
+            handle: Scrolls::List(handle),
+        });
+    }
+
+    /// The lines part `part` has no list of its own: a drag held beyond the edge of what its rows
+    /// are in scrolls that, a line at a time.
+    pub fn scrolls_with(&self, part: usize, by: ScrollBy) {
+        *self.0.scroll.borrow_mut() = Some(Scroller {
+            part,
+            handle: Scrolls::Around(by),
+        });
     }
 
     /// Whether a drag or a selection is in this block.
@@ -584,6 +610,8 @@ pub struct Line {
     line: usize,
     text: SharedString,
     styled: Styled,
+    /// Addresses in the text that a click opens (CP12.12).
+    links: Vec<Link>,
 }
 
 enum Styled {
@@ -749,7 +777,15 @@ impl Line {
             line,
             styled: Styled::Plain(StyledText::new(text.clone())),
             text,
+            links: Vec::new(),
         }
+    }
+
+    /// The addresses of the text ([`crate::thread::links::find`]): a click on one opens it in the
+    /// browser. A drag from one selects, as anywhere on the line.
+    pub fn links(mut self, links: Vec<Link>) -> Self {
+        self.links = links;
+        self
     }
 
     /// Colours and styles over ranges of the text.
@@ -880,7 +916,7 @@ fn drag_to(store: &Store, window: WindowId, at: Point<Pixels>) -> bool {
 }
 
 /// One step of scrolling under a held drag; `false` when there is nothing more to scroll to.
-fn scroll_step(store: &Store, window: WindowId, at: Point<Pixels>) -> bool {
+fn scroll_step(store: &Store, window: WindowId, at: Point<Pixels>, cx: &mut App) -> bool {
     let state = store.0.borrow();
     let Some(s) = state
         .selected
@@ -892,17 +928,26 @@ fn scroll_step(store: &Store, window: WindowId, at: Point<Pixels>) -> bool {
     let Some((way, line)) = beyond(&state.rows, s, at) else {
         return false;
     };
-    let Some(scroll) = s.scroll.as_ref() else {
+    let Some(scroll) = s.scroll.clone() else {
         return false;
     };
-    scroll.handle.scroll_to_item(
-        line,
-        if way < 0 {
-            ScrollStrategy::Top
-        } else {
-            ScrollStrategy::Bottom
-        },
-    );
+    let height = state
+        .rows
+        .iter()
+        .find(|r| r.window == window && r.block == s.block && r.part == scroll.part)
+        .map_or(px(0.), |r| r.layout.line_height());
+    drop(state);
+    match scroll.handle {
+        Scrolls::List(handle) => handle.scroll_to_item(
+            line,
+            if way < 0 {
+                ScrollStrategy::Top
+            } else {
+                ScrollStrategy::Bottom
+            },
+        ),
+        Scrolls::Around(by) => by(height * way as f32, cx),
+    }
     true
 }
 
@@ -928,9 +973,9 @@ fn keep_scrolling(store: Store, window: &mut Window, cx: &mut App) {
         .spawn(cx, async move |cx| {
             loop {
                 cx.background_executor().timer(SCROLL_EVERY).await;
-                let more = cx.update(|window, _| {
+                let more = cx.update(|window, cx| {
                     let id = window.window_handle().window_id();
-                    let more = scroll_step(&store, id, window.mouse_position());
+                    let more = scroll_step(&store, id, window.mouse_position(), cx);
                     if more {
                         window.refresh();
                     }
@@ -963,7 +1008,12 @@ pub fn driver(menu_open: bool) -> impl IntoElement {
             }
             let down = store.clone();
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
-                if !phase.capture() || event.button != MouseButton::Left || menu_open {
+                if !phase.capture() || event.button != MouseButton::Left {
+                    return;
+                }
+                // Before any row takes the press: an address pressed earlier is no click now.
+                down.0.borrow_mut().pressed_link = None;
+                if menu_open {
                     return;
                 }
                 if event.modifiers.shift && event.click_count == 1 {
@@ -998,6 +1048,8 @@ pub fn driver(menu_open: bool) -> impl IntoElement {
             let up = store;
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
                 if phase.bubble() && event.button == MouseButton::Left {
+                    // The address it came up on has seen it (in the capture phase).
+                    up.0.borrow_mut().pressed_link = None;
                     finish(&up, window);
                 }
             });
@@ -1137,7 +1189,8 @@ impl IntoElement for Line {
 
 impl Element for Line {
     type RequestLayoutState = LayoutId;
-    type PrepaintState = Hitbox;
+    /// The line, and the places of its addresses on screen.
+    type PrepaintState = (Hitbox, Vec<(Hitbox, usize)>);
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -1172,7 +1225,7 @@ impl Element for Line {
         text: &mut LayoutId,
         window: &mut Window,
         cx: &mut App,
-    ) -> Hitbox {
+    ) -> Self::PrepaintState {
         let inner = window.layout_bounds(*text);
         match &mut self.styled {
             Styled::Plain(styled) => styled.prepaint(id, inspector, inner, &mut (), window, cx),
@@ -1184,7 +1237,29 @@ impl Element for Line {
                 }
             }
         }
-        window.insert_hitbox(bounds, HitboxBehavior::Normal)
+        let line = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        let mut places = Vec::new();
+        if !self.links.is_empty()
+            && let Styled::Plain(styled) = &self.styled
+        {
+            let layout = styled.layout();
+            let (visible, _, cut) = shown_len(layout, &self.text);
+            for (ix, link) in self.links.iter().enumerate() {
+                // A line cut short must not offer an address whose host the reader cannot see.
+                if link.range.end > self.text.len() || (cut && link.authority_end >= visible) {
+                    continue;
+                }
+                let end = if cut {
+                    link.range.end.min(visible)
+                } else {
+                    link.range.end
+                };
+                for quad in quads(layout, link.range.start..end, false) {
+                    places.push((window.insert_hitbox(quad, HitboxBehavior::Normal), ix));
+                }
+            }
+        }
+        (line, places)
     }
 
     fn paint(
@@ -1193,10 +1268,11 @@ impl Element for Line {
         inspector: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut LayoutId,
-        hitbox: &mut Hitbox,
+        prepaint: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
+        let (hitbox, places) = prepaint;
         let store = store_or_new(cx);
         let layout = match &self.styled {
             Styled::Plain(styled) => styled.layout().clone(),
@@ -1255,10 +1331,39 @@ impl Element for Line {
             }
         }
         window.set_cursor_style(CursorStyle::IBeam, hitbox);
+        let mut pressable = Vec::new();
+        for (place, ix) in places.drain(..) {
+            window.set_cursor_style(CursorStyle::PointingHand, &place);
+            let url = self.links[ix].url.clone();
+            pressable.push((place.clone(), url.clone()));
+            let id = window_id;
+            let released = store.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if !phase.capture() || event.button != MouseButton::Left || !place.is_hovered(window)
+                {
+                    return;
+                }
+                let open = {
+                    let mut state = released.0.borrow_mut();
+                    let same = state.pressed_link.as_ref() == Some(&(id, url.clone()));
+                    // A drag that selected text is not a click, nor is the second of two.
+                    let selected = state.selected.as_ref().is_some_and(|s| !s.is_empty());
+                    if same {
+                        state.pressed_link = None;
+                    }
+                    same && !selected && event.click_count == 1
+                };
+                if open {
+                    cx.open_url(&url);
+                }
+            });
+        }
         let (block, part, line, hitbox) = (self.block.clone(), self.part, self.line, hitbox.clone());
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             if phase.bubble() && event.button == MouseButton::Left && hitbox.is_hovered(window) {
                 press(&store, &block, part, line, event, window, cx);
+                let link = pressable.iter().find(|(place, _)| place.is_hovered(window));
+                store.0.borrow_mut().pressed_link = link.map(|(_, url)| (window_id, url.clone()));
                 // No click for what is around the text, and no selection of Kit's from here.
                 cx.stop_propagation();
                 window.prevent_default();

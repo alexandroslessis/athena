@@ -809,6 +809,11 @@ impl ThreadModel {
         })
     }
 
+    /// The scroll of the timeline on screen.
+    pub(in crate::thread) fn nested_scroll(&self) -> Option<gpui_kit::ScrollHandle> {
+        Some(self.subagents.get(self.subagents.open()?)?.run.scroll.clone())
+    }
+
     /// Changes the call `entry` of the timeline on screen, which stays where the reader has it;
     /// whether there is one.
     pub(super) fn with_nested(

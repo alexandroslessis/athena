@@ -3722,8 +3722,9 @@ impl PromptSource {
     }
 }
 
-/// The todo list from the last successful `todo_list` call, so it survives reopening a session.
-pub(crate) fn restore_todos(conversation: &Conversation) -> Vec<TodoItem> {
+/// The todo list from the last successful `todo_list` call, so it survives reopening a session
+/// (also what a front end shows as the thread's to-do list, `athena_core`'s `Core::todos`).
+pub fn restore_todos(conversation: &Conversation) -> Vec<TodoItem> {
     let todo_calls: std::collections::HashSet<&str> = conversation
         .messages()
         .iter()

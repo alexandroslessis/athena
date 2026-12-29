@@ -307,6 +307,10 @@ impl ThreadNow {
                     .flex()
                     .flex_shrink_0()
                     .gap(px(STOP_GAP))
+                    // Before the time, so the times and Stops stay in one column.
+                    .when_some(command.address.clone(), |d, url| {
+                        d.child(super::now::open_link(("now-command-open", ix), url, cx))
+                    })
                     .child(
                         div()
                             .id(("now-command-time", ix))
@@ -344,6 +348,7 @@ impl ThreadNow {
                     &tail.output,
                     &tail.scroll,
                     Some(&tail.pinned),
+                    true,
                     &palette,
                     dark,
                     &mono,

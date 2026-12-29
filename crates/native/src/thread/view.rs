@@ -1156,6 +1156,9 @@ fn render_row(
             text,
             compaction,
         } => notice_row(model, row, *error, *compaction, text, cx),
+        RowKind::Failure { failure, open } => {
+            super::failure::row(model, row.key, failure, *open, cx)
+        }
         RowKind::Taint {
             short,
             full,
@@ -1202,6 +1205,13 @@ fn render_row(
                 })
                 .when(producing, |d| {
                     let color = cx.design_theme().palette.muted_foreground.hsla();
+                    // The step the agent is at, where no "Working for" header names it (CP12.12).
+                    let step = {
+                        let read = model.read(cx);
+                        read.step_at_work()
+                            .filter(|_| read.step_in_header().is_none())
+                            .map(|step| SharedString::from(step.to_string()))
+                    };
                     d.child(
                         div()
                             .id("activity")
@@ -1215,6 +1225,21 @@ fn render_row(
                                     .child(motion::dots("activity-dots", color))
                                     .probe(),
                             )
+                            .when_some(step, |d, step| {
+                                d.items_center().child(
+                                    div()
+                                        .id("activity-step")
+                                        .ml(px(8.))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(text::XS.size())
+                                        .line_height(text::XS.line_height())
+                                        .text_color(color)
+                                        .child(step.clone())
+                                        .probe_text(step),
+                                )
+                            })
                             .probe(),
                     )
                 })
@@ -1578,6 +1603,7 @@ fn user_row(
                         None => TextView::markdown(("user-text", key), text.clone()),
                     };
                     let view = markdown::user_message(view, cx);
+                    let view = markdown::folding(view, text, model, row.key, cx);
                     let surface = palette.message_surface.hsla();
                     d.child(folding_text(("user-text-box", key), view, folded, surface))
                 })
@@ -1688,7 +1714,13 @@ fn assistant_row(
                 // a11y: a right click, which only opens our menu (its entries have buttons or keys of their own).
                 .on_mouse_down(MouseButton::Right, message_menu(model, row.key))
                 .min_w_0()
-                .child(body_view(body, held.as_ref(), ("message", key), cx))
+                .child(markdown::folding(
+                    body_view(body, held.as_ref(), ("message", key), cx),
+                    &body.text(cx),
+                    model,
+                    row.key,
+                    cx,
+                ))
                 .probe(),
         )
         .children(own)

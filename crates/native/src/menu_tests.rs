@@ -532,46 +532,57 @@ fn a_drag_in_an_opened_cards_output_selects_and_copies_without_closing_the_card(
 ) {
     let (mut cx, model) = thread(cx, Vec::new());
     command_call(&mut cx, &model);
-    finished(&mut cx, &model, &numbered(40));
+    finished(&mut cx, &model, &numbered(30));
     let head = first(&mut cx, "entry-head:");
     let at = bounds(&mut cx, &head).center();
     click(&mut cx, at);
     let body = head.replace("entry-head", "entry-body");
     assert!(there(&mut cx, &body), "the card opened");
+    assert!(!visible_row(&mut cx, "line 10"), "folded to its last lines (CP12.12)");
 
-    let from = at_row(&mut cx, "line 02", 0);
-    let to = at_row(&mut cx, "line 04", 4);
+    let from = at_row(&mut cx, "line 12", 0);
+    let to = at_row(&mut cx, "line 14", 4);
     drag(&mut cx, from, to);
-    assert_eq!(selected(&mut cx).as_deref(), Some("line 02\nline 03\nline"));
+    assert_eq!(selected(&mut cx).as_deref(), Some("line 12\nline 13\nline"));
     assert!(there(&mut cx, &body), "a drag does not toggle the card");
     set_clipboard(&mut cx, "NOTHING COPIED");
     // Ctrl+C itself.
     keys(&mut cx, "ctrl-c");
-    assert_eq!(clipboard(&mut cx), "line 02\nline 03\nline");
+    assert_eq!(clipboard(&mut cx), "line 12\nline 13\nline");
 
     // A press elsewhere drops it.
     click(&mut cx, point(px(780.), px(660.)));
     assert_eq!(selected(&mut cx), None);
+}
 
-    // Held below the list, it scrolls, and what is copied includes lines that were never on
-    // screen together.
+/// A finished output has no scroll of its own (CP12.12): a drag held below the conversation
+/// scrolls that, and what is copied includes lines that were never on screen together.
+#[gpui_kit::test]
+fn a_drag_held_below_a_long_finished_output_scrolls_the_conversation(cx: &mut TestAppContext) {
+    let (mut cx, model) = thread(cx, Vec::new());
+    command_call(&mut cx, &model);
+    finished(&mut cx, &model, &numbered(90));
+    let head = first(&mut cx, "entry-head:");
+    let at = bounds(&mut cx, &head).center();
+    click(&mut cx, at);
+    let fold = head.replace("entry-head", "fold-button");
+    let at = bounds(&mut cx, &fold).center();
+    click(&mut cx, at);
+    assert!(visible_row(&mut cx, "line 01") && !visible_row(&mut cx, "line 90"));
+
     let from = at_row(&mut cx, "line 01", 0);
-    let list = bounds(&mut cx, &head.replace("entry-head", "output"));
-    let below = point(list.left() + px(300.), list.bottom() + px(60.));
+    let below = point(from.x + px(300.), px(699.));
     cx.update(|window, cx| {
         window.pointer_down(from, MouseButton::Left, cx);
         window.pointer_move(below, Some(MouseButton::Left), cx);
     });
-    for _ in 0..60 {
+    for _ in 0..120 {
         cx.executor().advance_clock(Duration::from_millis(70));
         frame(&mut cx);
     }
     cx.update(|window, cx| window.pointer_up(below, MouseButton::Left, cx));
     frame(&mut cx);
-    let text = selected(&mut cx).expect("a selection");
-    assert!(text.starts_with("line 01\n"), "{text:?}");
-    assert!(text.ends_with("line 40"), "{text:?}");
-    assert_eq!(text.lines().count(), 40, "every line between, once");
+    assert_eq!(selected(&mut cx), Some(numbered(90)), "every line, once");
 }
 
 #[gpui_kit::test]
@@ -600,6 +611,25 @@ fn selected_live_output_is_held_in_the_card_that_is_open_by_itself(cx: &mut Test
     assert_eq!(selected(&mut cx), None);
     assert!(visible_row(&mut cx, "line 30"), "the newest lines are back");
     assert!(!there(&mut cx, &held));
+
+    // Held above the list, it scrolls, and what is copied includes lines that were never on
+    // screen together.
+    let from = at_row(&mut cx, "line 30", 7);
+    let list = bounds(&mut cx, &head.replace("entry-head", "output"));
+    let above = point(list.left() + px(1.), list.top() - px(60.));
+    cx.update(|window, cx| {
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(above, Some(MouseButton::Left), cx);
+    });
+    for _ in 0..60 {
+        cx.executor().advance_clock(Duration::from_millis(70));
+        frame(&mut cx);
+    }
+    cx.update(|window, cx| window.pointer_up(above, MouseButton::Left, cx));
+    frame(&mut cx);
+    let text = selected(&mut cx).expect("a selection");
+    // Above the list the selection goes on into the command's own line.
+    assert!(text.ends_with(&numbered(30)), "every line between, once: {text:?}");
 }
 
 #[gpui_kit::test]
@@ -1295,6 +1325,7 @@ fn every_body_of_the_thread_selects_and_has_copy_and_copy_all(cx: &mut TestAppCo
             text: String::new(),
             user_row: None,
             last_row: None,
+            failure: None,
         }),
     );
     let (reasoning, note) = cx.update(|_, cx| {
@@ -1366,7 +1397,14 @@ fn every_body_of_the_thread_selects_and_has_copy_and_copy_all(cx: &mut TestAppCo
         ("The provider failed badly.", "failed"),
     ] {
         let (from, to) = across(&mut cx, row, part);
-        assert_eq!(copies(&mut cx, from, to), (part.into(), row.into()));
+        // A failed turn says what Athena did under what happened (CP12.12).
+        let whole = match row {
+            "The provider failed badly." => {
+                format!("{row}\nIt had switched to the fallback model.")
+            }
+            _ => row.to_string(),
+        };
+        assert_eq!(copies(&mut cx, from, to), (part.into(), whole));
     }
     let (from, to) = across(&mut cx, "Session usage so far", "usage");
     let (picked, whole) = copies(&mut cx, from, to);
@@ -1486,4 +1524,62 @@ fn a_subagents_timeline_selects_and_has_copy_and_copy_all(cx: &mut TestAppContex
     );
     assert!("They land in the view.".starts_with(&picked), "{picked:?}");
     assert_eq!(answered, whole);
+}
+
+// --- addresses (CP12.12) ------------------------------------------------------------------------
+
+#[gpui_kit::test]
+fn an_address_in_a_commands_output_opens_on_a_click_and_a_dangerous_one_is_text(
+    cx: &mut TestAppContext,
+) {
+    let (mut cx, model) = thread(cx, Vec::new());
+    command_call(&mut cx, &model);
+    let safe = "Local: http://localhost:5173/";
+    let bad = "see javascript:alert(1) file:///etc/passwd http://user@evil.example/";
+    finished(&mut cx, &model, &format!("{safe}\n{bad}"));
+    let head = first(&mut cx, "entry-head:");
+    let at = bounds(&mut cx, &head).center();
+    click(&mut cx, at);
+    assert_eq!(cx.opened_url(), None, "nothing opens by itself");
+
+    for part in ["javascript", "file:", "user@"] {
+        let at = at_row(&mut cx, bad, bad.find(part).unwrap() + 2);
+        click(&mut cx, at);
+        assert_eq!(cx.opened_url(), None, "{part} is text");
+    }
+
+    // A drag across it selects and opens nothing.
+    let from = at_row(&mut cx, safe, safe.find("http").unwrap() + 1);
+    let to = at_row(&mut cx, safe, safe.len() - 1);
+    drag(&mut cx, from, to);
+    assert_eq!(cx.opened_url(), None);
+    click(&mut cx, point(px(780.), px(660.)));
+
+    let at = at_row(&mut cx, safe, safe.find("localhost").unwrap() + 2);
+    click(&mut cx, at);
+    assert_eq!(cx.opened_url().as_deref(), Some("http://localhost:5173/"));
+}
+
+#[gpui_kit::test]
+fn an_address_that_was_pressed_and_left_does_not_open_on_a_later_release(cx: &mut TestAppContext) {
+    let (mut cx, model) = thread(cx, Vec::new());
+    command_call(&mut cx, &model);
+    let line = "Local: http://localhost:5173/";
+    finished(&mut cx, &model, line);
+    let head = first(&mut cx, "entry-head:");
+    let at = bounds(&mut cx, &head).center();
+    click(&mut cx, at);
+    let link = at_row(&mut cx, line, line.find("localhost").unwrap() + 2);
+    let away = point(px(780.), px(660.));
+    for (down, up) in [(link, away), (away, link)] {
+        cx.update(|window, cx| {
+            window.pointer_down(down, MouseButton::Left, cx);
+            window.pointer_move(up, Some(MouseButton::Left), cx);
+            window.pointer_up(up, MouseButton::Left, cx);
+        });
+        frame(&mut cx);
+        assert_eq!(cx.opened_url(), None);
+    }
+    click(&mut cx, link);
+    assert_eq!(cx.opened_url().as_deref(), Some("http://localhost:5173/"));
 }

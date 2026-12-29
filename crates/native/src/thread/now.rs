@@ -48,6 +48,7 @@ use super::OpenSubagent;
 use crate::design::{
     a11y::AccessibleExt as _,
     tokens::{radius, text},
+    tooltip::TipExt as _,
 };
 use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
@@ -61,6 +62,8 @@ pub(super) struct Command {
     pub started_ms: i64,
     /// None for a command a script started: it has no card to go to.
     pub card: Option<JobCard>,
+    /// The address of this machine it printed (CP12.12).
+    pub address: Option<SharedString>,
 }
 
 /// A background subagent that runs.
@@ -114,6 +117,7 @@ pub(super) fn commands(thread: &ThreadModel) -> Vec<Command> {
                 .call_id
                 .as_ref()
                 .map(|_| JobCard::Process(process.id.clone())),
+            address: thread.address_of(&process.id).cloned(),
         })
         .collect();
     commands.sort_by(|a, b| (a.started_ms, &a.id).cmp(&(b.started_ms, &b.id)));
@@ -535,6 +539,11 @@ impl ThreadNow {
                     .into_any_element(),
             );
         }
+        // One server: "Open" here. Of several, each has its own in Details.
+        let mut addresses = commands.iter().filter_map(|c| c.address.clone());
+        if let (Some(url), None) = (addresses.next(), addresses.next()) {
+            actions.push(open_link("now-open", url, cx));
+        }
         let open = self.open;
         actions.push(link(
             "now-details",
@@ -741,6 +750,26 @@ fn line(
                 .children(actions),
         )
         .probe()
+        .into_any_element()
+}
+
+/// "Open" for the address a command printed: in the browser, on the click only.
+pub(super) fn open_link(id: impl Into<ElementId>, url: SharedString, cx: &App) -> AnyElement {
+    let palette = cx.design_theme().palette;
+    let tip = url.clone();
+    div()
+        .id(id.into())
+        .flex_shrink_0()
+        .rounded(radius::SM)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(palette.foreground.hsla())
+        .child("Open")
+        .control(Role::Button, format!("Open {url}"), palette.ring.hsla())
+        .cursor_pointer()
+        .hover(|s| s.underline())
+        .on_click(move |_, _, cx| cx.open_url(&url))
+        .tip(move |window, cx| crate::design::tooltip::view(tip.clone(), None, window, cx))
+        .probe_text("Open")
         .into_any_element()
 }
 

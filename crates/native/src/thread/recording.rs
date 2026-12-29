@@ -17,6 +17,7 @@
 use std::time::Duration;
 
 use athena_core::{CoreEvent, Outcome, TurnEnd, transcript::PersistedTurn};
+use athena_llm::conversation::message::MessageErrorKind;
 use athena_runtime::TurnStatus;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -81,6 +82,9 @@ pub enum Recorded {
         user_row: Option<usize>,
         #[serde(default)]
         last_row: Option<usize>,
+        /// The class of a provider's error and its own text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<(MessageErrorKind, String)>,
     },
     Idle,
 }
@@ -227,6 +231,7 @@ impl Recorded {
                 text: end.text.clone(),
                 user_row: end.persisted.user_row_ids.first().copied(),
                 last_row: end.persisted.final_assistant_row_id,
+                failure: end.failure.clone(),
             },
             CoreEvent::Idle { .. } => Recorded::Idle,
             _ => return None,
@@ -311,6 +316,7 @@ impl Recorded {
                 text,
                 user_row,
                 last_row,
+                failure,
             } => {
                 let (status, outcome) = match outcome.as_str() {
                     "interrupted" => (TurnStatus::Cancelled, Outcome::Interrupted),
@@ -329,7 +335,7 @@ impl Recorded {
                         status,
                         outcome,
                         error: error.clone(),
-                        failure: None,
+                        failure: failure.clone(),
                         failed_provider: String::new(),
                         failed_model: String::new(),
                         text: text.clone(),

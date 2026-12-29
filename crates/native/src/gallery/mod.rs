@@ -203,6 +203,7 @@ register_stories![
     thread::THREAD_NOW,
     thread::THREAD_TOLD,
     thread::THREAD_FIND,
+    thread::THREAD_READABLE,
     thread::TOOLS_COMMAND,
     thread::TOOLS_EDIT,
     thread::TOOLS_LOOKUP,
@@ -215,6 +216,7 @@ register_stories![
     header::THREAD_HEADER,
     details::THREAD_DETAILS,
     details::THREAD_DETAILS_SKILLS,
+    details::THREAD_DETAILS_TODOS,
     details::THREAD_DETAILS_SUBAGENTS,
     details::THREAD_DETAILS_AGENT,
     details::BRANCH_SELECTOR,
@@ -335,8 +337,8 @@ pub fn interact(interaction: Interaction, window: &mut Window, cx: &mut App) {
             window.pointer_down(center, MouseButton::Left, cx);
         }
         Interaction::Click(id) => {
-            window.hover(id, cx);
-            let center = window.find(id).bounds().center();
+            window.hover(element_id(id), cx);
+            let center = window.find(element_id(id)).bounds().center();
             window.pointer_down(center, MouseButton::Left, cx);
             window.pointer_up(center, MouseButton::Left, cx);
         }

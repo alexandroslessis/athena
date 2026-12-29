@@ -127,8 +127,25 @@ impl ThreadModel {
         .detach();
     }
 
+    /// The address of this machine that the background command `id` printed ("Open").
+    pub fn address_of(&self, id: &str) -> Option<&gpui_kit::SharedString> {
+        self.addresses.get(id).map(|(url, _)| url)
+    }
+
     /// Puts `process` in the list, unless the list has newer news of it; whether it did.
     fn keep_process(&mut self, process: Arc<ProcessSnapshot>) -> bool {
+        // A server says where it listens when it starts. A line can come in pieces
+        // (`http://localhost:51`, then `73/`): an address read from an unfinished one is kept
+        // only until more of it is there.
+        let had = self.addresses.get(&process.id);
+        if had.is_none_or(|(_, whole)| !whole)
+            && process.tail.contains("://")
+            && let Some((url, whole)) =
+                super::super::links::first_local(&super::super::ansi::parse(&process.tail))
+            && had.is_none_or(|(had, _)| url.starts_with(had.as_ref()))
+        {
+            self.addresses.insert(process.id.clone(), (url.into(), whole));
+        }
         if process.state != ProcessState::Running {
             self.stopping.remove(&process.id);
         }

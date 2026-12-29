@@ -57,6 +57,7 @@ impl Rig {
                     RowKind::User { text, .. } => format!("user:{text}"),
                     RowKind::Assistant { body } => format!("reply:{}", body.text(cx)),
                     RowKind::Notice { text, .. } => format!("notice:{text}"),
+                    RowKind::Failure { failure, .. } => format!("notice:{}", failure.plain()),
                     _ => "other".into(),
                 })
                 .collect()

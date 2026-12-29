@@ -67,6 +67,7 @@ use tokio::sync::mpsc;
 
 use super::delegations::Subagents;
 use super::data::{Attachment, FileChip, HistoryItem, HistoryPage, PAGE};
+use super::failure::{Did, Failure};
 use super::find::{FindState, Painted};
 use super::header_data::{Exported, GitState, HeaderInfo};
 use super::retry::RequestRetry;
@@ -244,6 +245,12 @@ pub enum RowKind {
         count: u32,
         open: bool,
     },
+    /// A failed turn in plain words (CP12.12, [`super::failure`]), the provider's text behind
+    /// "Details" (`open`).
+    Failure {
+        failure: Box<Failure>,
+        open: bool,
+    },
     /// Where a context compaction happened (CP10.4): a divider that stays in the history, with
     /// the sizes it went between and the row's time.
     Compaction {
@@ -411,6 +418,10 @@ struct LiveTurn {
     woken: bool,
     started_ms: i64,
     usage: Option<Usage>,
+    /// The tries after the first of the request that is out, and whether the turn moved to the
+    /// fallback model: what a failure says Athena did (CP12.12).
+    retries: usize,
+    fell_back: bool,
 }
 
 impl LiveTurn {
@@ -508,10 +519,18 @@ pub struct ThreadModel {
     skills: Vec<ThreadSkill>,
     skills_arrived: Vec<LoadedSkill>,
     skills_generation: u64,
+    /// The agent's to-do list (CP12.12): as the newest successful `todo_list` call left it.
+    todos: Vec<athena_tools::TodoItem>,
+    todos_generation: u64,
+    /// Rows whose long code blocks the reader asked to see whole (CP12.12).
+    unfolded_code: std::collections::HashSet<u64>,
     /// A jump to a message not loaded yet: older pages are read until it is.
     jump: Option<Jump>,
     /// The thread's background commands, oldest first (CP11.24, `model/processes.rs`).
     processes: Vec<Arc<ProcessSnapshot>>,
+    /// The first address of this machine each background command printed, by its id (CP12.12):
+    /// kept, since its output's tail moves on. `false`: the line it is in may not be whole yet.
+    addresses: HashMap<String, (SharedString, bool)>,
     /// Those told to stop that have not ended yet.
     stopping: HashSet<String>,
     /// The thread's subagents that run in the background, oldest first (CP11.25), and the ids of
@@ -735,9 +754,13 @@ impl ThreadModel {
             skills: Vec::new(),
             skills_arrived: Vec::new(),
             skills_generation: 0,
+            todos: Vec::new(),
+            todos_generation: 0,
+            unfolded_code: Default::default(),
             jump: None,
             find: FindState::default(),
             processes: Vec::new(),
+            addresses: Default::default(),
             stopping: Default::default(),
             children: Vec::new(),
             children_ended: Default::default(),
@@ -751,8 +774,95 @@ impl ThreadModel {
         model.load_page(None, Load::First, cx);
         model.read_index(cx);
         model.read_skills(cx);
+        model.read_todos(false, cx);
         model.refresh_header(cx);
+        // Wrapping long lines changes the height of every row with a block.
+        cx.observe_global::<super::blocks::BlockPrefs>(|this, cx| {
+            this.scroller.update(cx, |list, cx| list.remeasure(cx));
+            cx.notify();
+        })
+        .detach();
         model
+    }
+
+    // --- the to-do list (CP12.12) -------------------------------------------------------------
+
+    /// The agent's to-do list.
+    pub fn todos(&self) -> &[athena_tools::TodoItem] {
+        &self.todos
+    }
+
+    /// The step the running turn is at, as the list has it.
+    pub fn step_at_work(&self) -> Option<&str> {
+        self.live.as_ref()?;
+        super::todo::at_work(&self.todos).map(|step| step.content.trim())
+    }
+
+    /// The row whose "Working for" header names [`Self::step_at_work`]: the newest one, when it is
+    /// a run of calls with a header. Else the step stands beside the dots.
+    pub fn step_in_header(&self) -> Option<u64> {
+        let row = self.rows.last()?;
+        let RowKind::Work(group) = &row.kind else {
+            return None;
+        };
+        (group.calls().count() > 1 && group.running()).then_some(row.key)
+    }
+
+    fn set_todos(&mut self, todos: Vec<athena_tools::TodoItem>, cx: &mut Context<Self>) {
+        // A read that is on its way is older than this.
+        self.todos_generation += 1;
+        if self.todos != todos {
+            self.todos = todos;
+            self.remeasure_last(cx);
+            cx.notify();
+        }
+    }
+
+    /// Reads the list from the store: when the thread opens, and when its history was cut or not
+    /// seen whole. `keep` leaves the list as it is when the store has none (a compaction summarised
+    /// the calls away, the agent still has its list).
+    fn read_todos(&mut self, keep: bool, cx: &mut Context<Self>) {
+        if self.replaying {
+            return;
+        }
+        self.todos_generation += 1;
+        let generation = self.todos_generation;
+        let (backend, session) = (self.backend.clone(), self.session.clone());
+        cx.spawn(async move |this, cx| {
+            let read = cx
+                .background_spawn(async move { backend.todos(&session) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.todos_generation != generation {
+                    return;
+                }
+                if let Ok(todos) = read
+                    && (!keep || !todos.is_empty())
+                {
+                    this.set_todos(todos, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    // --- long code blocks (CP12.12) -----------------------------------------------------------
+
+    /// Whether the long code blocks of row `key` are shown whole.
+    pub fn code_unfolded(&self, key: u64) -> bool {
+        self.unfolded_code.contains(&key)
+    }
+
+    /// Shows the long code blocks of row `key` whole, or folds them again.
+    pub fn toggle_code_fold(&mut self, key: u64, cx: &mut Context<Self>) {
+        let Some(ix) = self.index_of(key) else {
+            return;
+        };
+        if !self.unfolded_code.remove(&key) {
+            self.unfolded_code.insert(key);
+        }
+        self.toggled(ix, cx);
+        cx.notify();
     }
 
     // --- the header's data --------------------------------------------------------------------
@@ -1277,17 +1387,20 @@ impl ThreadModel {
                     // them, stay (finding 33: the whole list used to be replaced and scrolled to
                     // the end, under a reader who was reading above).
                     Some((from, at)) => {
-                        let turn =
+                        let mut turn =
                             with_message_ids(self.rows_of(&page.items[at..]), &page.message_ids);
+                        let to = keep_from + usize::from(self.same_failure(&mut turn, keep_from));
                         let count = turn.len();
-                        self.rows.splice(from..keep_from, turn);
+                        self.rows.splice(from..to, turn);
                         self.scroller
-                            .update(cx, |list, cx| list.splice(from..keep_from, count, cx));
+                            .update(cx, |list, cx| list.splice(from..to, count, cx));
                     }
                     None => {
-                        let rows = with_message_ids(self.rows_of(&page.items), &page.message_ids);
+                        let mut rows =
+                            with_message_ids(self.rows_of(&page.items), &page.message_ids);
                         self.start = page.start;
-                        let kept = self.rows.split_off(keep_from);
+                        let to = keep_from + usize::from(self.same_failure(&mut rows, keep_from));
+                        let kept = self.rows.split_off(to);
                         self.rows = rows;
                         self.rows.extend(kept);
                         let total = self.rows.len();
@@ -1328,6 +1441,28 @@ impl ThreadModel {
         self.continue_jump(cx);
         self.open_unsent(cx);
         cx.notify();
+    }
+
+    /// Whether the row at `at`, pushed as the turn ended, is the failure that `stored`, the turn
+    /// read back, ends with. That one then says what this one does (it also knows what Athena
+    /// did), and this one is not to be kept: the turn failed once.
+    fn same_failure(&self, stored: &mut [Row], at: usize) -> bool {
+        let Some(RowKind::Failure { failure, open }) = self.rows.get(at).map(|r| &r.kind) else {
+            return false;
+        };
+        let same = stored
+            .iter_mut()
+            .rev()
+            .take_while(|r| !matches!(r.kind, RowKind::User { .. }))
+            .find(|r| matches!(r.kind, RowKind::Failure { .. }));
+        let Some(row) = same else {
+            return false;
+        };
+        row.kind = RowKind::Failure {
+            failure: failure.clone(),
+            open: *open,
+        };
+        true
     }
 
     /// Where a turn read back from the store goes: the last user row before `keep_from` (the
@@ -1466,14 +1601,18 @@ impl ThreadModel {
                 },
                 None,
             ),
-            HistoryItem::Failed { text } => (
-                RowKind::Notice {
-                    error: true,
-                    text: text.clone().into(),
-                    compaction: false,
-                },
-                None,
-            ),
+            HistoryItem::Failed { text, kind, error } => {
+                let mut failure = Failure::of(Some(*kind), error, Did::default());
+                // What the store says of the turn: whether anything may have run.
+                failure.did = Some(text.clone().into());
+                (
+                    RowKind::Failure {
+                        failure: Box::new(failure),
+                        open: false,
+                    },
+                    None,
+                )
+            }
             HistoryItem::Compaction {
                 tokens_before,
                 tokens_after,
@@ -1633,10 +1772,41 @@ impl ThreadModel {
         }
     }
 
-    /// Opens or closes a notice's "Details".
+    /// The turn footer that "Retry" on the failure row `key` re-runs: its own turn's, while it is
+    /// the newest and can be run again.
+    pub fn retry_footer_of(&self, key: u64) -> Option<u64> {
+        let ix = self.index_of(key)?;
+        let footer = self.rows[ix + 1..]
+            .iter()
+            .take_while(|r| !matches!(r.kind, RowKind::User { .. }))
+            .find(|r| matches!(r.kind, RowKind::Footer(_)))?;
+        let RowKind::Footer(turn) = &footer.kind else {
+            return None;
+        };
+        (!turn.woken && !turn.busy && turn.user_row.is_some() && self.can_retry(footer.key))
+            .then_some(footer.key)
+    }
+
+    /// Whether a failure row above the footer `footer` offers its "Retry" (the footer then does
+    /// not keep its own in sight).
+    pub fn failure_offers_retry(&self, footer: u64) -> bool {
+        let Some(ix) = self.index_of(footer) else {
+            return false;
+        };
+        self.rows[..ix]
+            .iter()
+            .rev()
+            .take_while(|r| !matches!(r.kind, RowKind::User { .. } | RowKind::Footer(_)))
+            .any(|r| {
+                matches!(&r.kind, RowKind::Failure { failure, .. } if failure.retry)
+                    && self.retry_footer_of(r.key) == Some(footer)
+            })
+    }
+
+    /// Opens or closes a notice's or a failure's "Details".
     pub fn toggle_notice(&mut self, key: u64, cx: &mut Context<Self>) {
         if let Some((ix, row)) = self.row_mut(key)
-            && let RowKind::Taint { open, .. } = &mut row.kind
+            && let RowKind::Taint { open, .. } | RowKind::Failure { open, .. } = &mut row.kind
         {
             *open = !*open;
             self.toggled(ix, cx);
@@ -1684,6 +1854,23 @@ impl ThreadModel {
             && let Some(e) = group.entry_mut(entry)
         {
             e.toggle();
+            self.toggled(ix, cx);
+            cx.notify();
+        }
+    }
+
+    /// Shows a finished card's long output whole, or folds it again (CP12.12).
+    pub fn toggle_output_fold(&mut self, key: u64, entry: u64, cx: &mut Context<Self>) {
+        let turn = |e: &mut ToolEntry| e.unfolded = !e.unfolded;
+        if key == SUBAGENT_ROW {
+            self.with_nested(entry, cx, turn);
+            return;
+        }
+        if let Some((ix, row)) = self.row_mut(key)
+            && let RowKind::Work(group) = &mut row.kind
+            && let Some(e) = group.entry_mut(entry)
+        {
+            turn(e);
             self.toggled(ix, cx);
             cx.notify();
         }
@@ -1825,11 +2012,23 @@ impl ThreadModel {
             self.drop_last_try(cx);
         }
         self.retry = RequestRetry::after(self.retry.take(), event, now_ms);
+        if let RetryEvent::Trying { attempt, .. } = event
+            && let Some(live) = &mut self.live
+        {
+            live.retries = *attempt;
+        }
         // Its height can differ from what was there (the buttons of the wait).
         if let Some(ix) = self.rows.len().checked_sub(1) {
             self.remeasure(ix, cx);
         }
         cx.notify();
+    }
+
+    /// The request that was out has been answered: its tries are over.
+    fn request_answered(&mut self) {
+        if let Some(live) = &mut self.live {
+            live.retries = 0;
+        }
     }
 
     /// Takes the thinking of a failed try off the screen: the next one thinks again, and showing
@@ -2140,6 +2339,7 @@ impl ThreadModel {
             let _ = this.update(cx, |this, cx| {
                 // The dropped turn's skills and subagents went with it.
                 if done.is_ok() {
+                    this.read_todos(false, cx);
                     this.read_skills(cx);
                     this.read_delegations(cx);
                 }
@@ -2740,6 +2940,15 @@ impl ThreadModel {
 
     /// A folded prompt holding the current match opens, so the match can be seen.
     fn unfold_for_find(&mut self, ix: usize, cx: &mut Context<Self>) {
+        // Its long code blocks too: the match may be in the lines a fold hides (CP12.12).
+        let (key, source) = match &self.rows[ix].kind {
+            RowKind::User { text, .. } => (self.rows[ix].key, text.to_string()),
+            RowKind::Assistant { body } => (self.rows[ix].key, body.text(cx).to_string()),
+            _ => return,
+        };
+        if super::blocks::has_long_code(&source) && self.unfolded_code.insert(key) {
+            self.remeasure(ix, cx);
+        }
         if let RowKind::User {
             text,
             expanded,
@@ -3010,6 +3219,7 @@ impl ThreadModel {
         self.scroller.update(cx, |list, cx| list.reset(0, cx));
         self.load_page(None, Load::First, cx);
         self.read_skills(cx);
+        self.read_todos(false, cx);
         cx.notify();
     }
 
@@ -3043,6 +3253,7 @@ impl ThreadModel {
                 tokens_before,
                 tokens_after,
             } => Some(super::data::compaction_label(*tokens_before, *tokens_after)),
+            RowKind::Failure { failure, .. } => Some(failure.plain()),
             RowKind::Work(_) | RowKind::Footer(_) => None,
         }
     }
@@ -3338,8 +3549,12 @@ impl ThreadModel {
                     }
                 }
             }
-            CoreEvent::ReasoningDelta { text, .. } => self.reasoning_delta(text, now_ms, cx),
+            CoreEvent::ReasoningDelta { text, .. } => {
+                self.request_answered();
+                self.reasoning_delta(text, now_ms, cx);
+            }
             CoreEvent::TextDelta { text, .. } => {
+                self.request_answered();
                 self.end_reasoning(now_ms, cx);
                 self.text_delta(text, now_ms, cx);
             }
@@ -3349,6 +3564,7 @@ impl ThreadModel {
                 args,
                 ..
             } => {
+                self.request_answered();
                 self.end_reasoning(now_ms, cx);
                 self.tool_started(tool_id, name, args, now_ms, cx);
             }
@@ -3385,6 +3601,7 @@ impl ThreadModel {
                 }
                 if let Some((ix, entry)) = self.entry_of(tool_id) {
                     let mut unbound = false;
+                    let mut todos = None;
                     self.with_entry(ix, entry, |e| {
                         e.card.finish(text, *is_error);
                         unbound = e.card.is_background() && e.card.process.is_none();
@@ -3392,7 +3609,15 @@ impl ThreadModel {
                         if e.open {
                             e.card.prepare_open();
                         }
+                        if name == "todo_list"
+                            && let super::tools::Detail::Todo { steps } = &e.card.detail
+                        {
+                            todos = Some(steps.clone());
+                        }
                     });
+                    if let Some(todos) = todos {
+                        self.set_todos(todos, cx);
+                    }
                     self.end_runs(entry, now_ms, cx);
                     // News of its process that came before the call did.
                     if unbound {
@@ -3423,6 +3648,11 @@ impl ThreadModel {
             }
             CoreEvent::Status { kind, text, .. } => {
                 self.end_reasoning(now_ms, cx);
+                if kind == "fallback"
+                    && let Some(live) = &mut self.live
+                {
+                    live.fell_back = true;
+                }
                 if kind == athena_tools::taint::STATUS_KIND {
                     self.taint_notice(text, cx);
                 } else {
@@ -3481,23 +3711,27 @@ impl ThreadModel {
                 let broken = !matches!(end.outcome, Outcome::Complete);
                 match end.outcome {
                     Outcome::Error => {
-                        // The account of the error: the runtime's text, else the turn's text
-                        // when nothing streamed (it carries the error's account then).
+                        // The account of the error: the provider's, else the runtime's text,
+                        // else the turn's text when nothing streamed (it carries it then).
                         let text = end
-                            .error
-                            .clone()
+                            .failure
+                            .as_ref()
+                            .map(|(_, detail)| detail.clone())
                             .filter(|e| !e.is_empty())
+                            .or_else(|| end.error.clone().filter(|e| !e.is_empty()))
                             .or_else(|| (!streamed).then(|| end.text.clone()))
-                            .unwrap_or_else(|| "The turn failed.".to_string());
-                        self.push(
-                            RowKind::Notice {
-                                error: true,
-                                text: text.into(),
-                                compaction: false,
-                            },
-                            None,
-                            cx,
-                        );
+                            .unwrap_or_default();
+                        let did = self.live.as_ref().map_or(Did::default(), |live| Did {
+                            retries: live.retries,
+                            fell_back: live.fell_back,
+                        });
+                        let kind = end.failure.as_ref().map(|(kind, _)| *kind);
+                        let failure = Box::new(Failure::of(kind, &text, did));
+                        let failed = RowKind::Failure {
+                            failure,
+                            open: false,
+                        };
+                        self.push(failed, None, cx);
                     }
                     Outcome::Interrupted => {
                         self.push(
@@ -3570,6 +3804,10 @@ impl ThreadModel {
                     self.refresh_header(cx);
                     self.read_index(cx);
                     self.read_skills(cx);
+                    // Calls of a turn not seen whole changed the list unheard.
+                    if partial {
+                        self.read_todos(true, cx);
+                    }
                     self.refresh_find(cx);
                     cx.emit(ThreadEvent::TurnEnded);
                 }

@@ -315,6 +315,47 @@ pub static THREAD_DETAILS_SUBAGENTS: Story = Story {
     render: cell,
 };
 
+const TODO_ROW_STATES: [State; 2] = [
+    at_rest("todos"),
+    on("todos-open", Interaction::Click("details-todos")),
+];
+
+/// The "To-do list" row of the card (CP12.12): how far it is, and the list with each step's mark
+/// (a long step wraps, a step under another is set in).
+pub static THREAD_DETAILS_TODOS: Story = Story {
+    name: "thread-details-todos",
+    title: "Thread details: to-do list",
+    size: (384., 620.),
+    themes: Themes::T3,
+    states: &TODO_ROW_STATES,
+    render: cell,
+};
+
+/// A list with a step in every state (`thread-details-todos`).
+fn todo_list() -> Vec<athena_tools::TodoItem> {
+    use athena_tools::TodoStatus::{Cancelled, Completed, InProgress, Pending};
+    [
+        ("Read the parser", Completed, None),
+        ("Move it to its own crate", InProgress, None),
+        (
+            "Keep the public names the app uses, so nothing outside the crate has to change",
+            Pending,
+            Some("1"),
+        ),
+        ("Rewrite the old tokenizer", Cancelled, None),
+        ("Run the tests", Pending, None),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (content, status, parent))| athena_tools::TodoItem {
+        id: i.to_string(),
+        content: content.into(),
+        status,
+        parent: parent.map(str::to_string),
+    })
+    .collect()
+}
+
 /// A call whose subagents ended (done, failed, stopped), and one in the background with two that
 /// still run (not with `all_ended`).
 fn subagents_of(backend: &FixtureBackend, all_ended: bool) {
@@ -403,6 +444,9 @@ fn make_with(
     tweak(&backend);
     if state.starts_with("subagents") {
         subagents_of(&backend, state == "subagents-ended");
+    }
+    if state.starts_with("todos") {
+        backend.set_todos("t1", todo_list());
     }
     if state.contains("skills") {
         backend.set_loaded_skills("t1", loaded_skills());
@@ -536,11 +580,15 @@ fn cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         .flex_col()
         .gap(px(12.))
         // The lists are wider than the card and stand under its right edge, as in the app.
-        .when(name.starts_with("skills") || name.starts_with("subagents"), |d| {
-            d.items_end().w(px(360.)).pr(px(12.)).pb(px(12.))
-        })
+        .when(
+            ["skills", "subagents", "todos"]
+                .iter()
+                .any(|list| name.starts_with(list)),
+            |d| d.items_end().w(px(360.)).pr(px(12.)).pb(px(12.)),
+        )
         .when(name == "skills-open", |d| d.min_h(px(480.)))
         .when(name == "subagents-open", |d| d.min_h(px(560.)))
+        .when(name == "todos-open", |d| d.min_h(px(480.)))
         // Room under the card for the long menu (the story is as tall as what it draws).
         .when(name == "menu-editors", |d| d.min_h(px(380.)))
         .when(name == "menu-logos", |d| d.min_h(px(640.)))

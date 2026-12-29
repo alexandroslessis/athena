@@ -167,6 +167,7 @@ fn rows_since(thread: &Entity<ThreadModel>, prompt: &str, cx: &App) -> String {
             RowKind::Footer(footer) if footer.woken => "footer(woken)".to_string(),
             RowKind::Footer(_) => "footer".to_string(),
             RowKind::Notice { text, .. } => format!("notice({})", head(text)),
+            RowKind::Failure { failure, .. } => format!("failure({})", head(&failure.title)),
             _ => return None,
         })
     });

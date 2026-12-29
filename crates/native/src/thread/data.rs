@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use athena_core::transcript::{Entry, INTERRUPTED_CALL, Speaker};
+use athena_llm::conversation::message::MessageErrorKind;
 use athena_tools::background_results::FinishedJob;
 use serde_json::Value;
 
@@ -91,8 +92,12 @@ pub enum HistoryItem {
         /// The turn failed or was stopped.
         broken: bool,
     },
-    /// A failed turn's boundary ("Your request was not processed...").
-    Failed { text: String },
+    /// A failed turn's boundary ("Your request was not processed...") and the provider's error.
+    Failed {
+        text: String,
+        kind: MessageErrorKind,
+        error: String,
+    },
     /// Where a context compaction happened, with the sizes it went between (the marker the
     /// compression stored, CP10.4): drawn as a divider. Its summary is the model's, not shown.
     Compaction {
@@ -220,10 +225,12 @@ pub fn items_of(
                     });
                     continue;
                 }
-                if message.failed_turn.is_some() {
+                if let Some(failed) = &message.failed_turn {
                     turn.broken = true;
                     items.push(HistoryItem::Failed {
                         text: message.text.clone(),
+                        kind: failed.kind,
+                        error: failed.error.clone(),
                     });
                     continue;
                 }
@@ -673,6 +680,8 @@ mod tests {
         let all: Vec<HistoryItem> = (0..150)
             .map(|i| HistoryItem::Failed {
                 text: i.to_string(),
+                kind: athena_llm::conversation::message::MessageErrorKind::Other,
+                error: String::new(),
             })
             .collect();
         let last = page(&all, None, PAGE);

@@ -310,6 +310,7 @@ impl Rig {
                 text: "Here is the secret path C:\\private\\key.txt".into(),
                 user_row: None,
                 last_row: None,
+                failure: None,
             }
             .to_core(session),
         );

@@ -730,6 +730,7 @@ fn the_header_is_read_when_the_thread_opens_and_when_a_turn_ends_never_per_frame
             text: String::new(),
             user_row: None,
             last_row: None,
+            failure: None,
         }
         .to_core("t1"),
     );
@@ -1789,6 +1790,7 @@ mod details {
                 text: String::new(),
                 user_row: None,
                 last_row: None,
+                failure: None,
             }
             .to_core("t1"),
         );
@@ -1878,6 +1880,7 @@ mod details {
                 text: String::new(),
                 user_row: None,
                 last_row: None,
+                failure: None,
             }
             .to_core("t1"),
         );
@@ -3543,5 +3546,54 @@ mod details {
         let mut check = l.check();
         check.inside("details-python-warning:2", "details-python-warning");
         check.assert();
+    }
+}
+
+/// CP12.12: the to-do list's row of the card and the steps it opens.
+mod todo_row {
+    use super::*;
+    use athena_tools::{TodoItem, TodoStatus};
+
+    fn steps() -> Vec<TodoItem> {
+        use TodoStatus::{Cancelled, Completed, InProgress, Pending};
+        [Completed, Completed, Completed, InProgress, Pending, Pending, Pending, Cancelled]
+            .into_iter()
+            .enumerate()
+            .map(|(i, status)| TodoItem {
+                id: i.to_string(),
+                content: format!("Step {i} of the work, written long enough that it has to wrap"),
+                status,
+                parent: None,
+            })
+            .collect()
+    }
+
+    #[core::prelude::v1::test]
+    fn the_row_says_how_far_the_list_is_and_opens_its_steps() {
+        let mut rig = rig_full(LARGE, true, Some(true), |_, backend| {
+            backend.set_todos("t1", steps());
+        });
+        // A cancelled step is not counted.
+        let layout = rig.layout();
+        let count = layout.get("details-todos-count").expect("the row");
+        assert_eq!(count.text.as_deref(), Some("3 of 7"));
+        assert!(layout.get("details-todos-popover").is_err(), "closed");
+        rig.click("details-todos");
+        let layout = rig.layout();
+        layout
+            .check()
+            .inside("details-todos", "thread-details")
+            .inside("details-todos-list", "details-todos-menu")
+            .inside("details-todo:0", "details-todos-list")
+            .apart("details-todo:0", "details-todo:1")
+            .assert();
+        rig.press("escape");
+        assert!(rig.layout().get("details-todos-menu").is_err());
+    }
+
+    #[core::prelude::v1::test]
+    fn a_thread_with_no_list_has_no_row() {
+        let mut rig = rig_full(LARGE, true, Some(true), |_, _| {});
+        assert!(rig.layout().get("details-todos").is_err());
     }
 }

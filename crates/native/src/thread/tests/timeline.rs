@@ -813,6 +813,7 @@ fn retry_on_the_newest_prompt_drops_its_reply_and_the_new_turn_streams_under_it(
             text: "a new reply".into(),
             user_row: Some(3),
             last_row: Some(4),
+            failure: None,
         }
         .to_core("s"),
     );

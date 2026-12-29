@@ -73,7 +73,7 @@ fn turn_error_copy(code: &str) -> Option<(&'static str, &'static str)> {
     match code {
         "auth" => Some((
             "The model provider rejected the API key",
-            "Fix the key in Settings ▸ Keys, then retry.",
+            "Fix the key in Settings ▸ Providers, then retry.",
         )),
         "billing" => Some((
             "The model provider reports no credit left",

@@ -545,3 +545,71 @@ fn results_that_wait_have_their_line_when_nothing_runs_any_more() {
         assert!(rig.layout().get("now-rest").is_err());
     }
 }
+
+// --- a server's address (CP12.12) ---------------------------------------------------------------
+
+#[core::prelude::v1::test]
+fn a_command_that_printed_an_address_of_this_computer_gets_open_and_nothing_opens_by_itself() {
+    let mut rig = running_in(
+        one_message(),
+        vec![command(
+            1,
+            "npm run dev",
+            "  Local:   \u{1b}[36mhttp://localhost:5173/\u{1b}[0m\n  see https://vite.dev\n",
+        )],
+        Vec::new(),
+        (900., 600.),
+    );
+    let layout = rig.layout();
+    let open = layout.get("now-open").expect("Open in the line");
+    assert_eq!(open.label.as_deref(), Some("Open http://localhost:5173/"));
+    layout
+        .check()
+        .same_row("now-open", "now-details")
+        .apart("now-open", "now-details")
+        .assert();
+    // Under Details the command has its own, before its time.
+    rig.click("now-details");
+    let layout = rig.layout();
+    layout
+        .check()
+        .same_row("now-command-open:0", "now-command-stop:0")
+        .apart("now-command-open:0", "now-command-time:0")
+        .assert();
+}
+
+#[core::prelude::v1::test]
+fn an_address_elsewhere_or_two_servers_put_no_open_in_the_line() {
+    for commands in [
+        vec![command(1, "curl", "fetched https://example.com/\n")],
+        vec![
+            command(1, "web", "http://localhost:3000\n"),
+            command(2, "api", "http://127.0.0.1:8000\n"),
+        ],
+    ] {
+        let mut rig = running_in(one_message(), commands, Vec::new(), (900., 600.));
+        assert!(rig.layout().get("now-open").is_err());
+    }
+}
+
+#[core::prelude::v1::test]
+fn an_address_that_comes_in_two_pieces_is_opened_whole() {
+    let piece = |tail: &str, seq| ProcessSnapshot {
+        seq,
+        ..command(1, "npm run dev", tail)
+    };
+    let mut rig = running_in(one_message(), Vec::new(), Vec::new(), (900., 600.));
+    let mut news = |tail: &str, seq| {
+        rig.emit(CoreEvent::ProcessChanged {
+            session_id: "s".into(),
+            process: Arc::new(piece(tail, seq)),
+        });
+        rig.read(|m, _| m.address_of("proc_1").map(|url| url.to_string()))
+    };
+    news("  Local: http://localhost:51", 2);
+    let whole = Some("http://localhost:5173/".to_string());
+    assert_eq!(news("  Local: http://localhost:5173/", 3), whole);
+    assert_eq!(news("  Local: http://localhost:5173/\nready\npress h", 4), whole);
+    // Its line has been seen whole: what is printed later changes nothing.
+    assert_eq!(news("GET http://localhost:5173/api/users\na\nb", 5), whole);
+}

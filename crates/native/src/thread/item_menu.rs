@@ -1,5 +1,6 @@
 //! The list a details card's row opens when it stands for several things (v0.5.16): the thread's
-//! skills and its subagents. The row is a split row like the branch's and the Python environment's
+//! skills, its subagents and the agent's to-do list (CP12.12: its steps open nothing, they wrap
+//! and are marked by their state, [`super::todo`]). The row is a split row like the branch's and the Python environment's
 //! ([`super::selector`]); this is the box under it, in their look: rows of an icon, a name and a
 //! smaller line, the pointer or the arrow keys lighting one, a click or `Enter` opening it in the
 //! right panel, `Escape` or a press outside closing the list.
@@ -27,9 +28,11 @@ use gpui_kit::{
     px,
 };
 
+use athena_tools::TodoStatus;
+
 use super::model::ThreadModel;
 use super::subagent_row::{Look, elapsed};
-use super::{OpenSkillInPanel, OpenSubagent, selector};
+use super::{OpenSkillInPanel, OpenSubagent, selector, todo};
 use crate::design::{
     Button, Palette,
     a11y::AccessibleExt as _,
@@ -65,6 +68,8 @@ pub enum Items {
     Skills,
     /// The thread's subagents: those that run or wait, then the ended ones, newest first.
     Subagents,
+    /// The steps of the agent's to-do list ([`ThreadModel::todos`]), in its order.
+    Todos,
 }
 
 /// What a row opens in the right panel.
@@ -72,6 +77,8 @@ pub enum Items {
 pub enum Opens {
     Skill(String),
     Subagent(OpenSubagent),
+    /// A step of the to-do list, by its id: nothing to open.
+    Step(String),
 }
 
 /// One row.
@@ -83,6 +90,8 @@ pub struct Item {
     pub meta: SharedString,
     /// How a subagent stands.
     look: Option<Look>,
+    /// A step's state, and how many steps it is under.
+    step: Option<(TodoStatus, usize)>,
 }
 
 impl Item {
@@ -98,6 +107,9 @@ impl Item {
 
     /// What a screen reader says of the row.
     fn spoken(&self) -> String {
+        if let Some((status, _)) = self.step {
+            return format!("{}: {}", todo::state_word(status), self.name);
+        }
         match self.look {
             None => format!("Open the skill {}, loaded {}", self.name, self.meta),
             Some(look) => format!("Open the subagent {}, {}", self.name, look.word()),
@@ -119,6 +131,7 @@ impl Items {
                         name: skill.name.clone().into(),
                         meta: ways.join(", ").into(),
                         look: None,
+                        step: None,
                     }
                 })
                 .collect(),
@@ -142,12 +155,26 @@ impl Items {
                             name: child.task.name().to_string().into(),
                             meta: meta.into(),
                             look: Some(look),
+                            step: None,
                         }
                     })
                     .collect();
                 // Stable: each part stays newest first.
                 items.sort_by_key(|item| !item.active());
                 items
+            }
+            Items::Todos => {
+                let steps = thread.todos();
+                steps
+                    .iter()
+                    .map(|step| Item {
+                        opens: Opens::Step(step.id.clone()),
+                        name: step.content.trim().to_string().into(),
+                        meta: SharedString::default(),
+                        look: None,
+                        step: Some((step.status, todo::depth(steps, step))),
+                    })
+                    .collect()
             }
         }
     }
@@ -168,6 +195,13 @@ impl Items {
                 "details-subagent",
                 "details-subagent-name",
                 "details-subagent-meta",
+            ],
+            Items::Todos => [
+                "details-todos-menu",
+                "details-todos-list",
+                "details-todo",
+                "details-todo-name",
+                "details-todo-meta",
             ],
         }
     }
@@ -248,12 +282,52 @@ impl ItemMenu {
         let action: Box<dyn Action> = match opens {
             Opens::Skill(name) => Box::new(OpenSkillInPanel { name: name.clone() }),
             Opens::Subagent(open) => Box::new(open.clone()),
+            Opens::Step(_) => return,
         };
         window.dispatch_action(action, cx);
         cx.emit(ItemMenuEvent::Opened);
     }
 
+    /// A step of the to-do list: its mark and its words, whole.
+    fn step_row(&self, ix: usize, item: &Item, status: TodoStatus, depth: usize, palette: &Palette) -> AnyElement {
+        let [_, _, id, name_id, _] = self.items.ids();
+        let quiet = status == TodoStatus::Cancelled;
+        div()
+            .id((id, ix))
+            .named(gpui_kit::Role::ListItem, item.spoken())
+            .flex()
+            .flex_shrink_0()
+            .items_start()
+            .gap(px(8.))
+            .w_full()
+            .min_w_0()
+            .px(px(8.))
+            .pl(px(8. + 16. * depth as f32))
+            .py(px(3.))
+            .text_size(text::XS.size())
+            .line_height(text::XS.line_height())
+            .child(todo::mark(status, palette))
+            .child(
+                div()
+                    .id((name_id, ix))
+                    .flex_1()
+                    .min_w_0()
+                    .when(status == TodoStatus::InProgress, |d| d.weight_medium())
+                    .when(quiet, |d| {
+                        d.line_through()
+                            .text_color(palette.muted_foreground.hsla())
+                    })
+                    .child(item.name.clone())
+                    .probe(),
+            )
+            .probe()
+            .into_any_element()
+    }
+
     fn row(&self, ix: usize, item: &Item, lit: bool, palette: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        if let Some((status, depth)) = item.step {
+            return self.step_row(ix, item, status, depth, palette);
+        }
         let [_, _, id, name_id, meta_id] = self.items.ids();
         let muted = palette.muted_foreground.hsla();
         let fill = palette.accent.hsla();

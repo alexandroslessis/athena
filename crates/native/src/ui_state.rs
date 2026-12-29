@@ -152,6 +152,12 @@ pub struct UiState {
     /// The open tabs, their order, pins, the preview tab and the active one (kept while tabs are
     /// off too, so switching them on again brings them back).
     pub tabs: crate::tabs::Tabs,
+    /// The wrap switch of a code block was turned off: its long lines are scrolled to sideways
+    /// (CP12.12). Code wraps by default.
+    pub code_unwrapped: bool,
+    /// The wrap switch of a command's or a tool's output was turned on (CP12.12); by default a
+    /// long line of output is cut.
+    pub output_wrapped: bool,
 }
 
 /// The text sizes (pixels of each kind's body text, [`crate::design::tokens::scale`]) and the
@@ -316,6 +322,8 @@ impl Default for UiState {
             diff_folders: Default::default(),
             thread_tabs: false,
             tabs: Default::default(),
+            code_unwrapped: false,
+            output_wrapped: false,
         }
     }
 }
@@ -464,6 +472,12 @@ impl UiState {
                 .and_then(|v| serde_json::from_value::<crate::tabs::Tabs>(v).ok())
                 .unwrap_or_default()
                 .sanitized(),
+            code_unwrapped: part("code_unwrapped")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            output_wrapped: part("output_wrapped")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
         }
         .sanitized()
     }

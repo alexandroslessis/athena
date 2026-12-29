@@ -1959,3 +1959,182 @@ How it looks:
 
 19. Go through 1, 4, 8, 10 and 13 in both themes with the window at its narrowest: nothing is cut without an ellipsis
     or a fade, overlaps or is out of line.
+
+## CP12.12 — Beyond t3code: the agent's work, easier to read and use
+
+Model: Sonnet 5.6, effort high (subagent)
+
+### What changed
+
+1. **To-do list** (flaw 42; `thread/todo.rs`): the `todo_list` card is a checklist (to do, in progress, done, cancelled;
+   sub-steps set in). The latest list is a row of the thread details card, "3 of 7" (cancelled steps not counted), that
+   opens the steps as a pop-up list (`thread/item_menu.rs`, the split row of "Fixes in v0.5.16"). While a turn runs the
+   step at work stands beside the "Working for" count, or beside the dots where no such header shows. The list is read
+   from the thread's messages (`Core::todos`, over the runtime's `restore_todos`); no schema change.
+2. **Addresses** (`thread/links.rs`, `select.rs`): `http` and `https` addresses in a command's output are links, opened
+   with the system browser on a click only (not on a drag or a double click). No link for any other scheme, a user name
+   or `%` in the host, non-ASCII or control characters, or a line with bidirectional overrides; a link whose host is
+   cut off by the row's edge is none. A background command that printed an address of this computer has **Open** in
+   the line under the last message (when exactly one has one) and beside it under **Details**.
+3. **Long blocks** (`thread/blocks.rs`): code blocks and finished output over 20 lines are folded ("Show all 214
+   lines" / "Show less"); a command's output keeps its end, other output its beginning. **Wrap long lines** beside
+   Copy, one choice for code (on) and one for output (off), kept in `native-ui.json`. Find in thread opens the blocks
+   of a message with a match. Output rows are still built only where they are on screen.
+4. **Errors** (`thread/failure.rs`): a failed turn (live, stored, or a retry or edit given back) is a block with what
+   happened, what Athena did (tries, fallback), what to do, **Open Providers** and **Retry** where they help, and the
+   provider's text under **Details** with **Copy**. Where the block offers Retry, the footer no longer keeps its own in
+   sight. `OpenScreen` takes `providers`.
+
+Also: the plan and the reference say windows 4 and 5 ship together as v0.5.17 (the user's decision of 2026-12-29), and
+"all proposals of CP12.12 and CP12.13" is under the Decisions. The editor agent's auth hint said "Settings ▸ Keys",
+which no longer exists: it says Providers (`crates/core/src/transcript.rs`). Story clicks take keyed ids
+(`gallery/mod.rs`). Docs: `docs/user/projects-and-threads.md`, `FEATURES.md`, `docs/native-ui/README.md`.
+
+### Tests
+
+New: unit tests in `blocks.rs`, `links.rs`, `todo.rs`, `failure.rs`; `thread/tests/readable.rs` (folding, Find, the
+wrap switch, the checklist and the step, the error block's buttons and Details); `thread/header_tests.rs` (the to-do
+row); `thread/tests/now.rs` (Open in the background line); `menu_tests.rs` (a click opens a safe address, a dangerous
+one and a drag open nothing); gallery stories `thread-readable` (5 states) and `thread-details-todos` (2 states) with
+their layout checks. Changed with the behaviour: the drag-selection tests of a finished output (folded now), the
+10,000-line card (20 rows, not 16), the unknown-tool test (`todo_list` is known now), the tests that read the error
+notice.
+
+Results: `cargo test -p athena`: 1486 passed, 6 ignored; `cargo build --workspace --locked`: ok;
+`cargo test -p athena_core`: 486 passed, 2 ignored. `scripts/native/check.ps1`: build, tests, names and docs ok; fails on the
+snapshots below only. `athena_runtime` tests not run (the change there makes one function public).
+
+### Snapshot differences (not accepted)
+
+31 images, all under the worktree; none accepted. Nothing was looked at by eye: the causes are what the code
+changes would draw.
+
+Changed:
+
+- `thread` (code blocks have the wrap switch; a failed turn is the new block): `target/claude/snapshots/thread-t3-light.diff.png`, `target/claude/snapshots/thread-t3-light.actual.png`, `target/claude/snapshots/thread-t3-dark.diff.png`, `target/claude/snapshots/thread-t3-dark.actual.png`.
+- `thread-live` (the "error" state is the new block): `target/claude/snapshots/thread-live-t3-light.diff.png`, `target/claude/snapshots/thread-live-t3-light.actual.png`, `target/claude/snapshots/thread-live-t3-dark.diff.png`, `target/claude/snapshots/thread-live-t3-dark.actual.png`.
+- `thread-navigator` (small; to be confirmed by eye): `target/claude/snapshots/thread-navigator-t3-light.diff.png`, `target/claude/snapshots/thread-navigator-t3-light.actual.png`, `target/claude/snapshots/thread-navigator-t3-dark.diff.png`, `target/claude/snapshots/thread-navigator-t3-dark.actual.png`.
+- `thread-edge` (the to-do, output and error rows): `target/claude/snapshots/thread-edge-t3-light.diff.png`, `target/claude/snapshots/thread-edge-t3-light.actual.png`, `target/claude/snapshots/thread-edge-t3-dark.diff.png`, `target/claude/snapshots/thread-edge-t3-dark.actual.png`.
+- `thread-background` (small; most likely **Open** or the wrap switch on a command): `target/claude/snapshots/thread-background-t3-light.diff.png`, `target/claude/snapshots/thread-background-t3-light.actual.png`, `target/claude/snapshots/thread-background-t3-dark.diff.png`, `target/claude/snapshots/thread-background-t3-dark.actual.png`.
+- `thread-background-told` (small; to be confirmed by eye): `target/claude/snapshots/thread-background-told-t3-light.diff.png`, `target/claude/snapshots/thread-background-told-t3-light.actual.png`, `target/claude/snapshots/thread-background-told-t3-dark.diff.png`, `target/claude/snapshots/thread-background-told-t3-dark.actual.png`.
+- `thread-now` (small; most likely **Open** for an address in the line or the details): `target/claude/snapshots/thread-now-t3-light.diff.png`, `target/claude/snapshots/thread-now-t3-light.actual.png`, `target/claude/snapshots/thread-now-t3-dark.diff.png`, `target/claude/snapshots/thread-now-t3-dark.actual.png`.
+- `thread-tools-command` (the wrap switch beside Copy): `target/claude/snapshots/thread-tools-command-t3-light.diff.png`, `target/claude/snapshots/thread-tools-command-t3-light.actual.png`, `target/claude/snapshots/thread-tools-command-t3-dark.diff.png`, `target/claude/snapshots/thread-tools-command-t3-dark.actual.png`.
+- `thread-tools-lookup` (**Copy output** and the wrap switch over an output, or a fold): `target/claude/snapshots/thread-tools-lookup-t3-light.diff.png`, `target/claude/snapshots/thread-tools-lookup-t3-light.actual.png`, `target/claude/snapshots/thread-tools-lookup-t3-dark.diff.png`, `target/claude/snapshots/thread-tools-lookup-t3-dark.actual.png`.
+- `thread-tools-agent` (the same): `target/claude/snapshots/thread-tools-agent-t3-light.diff.png`, `target/claude/snapshots/thread-tools-agent-t3-light.actual.png`, `target/claude/snapshots/thread-tools-agent-t3-dark.diff.png`, `target/claude/snapshots/thread-tools-agent-t3-dark.actual.png`.
+- `thread-tools-long` (the same, and long outputs folded): `target/claude/snapshots/thread-tools-long-t3-light.diff.png`, `target/claude/snapshots/thread-tools-long-t3-light.actual.png`, `target/claude/snapshots/thread-tools-long-t3-dark.diff.png`, `target/claude/snapshots/thread-tools-long-t3-dark.actual.png`.
+- `panel-files` (the wrap switch in a rendered markdown file's code blocks, to be confirmed by eye): `target/claude/snapshots/panel-files-t3-light.diff.png`, `target/claude/snapshots/panel-files-t3-light.actual.png`, `target/claude/snapshots/panel-files-t3-dark.diff.png`, `target/claude/snapshots/panel-files-t3-dark.actual.png`.
+- `panel-skill` (the same): `target/claude/snapshots/panel-skill-t3-light.diff.png`, `target/claude/snapshots/panel-skill-t3-light.actual.png`, `target/claude/snapshots/panel-skill-t3-dark.diff.png`, `target/claude/snapshots/panel-skill-t3-dark.actual.png`.
+- `thread-delta` (as `thread`): `target/claude/snapshots/thread-delta.diff.png`, `target/claude/snapshots/thread-delta.actual.png`.
+
+New (no baseline):
+
+- `thread-readable`: `target/claude/snapshots/thread-readable-t3-light.actual.png`, `target/claude/snapshots/thread-readable-t3-dark.actual.png`.
+- `thread-details-todos`: `target/claude/snapshots/thread-details-todos-t3-light.actual.png`, `target/claude/snapshots/thread-details-todos-t3-dark.actual.png`.
+
+### For the reviewer
+
+- **A wide code block with wrap off** scrolls sideways together with its header: GPUI Kit keeps the block's actions
+  inside the scrolled box.
+- **Folding is per message:** one button opens every long block of it. Messages in the subagent pane and in file
+  previews are not folded.
+- **The step beside the dots:** the plan says "in the Working for line"; that line exists only for a run of more than
+  one call, so a single call shows the step beside the activity dots.
+- **`0.0.0.0` and `[::]`** open as `localhost`: the one case where what opens differs from the text.
+- **Links are in command output only** (cards, live output, the background line's tails), not in other tools' output.
+  An OSC 8 hyperlink's hidden target is dropped by the parser.
+- **"Open" is from the output's tail** as it comes; it is kept after the line has scrolled away, and lost on a restart
+  if the tail no longer holds it.
+- **The stored failure's second line** is the store's own sentence ("Your request was not processed. Send it again if
+  you still want me to carry it out."), which speaks as the model.
+- **Old failed turns** keep **Open Providers** and **Details**; **Retry** is on the newest turn only.
+- **CHANGELOG.md** already has a `## 0.5.17` heading; left as it is for the last checkpoint.
+
+### Checklist for the user
+
+1. Ask for a long task in steps: the card shows a checklist; the step at work is named under the conversation; the
+   details card has **To-do list** "n of m" and its arrow opens the steps.
+2. Ask it to run a command that prints more than 20 lines: the output shows its end; **Show all N lines** opens it.
+3. Ask for a long file as a code block: it is folded. `Ctrl+F` for a word near its end: it opens.
+4. **Wrap long lines** beside Copy: the lines scroll instead of breaking, also after a restart.
+5. Start a dev server in the background: **Open** in the line under the last message opens the browser. Click an
+   address in the output: the same. Nothing opens by itself.
+6. Put a wrong API key in Providers and send: "The provider refused the API key.", **Open Providers**, **Retry**, and
+   the provider's own words under **Details**.
+
+### Visual check (Sonnet 5.6)
+
+- `thread-t3-light`: expected — code blocks gain the wrap switch beside Copy; the failed turn (4th column) is the new block, title, two lines, Open Providers and Details, nothing clipped; no Retry button although the hint says "then retry" (the old image had none there either)
+- `thread-t3-dark`: expected — code blocks gain the wrap switch beside Copy; the failed turn (4th column) is the new block, title, two lines, Open Providers and Details, nothing clipped; no Retry button although the hint says "then retry" (the old image had none there either)
+- `thread-live-t3-light`: unexpected — 3rd column: the block reads only "The turn failed." with Retry and Details; the old row's "rate-limiting requests ... Wait a moment, then retry" is no longer in sight. The story's TurnEnded passes no error class and a two-line text (gallery/thread.rs ~96), so failure.rs takes the unclassified branch. Wrap switch in the 4th column is as noted
+- `thread-live-t3-dark`: unexpected — 3rd column: the block reads only "The turn failed." with Retry and Details; the old row's "rate-limiting requests ... Wait a moment, then retry" is no longer in sight. The story's TurnEnded passes no error class and a two-line text (gallery/thread.rs ~96), so failure.rs takes the unclassified branch. Wrap switch in the 4th column is as noted
+- `thread-navigator-t3-light`: expected — only the wrap switch beside Copy and the shifted language label
+- `thread-navigator-t3-dark`: expected — only the wrap switch beside Copy and the shifted language label
+- `thread-edge-t3-light`: expected — the failed turn is the new block (title, "switched to the fallback model", Retry), /usage cards moved down, wrap switch on the two commands
+- `thread-edge-t3-dark`: expected — the failed turn is the new block (title, "switched to the fallback model", Retry), /usage cards moved down, wrap switch on the two commands
+- `thread-background-t3-light`: expected — Open before Details/Hide and in the npm card header, the address is a link, wrap switch on finished commands; no overlap
+- `thread-background-t3-dark`: expected — Open before Details/Hide and in the npm card header, the address is a link, wrap switch on finished commands; no overlap
+- `thread-background-told-t3-light`: expected — Open in the waiting line and the command header, the address is a link
+- `thread-background-told-t3-dark`: expected — Open in the waiting line and the command header, the address is a link
+- `thread-now-t3-light`: expected — Open in the 4th column's waiting line and npm header, the address is a link; the summary ellipsizes cleanly before Open
+- `thread-now-t3-dark`: expected — Open in the 4th column's waiting line and npm header, the address is a link; the summary ellipsizes cleanly before Open
+- `thread-tools-command-t3-light`: expected — wrap switch beside Copy on finished commands, none on the running one
+- `thread-tools-command-t3-dark`: expected — wrap switch beside Copy on finished commands, none on the running one
+- `thread-tools-lookup-t3-light`: expected — wrap switch and Copy in a header row over each output
+- `thread-tools-lookup-t3-dark`: expected — wrap switch and Copy in a header row over each output
+- `thread-tools-agent-t3-light`: expected — the to-do card is a checklist with "0 of 1 done", the step stands beside the dots
+- `thread-tools-agent-t3-dark`: expected — the to-do card is a checklist with "0 of 1 done", the step stands beside the dots
+- `thread-tools-long-t3-light`: expected — wrap switch and Copy over outputs; long names wrap or ellipsize inside their cards
+- `thread-tools-long-t3-dark`: expected — wrap switch and Copy over outputs; long names wrap or ellipsize inside their cards
+- `panel-files-t3-light`: expected — only the wrap switch in the rendered README's code block
+- `panel-files-t3-dark`: expected — only the wrap switch in the rendered README's code block
+- `panel-skill-t3-light`: expected — the wrap switch beside Copy, language label shifted left
+- `panel-skill-t3-dark`: expected — the wrap switch beside Copy, language label shifted left
+- `thread-delta`: expected — the same changes as `thread`
+- `thread-readable-t3-light`: expected — new: folded code and output, links (the javascript: and user@ ones plain), checklist, error block closed and with Details; aligned in this theme, nothing cut
+- `thread-readable-t3-dark`: expected — new: folded code and output, links (the javascript: and user@ ones plain), checklist, error block closed and with Details; aligned in this theme, nothing cut
+- `thread-details-todos-t3-light`: expected — new: the "To-do list 1 of 4" row and its pop-up over the card, sub-step indented and wrapped, cancelled struck through
+- `thread-details-todos-t3-dark`: expected — new: the "To-do list 1 of 4" row and its pop-up over the card, sub-step indented and wrapped, cancelled struck through
+
+### Review (Opus 5.6)
+
+Main had not moved. Found and fixed:
+
+1. **A failure was said twice** when the thread was opened while its turn ran (or the turn compacted): the block pushed
+   at the end stayed beside the stored one. One is kept (`model.rs`, `same_failure`).
+2. **An address could open without a click on it:** one pressed and left stayed armed, and a later release on it
+   opened it. Every press and release now clears it (`select.rs`).
+3. **"Open" could keep half an address** (`http://localhost:51`, then `73/`): one read from a line that may be
+   unfinished is replaced when more of it comes (`links::first_local`, `model/processes.rs`).
+4. **A short code block could be cut unsaid:** the fold's height is every block's of the message, and a block of 15
+   long lines can reach it wrapped. It has the button too (`blocks::may_be_cut`, an estimate: a block that was not
+   cut may show it).
+5. **A drag held beyond a finished output scrolled nothing** (it did before the checkpoint, and its test had been
+   changed to live output only): it scrolls the conversation or the subagent's timeline (`Block::scrolls_with`).
+6. **Wrapped output was measured whole on every layout:** the rows' places are kept until lines, width or font change.
+7. **A long step cut the "Working for" label:** only the step gives way.
+8. **A long error that no provider made** said only "The turn failed.": its first line is in sight too.
+9. Lines with the marks U+200E and U+061C have no links either. The user guide said where the fold's button is and
+   what an unwrapped line of output does wrongly.
+
+**The visual check's two points.** `thread-live`: the story passed no error class, as guessed, because the recording
+format had none; it has now (`Recorded::TurnEnded::failure`). Live turns pass it (`TurnEnd::failure`, from
+`Core`'s `ending`), and reloaded ones too (`HistoryItem::Failed`). `thread` and `thread-delta`: the fixture's failed
+turn had no footer, which a stored turn always has, and Retry is that footer's; it has one now.
+
+**Review focus.** Links: only `http` and `https`, printable ASCII, no user name, no `%` or `\` in the host, none when
+the host is cut off; what is handed to `ShellExecuteW` is that text, on a release over the address that was pressed.
+Find: opens the blocks of the message it lands in (`unfold_for_find`; tested). It searches messages, not outputs, as
+before.
+
+**Judged and left:** the step beside the dots for a single call (that line does not exist then); one button for all
+of a message's blocks (Kit styles them alike); no fold in the subagent pane's messages and file previews (the
+checkpoint names the conversation); the stored failure's second line, which is the store's sentence; an older failed
+turn's "then retry" without a button (Retry is the newest turn's).
+
+New tests: a pressed address left and released on later, the drag below a finished output, an address in two pieces,
+output that wraps, a short block beside a long one, the label beside a long step, the failure read back once.
+
+**Results:** `cargo test -p athena` 1494 passed, 6 ignored; `athena_core` 486; `athena_runtime` and `athena-acp` all
+passed; `cargo build --workspace --locked` ok. The 31 images of the list above were accepted (`thread`,
+`thread-live`, `thread-delta` and `thread-readable` looked at again after the fixes, the others on the visual check's
+word); `scripts/native/check.ps1` is green after it.

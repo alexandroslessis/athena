@@ -150,6 +150,11 @@ pub trait Backend: Send + Sync + 'static {
     ) -> Result<Vec<athena_core::loaded::ThreadSkill>, String> {
         Ok(Vec::new())
     }
+    /// The thread's to-do list as the model last wrote it (CP12.12, `Core::todos`). A store read
+    /// and a pass over the messages: blocking.
+    fn todos(&self, _session: &str) -> Result<Vec<athena_tools::TodoItem>, String> {
+        Ok(Vec::new())
+    }
     /// Every match of `query` in a thread's whole conversation, loaded or not (find in the
     /// thread, CP10.7, `Core::find_in_thread`: typed messages and replies, not reasoning or tool
     /// calls). A store read and a pass over the text: blocking.
@@ -1636,6 +1641,10 @@ impl Backend for CoreBackend {
             .map_err(|e| format!("{e:#}"))
     }
 
+    fn todos(&self, session: &str) -> Result<Vec<athena_tools::TodoItem>, String> {
+        self.core.todos(session).map_err(|e| format!("{e:#}"))
+    }
+
     fn find_in_thread(
         &self,
         session: &str,
@@ -2589,6 +2598,8 @@ pub struct FixtureBackend {
     starts_subagents: Mutex<bool>,
     /// What [`Backend::loaded_skills`] answers, by thread.
     loaded: Mutex<HashMap<String, Vec<athena_core::loaded::ThreadSkill>>>,
+    /// What [`Backend::todos`] answers, by thread.
+    todo_lists: Mutex<HashMap<String, Vec<athena_tools::TodoItem>>>,
     /// Pages asked for, as `(session, before)`.
     pages: Mutex<Vec<(String, Option<usize>)>>,
     sent: Mutex<Vec<(String, String)>>,
@@ -2779,6 +2790,7 @@ impl FixtureBackend {
             gone_on: Mutex::default(),
             starts_subagents: Mutex::default(),
             loaded: Mutex::default(),
+            todo_lists: Mutex::default(),
             pages: Mutex::default(),
             sent: Mutex::default(),
             replay: Mutex::default(),
@@ -3278,6 +3290,14 @@ impl FixtureBackend {
         })
     }
 
+    /// Gives a thread this to-do list.
+    pub fn set_todos(&self, session: &str, todos: Vec<athena_tools::TodoItem>) {
+        self.todo_lists
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session.to_string(), todos);
+    }
+
     /// Gives a thread these loaded skills.
     pub fn set_loaded_skills(&self, session: &str, skills: Vec<athena_core::loaded::ThreadSkill>) {
         self.loaded
@@ -3539,6 +3559,16 @@ impl Backend for FixtureBackend {
             before,
             limit,
         ))
+    }
+
+    fn todos(&self, session: &str) -> Result<Vec<athena_tools::TodoItem>, String> {
+        Ok(self
+            .todo_lists
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .cloned()
+            .unwrap_or_default())
     }
 
     fn loaded_skills(

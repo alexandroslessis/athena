@@ -174,6 +174,19 @@ impl Core {
         Ok(crate::loaded::in_context(&messages))
     }
 
+    /// The thread's to-do list as the model last wrote it ([`athena_runtime::restore_todos`], the
+    /// same reading a reopened session starts from): the thread details' "To-do list" row
+    /// (CP12.12). Empty when the thread never made one. Blocking (a store read).
+    pub fn todos(&self, id: &str) -> Result<Vec<athena_tools::TodoItem>> {
+        let messages = self
+            .runtime
+            .store()
+            .load_messages(id)
+            .with_context(|| format!("reading the messages of {id}"))?;
+        let conversation = athena_llm::conversation::Conversation::new_unvalidated(messages);
+        Ok(athena_runtime::restore_todos(&conversation))
+    }
+
     /// The messages the user typed in session `id`, oldest first, as a light index (stored row,
     /// first words, time; [`transcript::user_messages`]): the message navigator's marks for the
     /// whole thread, however much of it is loaded (CP10.4). Read from the store, not the runtime,

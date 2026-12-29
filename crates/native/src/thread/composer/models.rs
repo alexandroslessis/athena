@@ -201,7 +201,7 @@ impl ComposerView {
                 .hint("A")
                 .disabled(responding || !differ)
                 .tooltip(format!(
-                    "Use subagent {at}\u{2019}s model and effort for all"
+                    "Use subagent {at}'s model and effort for all"
                 ))
                 .on_click(move |_, _, cx| {
                     view.update(cx, |this, cx| {
@@ -235,7 +235,7 @@ impl ComposerView {
                     .justify_end()
                     .gap(px(6.))
                     .child(
-                        Button::new("models-decline", "Don\u{2019}t start")
+                        Button::new("models-decline", "Don't start")
                             .size(Size::Sm)
                             .disabled(responding)
                             .variant(Variant::GhostMuted)

@@ -257,7 +257,7 @@ fn totals(title: String, report: &UsageReport) -> GroupSpec {
         label: label.to_string(),
         value,
     };
-    let mut stats = vec![
+    let stats = vec![
         stat("Model calls", count(t.calls)),
         stat("Total tokens", count(tokens)),
         stat("Cached input", count(t.cache_read_tokens)),
@@ -266,10 +266,9 @@ fn totals(title: String, report: &UsageReport) -> GroupSpec {
             count(t.input_tokens.saturating_sub(t.cache_read_tokens)),
         ),
         stat("Output", count(t.output_tokens)),
+        // Always, also at 0: six figures fill their grid at every width (flaw 60).
+        stat("Rate limited (429)", count(report.rate_limited)),
     ];
-    if report.rate_limited > 0 {
-        stats.push(stat("Rate limited (429)", count(report.rate_limited)));
-    }
     let row = RowSpec::new("totals:figures", "")
         .block(Block::Headline { value, caption })
         .block(Block::Stats(stats))

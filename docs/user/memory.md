@@ -32,7 +32,8 @@ entry with **Edit** and **Delete** (and **Note** for an entry with a longer note
   agent's own writes.
 - **Delete** erases the entry for good.
 - An entry marked **Blocked in prompts** looks like an attempt to steer the agent (text from a web
-  page, for example); prompts carry a "[BLOCKED]" note instead of it. Edit or delete it.
+  page, for example); prompts carry a "[BLOCKED]" note instead of it. The line under it says what
+  was found and what to change. Edit or delete it.
 
 You can also edit the files themselves while Athena is closed: they are
 `%APPDATA%\athena\memories\MEMORY.md` and `USER.md` beside it, one entry after another with a line

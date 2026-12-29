@@ -9,6 +9,7 @@
 //!
 //! t3code: none (it imports no threads).
 
+use athena_core::words::plural;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -168,7 +169,7 @@ impl AppModel {
 
 /// "1 thread", "3 threads".
 pub fn threads(n: usize) -> String {
-    format!("{n} thread{}", if n == 1 { "" } else { "s" })
+    plural(n, "thread", "threads")
 }
 
 /// The notice an ended import gives.

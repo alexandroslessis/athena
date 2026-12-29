@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use athena_core::usage::UsageReport;
+use athena_core::words::plural;
 use athena_core::{
     Core, aux_models, endpoints, fallback, maintenance, providers, toolsets,
 };
@@ -594,7 +595,8 @@ impl CoreSettings {
                         .map_err(|e| format!("{}: {e}", path.display()))?;
                     written += 1;
                 }
-                Ok(Done::say(format!("Saved {written} thread(s) to {}.", folder.display())))
+                let saved = plural(written, "thread", "threads");
+                Ok(Done::say(format!("Saved {saved} to {}.", folder.display())))
             }
             Op::MemoryRewrite { .. }
             | Op::MemoryDelete(_)
@@ -629,7 +631,7 @@ impl CoreSettings {
         Ok(match found {
             endpoints::Validation::Reached { url, models } => Tested {
                 ok: true,
-                message: format!("Reached {url}: {} model(s).", models.len()),
+                message: format!("Reached {url}: {}.", plural(models.len(), "model", "models")),
                 models: models.len(),
                 url,
             },

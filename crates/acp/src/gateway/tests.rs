@@ -101,7 +101,7 @@ async fn the_sandbox_command_reports_and_removes_labels() {
     .await
     .unwrap();
     let text = removed["output"].as_str().unwrap();
-    assert!(text.contains("0 folder(s) put back"), "{text}");
+    assert!(text.contains("0 folders put back"), "{text}");
     let unknown = call(&gateway, "slash.exec", json!({"command": "/sandbox nope"}))
         .await
         .unwrap();

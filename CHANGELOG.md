@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.17 (2026-12-29)
+
+- **A new thread says where it will work.** Under its message box, the project is at the left and the branch of its
+  folder at the right: pick another project (what you typed and attached goes along) or check out a branch before you
+  send. The details button in the title bar opens **Open in**, the branch and the uncommitted changes.
+- **The command palette** has an icon for every action and finds them by other words (`dark` finds **Cycle theme**).
+  **New thread in** the project is first, your five newest threads follow, and the keys are named at the bottom.
+  Menus have more room between icon and word.
+- **Settings** keeps the page's title and **✕** in place while the page scrolls, and its list has four groups: **App**,
+  **Models**, **Agent** and **Data**. An explanation is a line under its heading, the tools are described in words, and
+  your skills stand before the skill folders.
+- **One kind of question** before something is deleted, discarded or removed: the title asks, the text says what is
+  lost, **Cancel** and the verb stand at the right. The buttons in the lists are quiet; the verb is red only in the
+  question, and only for what cannot be undone.
+- **Waiting changes are named in words** ("Change to the skill release-checklist", "Two changes to memory"), and their
+  diffs have no `---` and `@@` lines. A memory that is blocked from prompts, or refused when you save it, says why and
+  what to change.
+- **Usage:** the six figures fill their rows at any window width, an error has **Try again**, and a small share has a
+  small bar.
+- **Files:** no numbered empty line at the end of a file, and a skill's header is a small table.
+- **Smaller things:** counts read "1 thread" and "3 threads", "Colour" is spelled one way, a mistake in the project
+  dialog stands under its field, and buttons keep their room at large text sizes.
+
 ## 0.5.16 (2026-12-26)
 
 - **Background commands stay folded.** A command the agent starts in the background is one line in the conversation,

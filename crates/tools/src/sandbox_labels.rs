@@ -642,7 +642,8 @@ pub fn remove_all(data_dir: &Path) -> io::Result<Removal> {
                 match (failed, restored) {
                     (0, Ok(())) => Ok(()),
                     (0, Err(e)) => Err(e.to_string()),
-                    (n, _) => Err(format!("{n} item(s) inside kept their label")),
+                    (1, _) => Err("1 item inside kept its label".to_string()),
+                    (n, _) => Err(format!("{n} items inside kept their label")),
                 }
             }
             Ok(_) => {

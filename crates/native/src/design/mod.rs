@@ -1,7 +1,8 @@
 //! The design layer: the tokens every view takes its colours, gaps, radii and sizes from
 //! ([`tokens`]) and the components built on them, which views use instead of building controls
 //! from bare `div`s: [`Button`] and its icon form, [`ListRow`] and [`ThreadRow`], [`SectionHeader`],
-//! [`Panel`], [`Badge`], [`Kbd`], [`Tooltip`], [`Toast`], [`EmptyState`], [`MiddleTruncate`] and
+//! [`Panel`], [`Badge`], [`Kbd`], [`Tooltip`], [`Toast`], [`EmptyState`], [`MiddleTruncate`],
+//! the one question before something is done ([`confirm`]), a text field's box ([`field`]) and
 //! the "Details" toggle ([`details`]);
 //! [`scroll`] keeps the mouse wheel in the scroll area under the pointer; [`menu`] is the shape
 //! every menu and list shares (row height, concentric corners) and [`kit_menu`] GPUI Kit's menu,
@@ -15,8 +16,10 @@
 pub mod a11y;
 pub mod badge;
 pub mod button;
+pub mod confirm;
 pub mod details;
 pub mod empty_state;
+pub mod field;
 pub mod icons;
 pub mod kbd;
 pub mod kit_menu;
@@ -35,6 +38,7 @@ pub mod when;
 
 pub use badge::Badge;
 pub use button::{Button, IconButton};
+pub use confirm::Confirm;
 pub use empty_state::EmptyState;
 pub use icons::AppAssets;
 pub use kbd::{Kbd, KbdGroup};

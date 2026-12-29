@@ -18,6 +18,7 @@
 //! t3code: `apps/web/src/components/chat/TimelineWorkGroupRows.tsx` (`WorkGroupToggleTimelineRow`,
 //! `WorkingTimelineRow`), `MessagesTimeline.logic.ts` (`Worked for ${duration}`), `ChangedFilesTree.tsx`.
 
+use athena_core::words::plural;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -193,7 +194,7 @@ impl WorkGroup {
         let n = self.calls().count();
         Summary {
             label,
-            steps: format!("{n} {}", if n == 1 { "step" } else { "steps" }),
+            steps: plural(n, "step", "steps"),
             running,
             failed: self
                 .calls()

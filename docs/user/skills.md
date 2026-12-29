@@ -56,7 +56,7 @@ archived here. One from a shared folder is marked with that folder and can only 
 ## Skill folders
 
 Athena can also use the skills other tools keep on your machine. **Settings ▸ Skills ▸ Skill
-folders** lists them with how many skills each holds:
+folders**, below your skills, lists them with how many skills each holds:
 
 - **Folders in your home folder** are on by default when they exist: `~\.agents\skills`,
   `~\.claude\skills` and `~\.codex\skills`. Each has a switch.
@@ -193,7 +193,8 @@ either.
   at once; **Apply its proposals without asking** decides whether its proposals wait for you.
 - **Settings ▸ Staging** holds writes waiting for your yes: skill and memory changes the agent made
   after reading something you did not write (a web page, a cloned repository), and every memory
-  write while **Settings ▸ Maintenance ▸ Memory ▸ Ask before it saves** is on. Each says in one line
+  write while **Settings ▸ Maintenance ▸ Memory ▸ Ask before it saves** is on. Each is named by
+  what it changes ("Change to the skill release-checklist", "Two changes to memory"), says in one line
   what was read (files by name, web addresses by host; hover to see them whole), the thread and the
   age, and shows its diff, with **Apply** and **Discard**.
   - When the text changed since, a change that still fits says "Updated to the current text" and

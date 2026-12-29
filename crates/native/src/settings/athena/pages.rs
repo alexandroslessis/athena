@@ -2,6 +2,7 @@
 //! from the agent or from files is shown with hidden characters spelled out
 //! (`athena_tools::staging::display_text`); the editors hold the real text.
 
+use athena_core::words::{plural, word};
 use athena_memory::{Target, Tier, TierEntry};
 use athena_tools::staging::{display_line, display_text};
 
@@ -17,8 +18,8 @@ use crate::model::ReviewNote;
 use crate::settings::Section;
 use crate::sidebar::data::relative_time;
 
-/// A title shows at most this many characters of an entry; a longer or multi-line entry is shown
-/// whole under it.
+/// A memory entry of one line and at most this many characters is its row's title; a longer or
+/// multi-line one is its own title, whole and wrapped.
 pub const TITLE_CHARS: usize = 90;
 /// Entries of one memory store shown at first, and added by each "Show more".
 pub const PAGE_ENTRIES: usize = 50;
@@ -294,9 +295,17 @@ fn entry_row(
 ) -> RowSpec {
     let id = entry_id(at);
     let first = display_line(at.text.lines().next().unwrap_or_default());
-    let title = clip(&first, TITLE_CHARS);
     let long = at.text.lines().count() > 1 || first.chars().count() > TITLE_CHARS;
-    let mut row = RowSpec::new(&id, title).keywords(at.text.clone());
+    let editing = ctx.athena.editing.as_ref() == Some(&Editing::Memory(at.clone()));
+    // A short entry is its row's title; a long one is its own title too, whole and wrapped, so no
+    // line of it is said twice (flaw 59).
+    let mut row = match long {
+        // Its editor holds the whole text: the title above it names it only.
+        true if editing => RowSpec::new(&id, clip(&first, TITLE_CHARS)),
+        true => RowSpec::new(&id, display_text(&at.text)).wrapping(),
+        false => RowSpec::new(&id, first),
+    }
+    .keywords(at.text.clone());
     if badge_target {
         row = row.badge(
             if at.target == Target::User {
@@ -310,12 +319,12 @@ fn entry_row(
     for tag in tags.iter().take(3) {
         row = row.badge(clip(&display_line(tag), TAG_CHARS), Tone::Neutral);
     }
-    if matches!(&ctx.athena.memory, Some(Ok(m)) if m.blocked.contains(&at.text)) {
-        row = row
-            .badge("Blocked in prompts", Tone::Warn)
-            .note("A threat pattern matches it, so prompts carry a [BLOCKED] note instead. Edit or delete it.");
+    if let Some(Ok(memory)) = &ctx.athena.memory
+        && let Some(why) = memory.blocked.get(&at.text)
+    {
+        row = row.badge("Blocked in prompts", Tone::Warn).note(why.clone());
     }
-    if ctx.athena.editing.as_ref() == Some(&Editing::Memory(at.clone())) {
+    if editing {
         let budget = budget.map(|(used, limit)| (used, limit, at.text.chars().count()));
         return row
             .badge("Editing", Tone::Good)
@@ -331,14 +340,8 @@ fn entry_row(
         ));
     }
     buttons.push(button("edit", "Edit", Look::Outline));
-    buttons.push(button("delete", "Delete", Look::Danger));
+    buttons.push(button("delete", "Delete", Look::Ghost));
     row = row.buttons(buttons);
-    if long {
-        row = row.block(Block::Text {
-            text: display_text(&at.text),
-            mono: false,
-        });
-    }
     if let Some(note) = ctx.athena.notes.get(&id) {
         row = row.block(text_block(note, true));
     }
@@ -418,13 +421,13 @@ fn core_group(ctx: &Ctx, store: &CoreStore) -> GroupSpec {
 
 fn memory_page(ctx: &Ctx, memory: &Overview) -> Vec<GroupSpec> {
     let mut groups = Vec::new();
-    let mut about = RowSpec::new("mem:about", "When changes count").describe(
-        "Threads started after a change see it; open threads keep the memory they started with. Delete erases an entry for good. Editing a project or archive entry keeps the replaced text in memory.db's history.",
-    );
+    let mut top = Vec::new();
     if let Some(problem) = &memory.problem {
-        about = about.note(format!("memory.db: {problem}"));
+        top.push(
+            RowSpec::new("mem:problem", "Project and archive memory are off")
+                .describe(format!("memory.db: {problem}")),
+        );
     }
-    let mut top = vec![about];
     // The entry being edited left the lists (changed elsewhere): its text is not lost.
     if let Some(Editing::Memory(at)) = &ctx.athena.editing
         && !exists(memory, at)
@@ -436,7 +439,10 @@ fn memory_page(ctx: &Ctx, memory: &Overview) -> Vec<GroupSpec> {
                 .children(editor_rows(ctx, at, None)),
         );
     }
-    groups.push(GroupSpec::new("mem-about", "About", top));
+    groups.push(GroupSpec::new("mem-about", "", top).about(
+        "mem:about",
+        "Threads started after a change see it; open threads keep the memory they started with. Delete erases an entry for good. Editing a project or archive entry keeps the replaced text in memory.db's history.",
+    ));
     groups.extend(memory.core.iter().map(|store| core_group(ctx, store)));
     for (at, project) in memory.projects.iter().enumerate() {
         let mut rows = vec![size_row(
@@ -578,8 +584,7 @@ fn folder_line(folder: &SkillFolder) -> String {
     if !folder.found {
         return "The folder is not there.".into();
     }
-    let count = |n: usize| if n == 1 { "1 skill".to_string() } else { format!("{n} skills") };
-    let mut parts = vec![count(folder.skills)];
+    let mut parts = vec![plural(folder.skills, "skill", "skills")];
     if folder.hidden > 0 {
         parts.push(format!("{} hidden by a skill of the same name", folder.hidden));
     }
@@ -604,10 +609,7 @@ fn folder_line(folder: &SkillFolder) -> String {
 /// Settings ▸ Skills ▸ Skill folders: the added folders, then the well-known ones that exist
 /// (rows are `skill-folder:<n>`, their place in [`SkillsData::folders`]).
 fn folders_group(data: &SkillsData) -> GroupSpec {
-    let mut rows = vec![RowSpec::new("skillfolders.about", "Read-only").describe(
-        "Skills in these folders are listed with yours. When two have the same name, yours wins, then the folder higher here. A change applies to new threads; open threads keep the list they started with, and cannot load a skill from a folder you took out.",
-    )];
-    rows.extend(data.folders.iter().enumerate().map(|(at, folder)| {
+    let rows = data.folders.iter().enumerate().map(|(at, folder)| {
         let mut row = RowSpec::new(format!("skill-folder:{at}"), display_line(&folder.label))
             .describe(folder_line(folder));
         if !folder.found {
@@ -619,8 +621,12 @@ fn folders_group(data: &SkillsData) -> GroupSpec {
         } else {
             row.buttons(vec![button("remove", "Remove", Look::Outline)])
         }
-    }));
-    GroupSpec::new("skill-folders", "Skill folders", rows)
+    });
+    GroupSpec::new("skill-folders", "Skill folders", rows.collect())
+        .about(
+            "skillfolders.about",
+            "Athena reads these folders and never writes to them. Skills in them are listed with yours; when two have the same name, yours wins, then the folder higher here. A change applies to new threads; open threads keep the list they started with, and cannot load a skill from a folder you took out.",
+        )
         .action(button("add", "Add folder", Look::Outline))
 }
 
@@ -629,8 +635,7 @@ fn agent_folder_line(folder: &AgentFolderRow) -> String {
     if !folder.found {
         return "The folder is not there.".into();
     }
-    let count = |n: usize| if n == 1 { "1 agent".to_string() } else { format!("{n} agents") };
-    let mut parts = vec![count(folder.agents)];
+    let mut parts = vec![plural(folder.agents, "agent", "agents")];
     if folder.hidden > 0 {
         parts.push(format!("{} hidden by an agent of the same name", folder.hidden));
     }
@@ -715,17 +720,16 @@ fn agents_page(data: &AgentsPage) -> Vec<GroupSpec> {
             RowSpec::new("agents.use", "Use agents from other folders")
                 .describe("Agents written for Claude Code or OpenCode: a Markdown file with a name, a description, instructions and, if it has them, a model and tools. A new thread can take one, and a subagent too.")
                 .control(Control::Toggle(data.on)),
-            RowSpec::new("agents.limits", "An agent only narrows").describe(
-                "An agent can take tools away, never add them: the permission mode and the folder rules stay the thread's. Only its tools lists limit it: OpenCode's permission rules, a temperature and other settings are not used, so an agent limited by permission rules alone has every tool of the thread.",
-            ),
         ],
+    )
+    .about(
+        "agents.limits",
+        "An agent can take tools away, never add them: the permission mode and the folder rules stay the thread's. Only its tools lists limit it: OpenCode's permission rules, a temperature and other settings are not used, so an agent limited by permission rules alone has every tool of the thread.",
     )];
     if !data.on {
         return groups;
     }
-    let mut rows = vec![RowSpec::new("agentfolders.about", "Read-only").describe(
-        "Athena reads these folders and never writes to them. A project's folder is off until you switch it on: its agents come with the repository. A change applies to new threads; open threads keep the agent they started with.",
-    )];
+    let mut rows = Vec::new();
     if data.folders.is_empty() {
         rows.push(RowSpec::new("agentfolders.none", "No folders found").describe(
             r"Add a folder, or put agent files in .claude\agents or .config\opencode\agents in your home folder.",
@@ -746,6 +750,10 @@ fn agents_page(data: &AgentsPage) -> Vec<GroupSpec> {
     }));
     groups.push(
         GroupSpec::new("agent-folders", "Agent folders", rows)
+            .about(
+                "agentfolders.about",
+                "Athena reads these folders and never writes to them. A project's folder is off until you switch it on: its agents come with the repository. A change applies to new threads; open threads keep the agent they started with.",
+            )
             .action(button("add", "Add folder", Look::Outline)),
     );
     let mut rows: Vec<RowSpec> = data
@@ -808,7 +816,6 @@ fn skills_page(ctx: &Ctx) -> Vec<GroupSpec> {
     if ctx.athena.editing == Some(Editing::NewSkill) {
         groups.push(new_skill_group());
     }
-    groups.push(folders_group(data));
     // The catalog is sorted by category, then name.
     let mut at = 0;
     while at < found.len() {
@@ -843,6 +850,8 @@ fn skills_page(ctx: &Ctx) -> Vec<GroupSpec> {
             }),
         );
     }
+    // The folders come after the skills: the page is about the skills (flaw 62).
+    groups.push(folders_group(data));
     if !data.archived.is_empty() {
         let rows = data
             .archived
@@ -862,6 +871,91 @@ fn skills_page(ctx: &Ctx) -> Vec<GroupSpec> {
         groups.push(GroupSpec::new("skills-archived", "Archived", rows));
     }
     groups
+}
+
+/// What the lines under a frontmatter name belong to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Under {
+    Nothing,
+    /// A list of its values.
+    List,
+    /// A block of text (`>`, `|`).
+    Text,
+}
+
+/// `value` without the one pair of quotes around it, if it stands in one.
+fn unquoted(value: &str) -> &str {
+    ['"', '\'']
+        .iter()
+        .find_map(|quote| value.strip_prefix(*quote)?.strip_suffix(*quote))
+        .unwrap_or(value)
+}
+
+/// A SKILL.md's frontmatter as a small markdown table of its names and values (flaw 66), or
+/// `None` when it holds more than that (nested values): it is then shown as it is written.
+pub fn frontmatter_table(front: &str) -> Option<String> {
+    let mut rows: Vec<(&str, String)> = Vec::new();
+    let mut under = Under::Nothing;
+    for line in front.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let indented = line.starts_with([' ', '\t']);
+        // In a block of text every indented line is text, whatever it starts with.
+        if under == Under::Text && indented {
+            let (_, value) = rows.last_mut()?;
+            if !value.is_empty() {
+                value.push(' ');
+            }
+            value.push_str(trimmed);
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        if indented || trimmed.starts_with("- ") {
+            // Only a list's items: anything else under a name is more than a table says.
+            let (_, value) = rows.last_mut().filter(|_| under == Under::List)?;
+            let item = trimmed.strip_prefix("- ")?;
+            if !value.is_empty() {
+                value.push_str(", ");
+            }
+            value.push_str(unquoted(item.trim()));
+            continue;
+        }
+        let (name, value) = line.split_once(':')?;
+        let value = value.trim();
+        under = match value {
+            "" => Under::List,
+            ">" | "|" | ">-" | "|-" => Under::Text,
+            _ => Under::Nothing,
+        };
+        let value = match under {
+            Under::Nothing => unquoted(value),
+            _ => "",
+        };
+        rows.push((name.trim(), value.to_string()));
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    // Nothing in a name or a value is read as markdown.
+    let plain = |text: &str| {
+        let mut out = String::with_capacity(text.len());
+        for c in text.chars() {
+            if "\\`*_[]<>|~#&".contains(c) {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out
+    };
+    let mut table = "| Field | Value |\n| --- | --- |\n".to_string();
+    for (name, value) in rows {
+        table.push_str(&format!("| {} | {} |\n", plain(name), plain(&value)));
+    }
+    Some(table)
 }
 
 /// A SKILL.md's frontmatter (without the fences) and its body.
@@ -955,7 +1049,8 @@ fn skill_page(ctx: &Ctx, name: &str) -> Vec<GroupSpec> {
         });
     }
     if own {
-        buttons.push(button("archive", "Archive", Look::Danger).disabled(detail.curation.pinned));
+        // Undone by Restore on the Skills page: never red.
+        buttons.push(button("archive", "Archive", Look::Ghost).disabled(detail.curation.pinned));
     }
     let main = skill_badges(
         RowSpec::new(format!("skill:{name}"), display_line(name)),
@@ -995,13 +1090,17 @@ fn skill_page(ctx: &Ctx, name: &str) -> Vec<GroupSpec> {
     } else {
         let (front, body) = split_frontmatter(&detail.content);
         let mut text = RowSpec::new("skill.md", "");
+        let mut shown = display_text(body);
         if let Some(front) = front {
-            text = text.block(Block::Text {
-                text: display_text(front),
-                mono: true,
-            });
+            let front = display_text(front);
+            match frontmatter_table(&front) {
+                // In one markdown text, as in the Files tab: the body's first heading stands
+                // apart from the table.
+                Some(table) => shown = format!("{table}\n{shown}"),
+                None => text = text.block(Block::Text { text: front, mono: true }),
+            }
         }
-        text.block(Block::Markdown(display_text(body)))
+        text.block(Block::Markdown(shown))
     };
     let files: Vec<RowSpec> = detail
         .files
@@ -1117,7 +1216,7 @@ fn staged_skill(ctx: &Ctx, id: &str, items: &[&Staged]) -> RowSpec {
         .all(|s| ctx.athena.open_staged.contains(&staged_id(s)));
     let count = match items.len() {
         1 => "1 change left".to_string(),
-        n => format!("{n} changes to this skill, oldest first"),
+        n => format!("{n} waiting, oldest first"),
     };
     let row = RowSpec::new(id, display_line(&first.skill))
         .badge("Skill", Tone::Neutral)
@@ -1126,18 +1225,18 @@ fn staged_skill(ctx: &Ctx, id: &str, items: &[&Staged]) -> RowSpec {
         } else {
             format!("{count} · {}", first.project)
         })
-        .members(items.iter().map(|s| staged_row(ctx, s)).collect());
+        .children(items.iter().map(|s| staged_row(ctx, s)).collect());
     // Everything is applied under its diff, together as one by one.
     row.buttons(if all_open {
         vec![
             button("apply", "Apply all", Look::Primary),
-            button("discard", "Discard all", Look::Danger),
+            button("discard", "Discard all", Look::Ghost),
             button("hide", "Hide all", Look::Ghost),
         ]
     } else {
         vec![
             button("review", "Review all", Look::Outline),
-            button("discard", "Discard all", Look::Danger),
+            button("discard", "Discard all", Look::Ghost),
         ]
     })
 }
@@ -1179,7 +1278,7 @@ fn staged_row(ctx: &Ctx, staged: &Staged) -> RowSpec {
         } else if !conflict {
             buttons.push(button("apply", "Apply", Look::Primary));
         }
-        buttons.push(button("discard", "Discard", Look::Danger));
+        buttons.push(button("discard", "Discard", Look::Ghost));
         buttons.push(button("hide", "Hide", Look::Ghost));
         row.buttons(buttons)
             .block(Block::Diff(ctx.athena.diff_of(&id, &item.diff)))
@@ -1205,26 +1304,21 @@ fn staging_page(ctx: &Ctx, items: &[Staged]) -> Vec<GroupSpec> {
             Some(_) => {}
         }
     }
-    let mut groups = vec![
-        GroupSpec::new(
-            "staged",
-            format!("Waiting for you ({})", items.len()),
-            rows,
-        )
-        .empty(
-            "Writes made after reading content you did not write, or that you asked to approve, wait here.",
-        ),
-    ];
+    let mut waiting = GroupSpec::new(
+        "staged",
+        format!("Waiting for you ({})", items.len()),
+        rows,
+    )
+    .empty(
+        "Writes made after reading content you did not write, or that you asked to approve, wait here.",
+    );
     if !items.is_empty() {
-        groups.push(GroupSpec::new(
-            "staged-about",
-            "",
-            vec![RowSpec::new("staged.about", "What applying does").describe(
-                "Apply checks the change again and writes exactly what is shown; threads started afterwards see it.",
-            )],
-        ));
+        waiting = waiting.about(
+            "staged.about",
+            "Apply checks the change again and writes exactly what is shown; threads started afterwards see it.",
+        );
     }
-    groups
+    vec![waiting]
 }
 
 // --- review results -------------------------------------------------------------------------------
@@ -1299,8 +1393,9 @@ fn learned_page(ctx: &Ctx) -> Vec<GroupSpec> {
             vec![
                 RowSpec::new("learn.memory", "Remembered")
                     .describe(format!(
-                        "{} entries in MEMORY.md and USER.md.",
-                        count(learned.memory_entries)
+                        "{} {} in MEMORY.md and USER.md.",
+                        count(learned.memory_entries),
+                        word(learned.memory_entries, "entry", "entries")
                     ))
                     .buttons(vec![button("open", "Open memory", Look::Outline)]),
             ],
@@ -1313,6 +1408,32 @@ fn learned_page(ctx: &Ctx) -> Vec<GroupSpec> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frontmatter_is_a_table_unless_it_holds_more_than_names_and_values() {
+        assert_eq!(
+            frontmatter_table(
+                "name: release-checklist\ndescription: >\n  Tags and builds\n  the installer.\nplatforms:\n- windows\n- linux\nversion: \"1.0\""
+            )
+            .unwrap(),
+            "| Field | Value |\n| --- | --- |\n| name | release-checklist |\n| description | Tags and builds the installer. |\n| platforms | windows, linux |\n| version | 1.0 |\n"
+        );
+        // Only the quotes a value stands in go; a block of text keeps every line.
+        assert!(
+            frontmatter_table("description: Say \"ship it\"\nx: 'it''s'")
+                .unwrap()
+                .contains("| Say \"ship it\" |\n| x | it''s |")
+        );
+        assert!(
+            frontmatter_table("description: |\n  Rules:\n  #1 never push\n  - by hand\nname: x")
+                .unwrap()
+                .contains("| description | Rules: \\#1 never push - by hand |\n| name | x |")
+        );
+        // Markdown in a value stays what it says.
+        assert!(frontmatter_table("tags: [a|b]").unwrap().contains("\\[a\\|b\\]"));
+        assert_eq!(frontmatter_table("metadata:\n  author: someone"), None);
+        assert_eq!(frontmatter_table(""), None);
+    }
 
     #[test]
     fn numbers_frontmatter_and_the_skill_filter() {

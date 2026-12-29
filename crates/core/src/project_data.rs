@@ -309,7 +309,7 @@ impl ProjectData {
             IconChoice::Automatic => None,
             IconChoice::Glyph(name) => {
                 if !GLYPHS.contains(&name.as_str()) {
-                    bail!("“{name}” is not one of the project icons");
+                    bail!("\"{name}\" is not one of the project icons");
                 }
                 Some(json!({"kind": "glyph", "name": name}))
             }
@@ -522,7 +522,7 @@ pub fn picture_preview(source: &Path) -> Result<Vec<u8>> {
         .unwrap_or_default();
     if !PICTURE_TYPES.contains(&extension.as_str()) {
         bail!(refuse(format!(
-            "Pick a PNG, JPEG, GIF, WebP or BMP picture (not “.{extension}”)."
+            "Pick a PNG, JPEG, GIF, WebP or BMP picture (not \".{extension}\")."
         )));
     }
     let meta = std::fs::metadata(source).with_context(|| "The picture can't be opened")?;

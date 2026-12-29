@@ -569,7 +569,7 @@ fn always_allow_says_what_it_persists_and_cancel_goes_back() {
     rig.click("approval-always");
     assert!(rig.present("approval-confirm-text") && !rig.present("approval-actions"));
     let words = crate::thread::composer::panel::always_words("chmod 777");
-    assert!(words.contains("\u{201c}chmod 777\u{201d}") && words.contains("permanent"), "{words}");
+    assert!(words.contains("\"chmod 777\"") && words.contains("permanent"), "{words}");
     rig.click("approval-confirm-cancel");
     assert!(rig.answers().is_empty());
     assert!(rig.present("approval-actions") && rig.panel_open());

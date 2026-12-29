@@ -528,7 +528,7 @@ impl crate::Core {
         // No thread has the empty id, so every thread is another one.
         match self.running_beside("", folder)? {
             Some(title) => Err(format!(
-                "“{title}” is running in this folder. Stop it or wait, then switch."
+                "\"{title}\" is running in this folder. Stop it or wait, then switch."
             )),
             None => Ok(()),
         }
@@ -553,7 +553,7 @@ impl crate::Core {
         let folder = self.thread_branch_folder(session)?;
         if let Some(title) = self.running_beside(session, &folder)? {
             return Err(format!(
-                "“{title}” is running in this folder. Stop it or wait, then switch."
+                "\"{title}\" is running in this folder. Stop it or wait, then switch."
             ));
         }
         Ok(folder)

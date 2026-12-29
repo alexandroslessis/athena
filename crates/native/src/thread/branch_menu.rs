@@ -34,7 +34,7 @@ use gpui_kit::{
 
 use super::selector;
 use crate::design::{
-    Button, MiddleTruncate, Palette,
+    Button, Confirm, MiddleTruncate, Palette,
     a11y::AccessibleExt as _,
     button, icons, menu,
     scroll::ScrollAreaExt as _,
@@ -628,42 +628,24 @@ impl Render for BranchMenu {
             .collect();
         let confirm = self.confirm.clone().map(|name| {
             let (force, cancel) = (cx.entity(), cx.entity());
+            let question = Confirm::new(
+                "branch-confirm",
+                format!("Force delete the branch \"{name}\"?"),
+                "Force delete",
+            )
+            .line("It is not fully merged: commits that are on no other branch are lost.")
+            .detail_id("branch-confirm-text")
+            .accept_id("branch-confirm-force")
+            .destructive(true)
+            .on_cancel(move |_, cx| cancel.update(cx, |this, cx| this.cancel_delete(cx)))
+            .on_accept(move |_, cx| force.update(cx, |this, cx| this.force_delete(cx)));
             div()
                 .id("branch-confirm")
-                .flex()
-                .flex_col()
-                .gap(px(6.))
                 .px(px(12.))
                 .py(px(8.))
                 .border_b_1()
                 .border_color(palette.border.hsla())
-                .child(note(
-                    "branch-confirm-text",
-                    format!("Branch \"{name}\" is not fully merged. Force delete it?"),
-                    palette.foreground.hsla(),
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(px(8.))
-                        .child(
-                            Button::new("branch-confirm-cancel", "Cancel")
-                                .variant(button::Variant::Outline)
-                                .size(button::Size::Xs)
-                                .on_click(move |_, _, cx| {
-                                    cancel.update(cx, |this, cx| this.cancel_delete(cx));
-                                }),
-                        )
-                        .child(
-                            Button::new("branch-confirm-force", "Force delete")
-                                .variant(button::Variant::Destructive)
-                                .size(button::Size::Xs)
-                                .on_click(move |_, _, cx| {
-                                    force.update(cx, |this, cx| this.force_delete(cx));
-                                }),
-                        ),
-                )
+                .child(question)
                 .probe()
         });
         let toggle = cx.entity();

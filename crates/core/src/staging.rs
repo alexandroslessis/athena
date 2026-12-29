@@ -35,8 +35,11 @@ use athena_tools::SkillStore;
 use athena_tools::skill_manage::{Hold, SkillOp};
 use athena_tools::staging::rebase::{self, Fit, NotApplied, Seen, Together, Wrote};
 use athena_tools::staging::{
-    Applied, StagedItem, Status, adapt, display_line, display_text, memory_diff,
+    Applied, Changes, StagedItem, Status, adapt, display_line, display_text, memory_diff,
 };
+use athena_memory::Target;
+
+use crate::words;
 
 /// Why a staging request failed.
 #[derive(Debug, PartialEq, Eq)]
@@ -96,13 +99,97 @@ fn skill_of(skills: &SkillStore, op: Option<&SkillOp>) -> (String, String) {
     (display_line(&op.name), root)
 }
 
+/// How many skills a title names.
+const NAMED: usize = 3;
+
+/// The title of a write to more than one skill. One that makes, deletes or archives a skill says
+/// which: "New skill x; delete the skills a and b" (a curator's merge).
+fn several_skills(ops: &[(String, String)], names: &[String]) -> String {
+    const VERBS: [(&str, &str, &str); 4] = [
+        ("create", "new skill", "new skills"),
+        ("delete", "delete the skill", "delete the skills"),
+        ("archive", "archive the skill", "archive the skills"),
+        ("", "change the skill", "change the skills"),
+    ];
+    let verb_of = |name: &String| {
+        VERBS
+            .iter()
+            .position(|(action, ..)| ops.iter().any(|(a, n)| n == name && a == action))
+            .unwrap_or(VERBS.len() - 1)
+    };
+    if names.iter().all(|name| verb_of(name) == VERBS.len() - 1) {
+        return format!("Changes to the skills {}", words::list(names, NAMED));
+    }
+    let parts: Vec<String> = VERBS
+        .iter()
+        .enumerate()
+        .filter_map(|(at, (_, one, many))| {
+            let these: Vec<String> = names.iter().filter(|n| verb_of(n) == at).cloned().collect();
+            (!these.is_empty()).then(|| {
+                let what = words::word(these.len(), one, many);
+                format!("{what} {}", words::list(&these, NAMED))
+            })
+        })
+        .collect();
+    let said = parts.join("; ");
+    let mut letters = said.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => said,
+    }
+}
+
+/// What a write does, in the user's words: "Change to the skill release-checklist", "Two changes
+/// to memory". `None` when its payload cannot be read.
+pub(crate) fn title(changes: &Changes) -> Option<String> {
+    let counted = |n: usize, what: String| match n {
+        1 => format!("Change to {what}"),
+        n => format!("{} changes to {what}", words::spelled(n)),
+    };
+    let said = match changes {
+        Changes::Memory(target, n) => counted(
+            *n,
+            match target {
+                Target::Memory => "memory".into(),
+                Target::User => "your profile".into(),
+            },
+        ),
+        Changes::Skill(ops) => {
+            let mut names: Vec<String> = Vec::new();
+            for (_, name) in ops {
+                if !names.contains(name) {
+                    names.push(name.clone());
+                }
+            }
+            match names.as_slice() {
+                [] => return None,
+                [name] => {
+                    let does = |action: &str| ops.iter().any(|(a, _)| a == action);
+                    if does("create") {
+                        format!("New skill {name}")
+                    } else if does("delete") {
+                        format!("Delete the skill {name}")
+                    } else if does("archive") {
+                        format!("Archive the skill {name}")
+                    } else {
+                        counted(ops.len(), format!("the skill {name}"))
+                    }
+                }
+                many => several_skills(ops, many),
+            }
+        }
+        Changes::Unknown => return None,
+    };
+    Some(display_line(&said))
+}
+
 /// An item as it was staged. Blocking (it looks the skill up).
 fn view(skills: &SkillStore, item: &StagedItem) -> Item {
     let (skill, project) = skill_of(skills, item.first_skill_op().as_ref());
     Item {
         id: item.id.clone(),
         kind: item.kind.name(),
-        summary: item.summary(),
+        summary: title(&item.changes()).unwrap_or_else(|| item.summary()),
         diff: display_text(&item.diff),
         reason: display_line(&item.reason),
         session_id: display_line(&item.session_id),
@@ -184,16 +271,8 @@ fn queued_memory(runtime: &Runtime, write: &athena_memory::PendingWrite) -> Item
     Item {
         id: write.id.clone(),
         kind: "memory",
-        summary: display_line(&format!(
-            "{} {}",
-            write
-                .operations
-                .iter()
-                .map(|o| o.action.as_str())
-                .collect::<Vec<_>>()
-                .join(", "),
-            write.target.label()
-        )),
+        summary: title(&Changes::Memory(write.target, write.operations.len()))
+            .unwrap_or_default(),
         updated: diff != staged,
         diff: display_text(&diff),
         reason: "held for your approval".into(),
@@ -211,15 +290,14 @@ fn queued_memory(runtime: &Runtime, write: &athena_memory::PendingWrite) -> Item
 }
 
 fn queued_skill(runtime: &Runtime, write: &athena_tools::PendingSkillWrite) -> Item {
-    let summary = display_line(&format!(
-        "skill: {}",
+    let summary = title(&Changes::Skill(
         write
             .operations
             .iter()
-            .map(|o| format!("{} {}", o.action, o.name))
-            .collect::<Vec<_>>()
-            .join(", ")
-    ));
+            .map(|o| (o.action.clone(), o.name.clone()))
+            .collect(),
+    ))
+    .unwrap_or_else(|| display_line(&write.summary));
     let (skill, project) = skill_of(&runtime.skills(), write.operations.first());
     // Planned against the files now: what applying would write, or why it cannot.
     let (diff, status, error) = match runtime.skills().plan(&write.operations) {
@@ -409,10 +487,7 @@ pub fn apply_all(runtime: &Runtime, read: &[Read]) -> Result<String, Failure> {
             }
         }
     }
-    Ok(match read.len() {
-        1 => "Applied 1 change.".into(),
-        n => format!("Applied {n} changes."),
-    })
+    Ok(format!("Applied {}.", words::plural(read.len(), "change", "changes")))
 }
 
 /// Drops the waiting writes given; how many were there. Blocking.
@@ -555,4 +630,41 @@ pub async fn reject(runtime: &Runtime, id: &str) -> Result<Done, Failure> {
         kind: item.kind.name(),
         message: String::new(),
     })
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    #[test]
+    fn a_waiting_write_is_named_in_the_users_words() {
+        let said = |changes: Changes| title(&changes).unwrap();
+        let skill = |ops: &[(&str, &str)]| {
+            Changes::Skill(ops.iter().map(|(a, n)| (a.to_string(), n.to_string())).collect())
+        };
+        assert_eq!(said(Changes::Memory(Target::Memory, 1)), "Change to memory");
+        assert_eq!(said(Changes::Memory(Target::Memory, 2)), "Two changes to memory");
+        assert_eq!(said(Changes::Memory(Target::User, 3)), "Three changes to your profile");
+        assert_eq!(
+            said(skill(&[("patch", "release-checklist")])),
+            "Change to the skill release-checklist"
+        );
+        assert_eq!(said(skill(&[("edit", "a"), ("patch", "a")])), "Two changes to the skill a");
+        assert_eq!(said(skill(&[("create", "a"), ("write_file", "a")])), "New skill a");
+        assert_eq!(said(skill(&[("delete", "a")])), "Delete the skill a");
+        assert_eq!(
+            said(skill(&[("edit", "deploy"), ("patch", "ship")])),
+            "Changes to the skills deploy and ship"
+        );
+        // What a write over several skills takes away is in its title.
+        assert_eq!(
+            said(skill(&[("edit", "x"), ("delete", "a"), ("delete", "b")])),
+            "Delete the skills a and b; change the skill x"
+        );
+        assert_eq!(
+            said(skill(&[("create", "x"), ("write_file", "x"), ("archive", "a")])),
+            "New skill x; archive the skill a"
+        );
+        assert_eq!(title(&Changes::Unknown), None);
+    }
 }

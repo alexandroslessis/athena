@@ -202,13 +202,13 @@ async fn a_refusal_names_the_subagents_that_run() {
     let Err(SubmitError::Invalid(why)) = tokio::task::spawn_blocking(retry).await.unwrap() else {
         panic!("a retry with its subagents at work")
     };
-    let names = why.split(['“', '”']).collect::<Vec<_>>();
+    let names = why.split(['"']).collect::<Vec<_>>();
     let mut named = [names[1], names[3], names[5]];
     named.sort();
     assert_eq!(named, ["Docs", "Parser", "Styles"], "{why}");
     assert!(why.ends_with("still work in the background. Stop them first, or wait for them."), "{why}");
     let why = f.core.switch_thread_branch(&f.session, "other", false).unwrap_err();
-    assert!(why.starts_with("The subagents “"), "{why}");
+    assert!(why.starts_with("The subagents \""), "{why}");
     assert!(why.ends_with("still work in the background: stop them or wait, then switch."), "{why}");
     for _ in 0..3 {
         let left = f.core.background_subagents(&f.session).len();

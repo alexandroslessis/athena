@@ -107,6 +107,7 @@ pub mod usage;
 #[cfg(test)]
 mod vision_tests;
 pub mod wake;
+pub mod words;
 pub mod workspace;
 
 use std::collections::HashMap;

@@ -57,7 +57,6 @@
 //! panel (the item set of the menu, and the name typed in the row) is a reference for what is
 //! offered only; none of its code is here.
 
-use crate::design::tokens::TextWeight as _;
 use std::ops::Range;
 
 use crate::design::a11y::AccessibleExt as _;
@@ -82,8 +81,8 @@ use super::folders::{self, Choices, Folders, Place, same_folder};
 use super::tree::{Row, RowKind, Step, Tree};
 use super::viewer::{FileView, ViewEvent};
 use crate::design::{
-    KbdGroup, Palette, ToastSpec,
-    button::{Button, Size, Variant, icon_button},
+    Confirm, KbdGroup, Palette, ToastSpec,
+    button::{Size, Variant, icon_button},
     icons::icon,
     toast,
     tokens::{radius, text},
@@ -1710,48 +1709,30 @@ impl FilesPanel {
         let ask = self.ask.as_ref()?;
         let palette = cx.design_theme().palette;
         let name = ask.path.rsplit('/').next().unwrap_or(&ask.path).to_string();
+        let (cancel, accept) = (cx.entity(), cx.entity());
+        let question = Confirm::new(
+            "files-confirm",
+            format!("Move {} to the Recycle Bin?", super::fs::shown_name(&name)),
+            "Move to Recycle Bin",
+        )
+        .line(if ask.folder {
+            "The folder and everything in it. You can put it back from the Recycle Bin."
+        } else {
+            "You can put it back from the Recycle Bin."
+        })
+        // It can be put back: never red.
+        .accept_id("files-confirm-ok")
+        .on_cancel(move |_, cx| cancel.update(cx, |this, cx| this.cancel_ask(cx)))
+        .on_accept(move |_, cx| accept.update(cx, |this, cx| this.confirm_delete(cx)));
         Some(
             div()
                 .id("files-confirm")
-                .flex()
-                .flex_col()
-                .gap(px(6.))
                 .flex_shrink_0()
                 .p(px(10.))
                 .border_t_1()
                 .border_color(palette.border.hsla())
                 .bg(palette.warning_surface.hsla())
-                .text_size(text::XS.size())
-                .child(
-                    div()
-                        .weight_medium()
-                        .text_color(palette.foreground.hsla())
-                        .child(format!("Move {} to the Recycle Bin?", super::fs::shown_name(&name))),
-                )
-                .child(
-                    div().text_color(palette.muted_foreground.hsla()).child(if ask.folder {
-                        "The folder and everything in it. You can put it back from the Recycle Bin."
-                    } else {
-                        "You can put it back from the Recycle Bin."
-                    }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(6.))
-                        .child(
-                            Button::new("files-confirm-cancel", "Cancel")
-                                .variant(Variant::Outline)
-                                .size(Size::Xs)
-                                .on_click(cx.listener(|this, _, _, cx| this.cancel_ask(cx))),
-                        )
-                        .child(
-                            Button::new("files-confirm-ok", "Move to Recycle Bin")
-                                .variant(Variant::Destructive)
-                                .size(Size::Xs)
-                                .on_click(cx.listener(|this, _, _, cx| this.confirm_delete(cx))),
-                        ),
-                )
+                .child(question)
                 .probe()
                 .into_any_element(),
         )

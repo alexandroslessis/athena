@@ -357,7 +357,7 @@ fn export_writes_markdown_and_the_data_folder_is_the_cores() {
     let w = world();
     let out = athena_testdir::tempdir().unwrap();
     let done = w.api.apply(&Op::ExportAll(out.path().join("exports"))).unwrap();
-    assert!(done.message.contains("Saved 0 thread(s)"), "{}", done.message);
+    assert!(done.message.contains("Saved 0 threads"), "{}", done.message);
     assert!(out.path().join("exports").is_dir());
     assert_eq!(w.api.read().unwrap().data_dir, w.dir.display().to_string());
 }

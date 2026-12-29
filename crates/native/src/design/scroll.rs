@@ -85,6 +85,58 @@ pub fn reveal(handle: &ScrollHandle, at: usize, children: usize) {
 /// How tall the fade at an edge of a list is.
 const FADE_H: f32 = 24.;
 
+/// The offset that brings a row (`top` to `bottom` in the list's content, unscrolled) into the
+/// view (`view_top` to `view_bottom`) with the edges' fades clear of it: as little from `offset`
+/// as that takes, and never past either end of the list (`max`), where nothing fades.
+fn offset_clear(
+    offset: Pixels,
+    max: Pixels,
+    (top, bottom): (Pixels, Pixels),
+    (view_top, view_bottom): (Pixels, Pixels),
+) -> Pixels {
+    // Less than the fade in a view too low to hold the row and two of them.
+    let spare = (view_bottom - view_top - (bottom - top)).max(px(0.));
+    let clear = px(FADE_H).min(spare / 2.);
+    let moved = if top + offset < view_top + clear {
+        view_top + clear - top
+    } else if bottom + offset > view_bottom - clear {
+        view_bottom - clear - bottom
+    } else {
+        offset
+    };
+    moved.clamp(-max, px(0.))
+}
+
+/// Brings child `at` of the list that follows `scroll` into view and clear of the fades
+/// ([`edges`]), which covered a row brought just to the edge. Put it after the list, in the frame
+/// the row is asked for: it reads the list's layout once that is made (so it works on a list's
+/// first frame too) and draws again when it moved the list.
+pub fn keep_clear(scroll: &ScrollHandle, at: usize) -> AnyElement {
+    let scroll = scroll.clone();
+    canvas(
+        move |_, window, _| {
+            let Some(row) = scroll.bounds_for_item(at) else {
+                return;
+            };
+            let (view, offset) = (scroll.bounds(), scroll.offset());
+            let y = offset_clear(
+                offset.y,
+                scroll.max_offset().y,
+                (row.top(), row.bottom()),
+                (view.top(), view.bottom()),
+            );
+            if y != offset.y {
+                scroll.set_offset(point(offset.x, y));
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
+    .into_any_element()
+}
+
 /// Whether a list scrolled to `offset` (zero at the top, negative below) of at most `max` goes on
 /// above and below what it shows.
 pub fn beyond(offset: Pixels, max: Pixels) -> (bool, bool) {
@@ -314,6 +366,27 @@ mod tests {
         assert_eq!(list.offset().y, px(-40.));
         wheel(&mut cx, window, OVER_PAGE);
         assert_eq!(page.offset().y, px(0.), "the page under the overlay stays");
+    }
+
+    #[test]
+    fn a_row_brought_into_view_stands_clear_of_the_fades() {
+        // A view from 0 to 100 over 300 of content (at most 200 down); rows of 30.
+        let y = |offset: f32, top: f32| {
+            offset_clear(
+                px(offset),
+                px(200.),
+                (px(top), px(top + 30.)),
+                (px(0.), px(100.)),
+            )
+        };
+        assert_eq!(y(0., 30.), px(0.), "already clear: the list stays");
+        assert_eq!(y(0., 120.), px(-74.), "below: up to the fade, not to the edge");
+        assert_eq!(y(-150., 120.), px(-96.), "above: down past the fade");
+        assert_eq!(y(0., 270.), px(-200.), "the last row: the end, where nothing fades");
+        assert_eq!(y(-100., 0.), px(0.), "the first row: the top");
+        // A view hardly taller than the row shares what room there is.
+        let low = offset_clear(px(0.), px(200.), (px(60.), px(90.)), (px(0.), px(40.)));
+        assert_eq!(low, px(-55.));
     }
 
     #[test]

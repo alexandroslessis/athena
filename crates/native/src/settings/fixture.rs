@@ -580,7 +580,7 @@ impl SettingsApi for FixtureSettings {
             }
             Op::ForgetAllowed(key) => data.allowlist.retain(|k| k != key),
             Op::ExportAll(folder) => {
-                return Ok(Done::say(format!("Saved 3 thread(s) to {}.", folder.display())));
+                return Ok(Done::say(format!("Saved 3 threads to {}.", folder.display())));
             }
             Op::MemoryRewrite { .. }
             | Op::MemoryDelete(_)
@@ -638,7 +638,7 @@ impl SettingsApi for FixtureSettings {
         }
         Ok(Tested {
             ok: true,
-            message: format!("Reached {url}: 3 model(s)."),
+            message: format!("Reached {url}: 3 models."),
             url,
             models: 3,
         })

@@ -147,7 +147,7 @@ fn scene(section: Section, name: &str, view: &mut SettingsView, cx: &mut gpui_ki
             view.preset_state(
                 "edit.actions",
                 RowState::Failed(
-                    "Blocked: content matches threat pattern(s): prompt_injection.".into(),
+                    athena_core::memory::in_words("Blocked: content matches threat pattern 'prompt_injection'."),
                 ),
             );
         }
@@ -163,7 +163,7 @@ fn scene(section: Section, name: &str, view: &mut SettingsView, cx: &mut gpui_ki
             view.preset_state(
                 "edit.actions",
                 RowState::Failed(
-                    "Security scan blocked this skill (SKILL.md): Blocked: content matches threat pattern 'exfil_curl'.".into(),
+                    athena_core::memory::in_words("Security scan blocked this skill (SKILL.md): Blocked: content matches threat pattern 'exfil_curl'."),
                 ),
             );
             // The refusal is under the editor and its buttons, at the end of the page.

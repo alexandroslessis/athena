@@ -1720,3 +1720,242 @@ Baselines accepted: the 12 the visual check called expected or that fix 1 change
 
 Results after the review: `cargo test -p athena` 1449 passed, 6 ignored; `cargo test -p athena_core` 482 passed,
 2 ignored; `cargo test -p athena-acp` 162 passed; `cargo build --workspace --locked` ok; `scripts/native/check.ps1` all ok.
+
+## CP12.11 — Settings, Usage, Files, dialogs and wording
+
+Model: Sonnet 5.6, effort high (subagent)
+
+### What changed
+
+1. **Settings' frame** (53, 54, 61): the page's title stands above the part that scrolls (`settings/render.rs`); title, group headings and cards share one left edge (the headings' 4 px went); a field's box adds no padding to GPUI Kit's own 10 px, so text starts 11 px in as in the project dialog (`design/field.rs`, which the dialog's name uses too). The list is in four groups, **App, Models, Agent, Data** (`settings::Group`; `Section::ALL` is in that order, so the arrow keys follow it), with `scroll::edges` fading where more lies.
+2. **Rows** (56, 58, 62, 63, 23): a group has `about`, a line under its title, for the tools' note, "when memory changes count", what applying does, the folders' and agents' explanations. Toolsets are described in words (`athena_core::toolsets`), their tool names in the tooltip and the search. Skill folders stand after the skills. No "Make default" on the default. A row's children (an endpoint's form) stand apart from its own lines.
+3. **Destructive actions** (55): no red button on a row (`Look::Danger` is gone). Red only in the question, and only for what cannot be undone: archiving a skill, the Recycle Bin and "Always allow" are not red.
+4. **One question** (64, 65): `design/confirm.rs`, title, what is lost, Cancel and the verb at the right. Settings and the sidebar show it over a scrim; the Diff and Files bars, the branch list, "Retry from here" and "Send anyway" show the same body in their own place. The project dialog says an error under its field (name, picture, folders) and marks the name field.
+5. **Staging and Memory** (57, 59): `athena_core::staging::title` names a write ("Change to the skill release-checklist", "Two changes to memory"); the staged diff names each file in one line instead of git's `---`/`+++`/`@@` (`settings/athena/diff.rs`). A long memory entry is its own title, once. A blocked entry says why and what to change (`athena_core::memory::why_blocked`); a refused save says the same (`memory::in_words`). The messages the model reads are unchanged.
+6. **Usage** (60): the six figures in a grid of 6, 3, 2 or 1 columns ("Rate limited" also at 0); "Try again" when the report cannot be read; a share bar is as wide as its share.
+7. **Files** (66): the viewer leaves out the newline a file ends with (no numbered empty line); "·" between the facts; a skill's header is a small table, in Settings and in the Files tab (as written when it holds nested values).
+8. **Wording** (67): `athena_core::words` (`plural`, `word`, `spelled`, `list`) replaces the hand-made plurals; "(s)" and curly quotes are gone from the app's and the core's text, "Colour" in the project menu. `wording_tests.rs` reads the string literals and fails on either.
+9. **Flaw 68**: a labelled button grows with a larger interface text (padding and height); the welcome page's bottom row stands on the page's edges, also when it wraps.
+
+Docs: `docs/user/` (settings, memory, skills, projects-and-threads), `FEATURES.md`, `docs/native-ui/README.md` (the two design modules), `GAPS.md` 3.33. The `athena` skill's facts did not change.
+
+### Tests
+
+New: `settings/tests.rs` (the title stays and the left edge, a field's inset, the groups, explanations as lines, the dialog's buttons, the usage grid and "Try again"), `sidebar/tests.rs` (the name's error), `wording_tests.rs`, `athena_core` `words`, `staging` titles, `memory::in_words`, the diff's lines, `frontmatter_table`. Changed with the behaviour: the athena page tests (explanations, wrapped entry, table), the usage test ("Rate limited" at 0), the file view's Select all and Copy (without the final newline), the bright-colour list (the name field's red edge), `athena-acp` ("0 folders").
+
+Results: `cargo test -p athena` 1459 passed, 6 ignored; `athena_core` 486 passed, 2 ignored; `athena_tools` 539 passed, 3 ignored; `athena-acp` 162 passed; `cargo build --workspace --locked` ok. `scripts/native/check.ps1`: build, tests, names and docs ok; fails on the snapshots below only. `athena_runtime` tests not run (the tools change only adds a method).
+
+### Snapshot differences (not accepted)
+
+50 images (25 stories, both themes), all under the worktree. For each: `target/claude/snapshots/NAME-t3-light.diff.png` / `.actual.png` and `NAME-t3-dark.diff.png` / `.actual.png`. No new stories, no new states.
+
+- `settings`: the frame: title in place, groups, one left edge, explanations as lines, no "Make default" on the default: `target/claude/snapshots/settings-t3-light.diff.png`, `target/claude/snapshots/settings-t3-light.actual.png`, `target/claude/snapshots/settings-t3-dark.diff.png`, `target/claude/snapshots/settings-t3-dark.actual.png`.
+- `settings-modal`: the frame, in the modal over the app: `target/claude/snapshots/settings-modal-t3-light.diff.png`, `target/claude/snapshots/settings-modal-t3-light.actual.png`, `target/claude/snapshots/settings-modal-t3-dark.diff.png`, `target/claude/snapshots/settings-modal-t3-dark.actual.png`.
+- `settings-modal-narrow`: the frame in a narrow window: `target/claude/snapshots/settings-modal-narrow-t3-light.diff.png`, `target/claude/snapshots/settings-modal-narrow-t3-light.actual.png`, `target/claude/snapshots/settings-modal-narrow-t3-dark.diff.png`, `target/claude/snapshots/settings-modal-narrow-t3-dark.actual.png`.
+- `settings-updates`: the frame: `target/claude/snapshots/settings-updates-t3-light.diff.png`, `target/claude/snapshots/settings-updates-t3-light.actual.png`, `target/claude/snapshots/settings-updates-t3-dark.diff.png`, `target/claude/snapshots/settings-updates-t3-dark.actual.png`.
+- `settings-import`: the frame: `target/claude/snapshots/settings-import-t3-light.diff.png`, `target/claude/snapshots/settings-import-t3-light.actual.png`, `target/claude/snapshots/settings-import-t3-dark.diff.png`, `target/claude/snapshots/settings-import-t3-dark.actual.png`.
+- `usage`: the grid of six, the share bars: `target/claude/snapshots/usage-t3-light.diff.png`, `target/claude/snapshots/usage-t3-light.actual.png`, `target/claude/snapshots/usage-t3-dark.diff.png`, `target/claude/snapshots/usage-t3-dark.actual.png`.
+- `athena-memory`: long entry once, blocked reason, explanation as a line, quiet Delete: `target/claude/snapshots/athena-memory-t3-light.diff.png`, `target/claude/snapshots/athena-memory-t3-light.actual.png`, `target/claude/snapshots/athena-memory-t3-dark.diff.png`, `target/claude/snapshots/athena-memory-t3-dark.actual.png`.
+- `athena-skills`: folders below the skills, the header table, quiet Archive: `target/claude/snapshots/athena-skills-t3-light.diff.png`, `target/claude/snapshots/athena-skills-t3-light.actual.png`, `target/claude/snapshots/athena-skills-t3-dark.diff.png`, `target/claude/snapshots/athena-skills-t3-dark.actual.png`.
+- `athena-agents`: explanations as lines: `target/claude/snapshots/athena-agents-t3-light.diff.png`, `target/claude/snapshots/athena-agents-t3-light.actual.png`, `target/claude/snapshots/athena-agents-t3-dark.diff.png`, `target/claude/snapshots/athena-agents-t3-dark.actual.png`.
+- `athena-staging`: names in words, the diff's file line, no hole above "What applying does": `target/claude/snapshots/athena-staging-t3-light.diff.png`, `target/claude/snapshots/athena-staging-t3-light.actual.png`, `target/claude/snapshots/athena-staging-t3-dark.diff.png`, `target/claude/snapshots/athena-staging-t3-dark.actual.png`.
+- `athena-learned`: the frame: `target/claude/snapshots/athena-learned-t3-light.diff.png`, `target/claude/snapshots/athena-learned-t3-light.actual.png`, `target/claude/snapshots/athena-learned-t3-dark.diff.png`, `target/claude/snapshots/athena-learned-t3-dark.actual.png`.
+- `project-dialog`: the field box and the error under it; 4 px taller: `target/claude/snapshots/project-dialog-t3-light.diff.png`, `target/claude/snapshots/project-dialog-t3-light.actual.png`, `target/claude/snapshots/project-dialog-t3-dark.diff.png`, `target/claude/snapshots/project-dialog-t3-dark.actual.png`.
+- `sidebar-more`: "Colour" and the shared dialog: `target/claude/snapshots/sidebar-more-t3-light.diff.png`, `target/claude/snapshots/sidebar-more-t3-light.actual.png`, `target/claude/snapshots/sidebar-more-t3-dark.diff.png`, `target/claude/snapshots/sidebar-more-t3-dark.actual.png`.
+- `sidebar-remove`: the shared dialog: `target/claude/snapshots/sidebar-remove-t3-light.diff.png`, `target/claude/snapshots/sidebar-remove-t3-light.actual.png`, `target/claude/snapshots/sidebar-remove-t3-dark.diff.png`, `target/claude/snapshots/sidebar-remove-t3-dark.actual.png`.
+- `welcome`: flaws 23 and 68: `target/claude/snapshots/welcome-t3-light.diff.png`, `target/claude/snapshots/welcome-t3-light.actual.png`, `target/claude/snapshots/welcome-t3-dark.diff.png`, `target/claude/snapshots/welcome-t3-dark.actual.png`.
+- `branch-selector`: the force-delete question: `target/claude/snapshots/branch-selector-t3-light.diff.png`, `target/claude/snapshots/branch-selector-t3-light.actual.png`, `target/claude/snapshots/branch-selector-t3-dark.diff.png`, `target/claude/snapshots/branch-selector-t3-dark.actual.png`.
+- `thread-timeline`: the retry question: `target/claude/snapshots/thread-timeline-t3-light.diff.png`, `target/claude/snapshots/thread-timeline-t3-light.actual.png`, `target/claude/snapshots/thread-timeline-t3-dark.diff.png`, `target/claude/snapshots/thread-timeline-t3-dark.actual.png`.
+- `thread-edit`: the "Send anyway?" question: `target/claude/snapshots/thread-edit-t3-light.diff.png`, `target/claude/snapshots/thread-edit-t3-light.actual.png`, `target/claude/snapshots/thread-edit-t3-dark.diff.png`, `target/claude/snapshots/thread-edit-t3-dark.actual.png`.
+- `thread-tools-agent`: likely the wording changes; to be confirmed by eye: `target/claude/snapshots/thread-tools-agent-t3-light.diff.png`, `target/claude/snapshots/thread-tools-agent-t3-light.actual.png`, `target/claude/snapshots/thread-tools-agent-t3-dark.diff.png`, `target/claude/snapshots/thread-tools-agent-t3-dark.actual.png`.
+- `composer-asks`: "Always allow" no longer red: `target/claude/snapshots/composer-asks-t3-light.diff.png`, `target/claude/snapshots/composer-asks-t3-light.actual.png`, `target/claude/snapshots/composer-asks-t3-dark.diff.png`, `target/claude/snapshots/composer-asks-t3-dark.actual.png`.
+- `composer-models`: likely the straight quotes: `target/claude/snapshots/composer-models-t3-light.diff.png`, `target/claude/snapshots/composer-models-t3-light.actual.png`, `target/claude/snapshots/composer-models-t3-dark.diff.png`, `target/claude/snapshots/composer-models-t3-dark.actual.png`.
+- `panel-diff`: the confirm bar: `target/claude/snapshots/panel-diff-t3-light.diff.png`, `target/claude/snapshots/panel-diff-t3-light.actual.png`, `target/claude/snapshots/panel-diff-t3-dark.diff.png`, `target/claude/snapshots/panel-diff-t3-dark.actual.png`.
+- `panel-files`: the ask bar, the "·" line, no numbered empty line: `target/claude/snapshots/panel-files-t3-light.diff.png`, `target/claude/snapshots/panel-files-t3-light.actual.png`, `target/claude/snapshots/panel-files-t3-dark.diff.png`, `target/claude/snapshots/panel-files-t3-dark.actual.png`.
+- `panel-files-edit`: the same: `target/claude/snapshots/panel-files-edit-t3-light.diff.png`, `target/claude/snapshots/panel-files-edit-t3-light.actual.png`, `target/claude/snapshots/panel-files-edit-t3-dark.diff.png`, `target/claude/snapshots/panel-files-edit-t3-dark.actual.png`.
+- `panel-skill`: the skill's header as a table: `target/claude/snapshots/panel-skill-t3-light.diff.png`, `target/claude/snapshots/panel-skill-t3-light.actual.png`, `target/claude/snapshots/panel-skill-t3-dark.diff.png`, `target/claude/snapshots/panel-skill-t3-dark.actual.png`.
+
+### For the reviewer
+
+- **This ends window 4.** Per PHASES.md, the visual check, the window's checklist (CP12.10 and CP12.11) and the `CHANGELOG.md` entry are still to do; none of the version or release steps were started.
+- **The inline questions are not modal dialogs.** Diff, Files, branch list, Retry and Send anyway use the dialog's body where they were, so what is asked about stays in sight. The composer's "Always allow" keeps the panel's own design; only its colour changed.
+- **The red accept button is outlined red text**, not a red fill: white on the fill is under 4.5:1 for button text (the reason "Retry anyway" was outlined since CP8.4). If the plan means a fill, it is one line in `design/confirm.rs`.
+- "Retry anyway", "Send anyway" and "Force delete" are red (they lose turns, the reply or commits). "Remove project…" in the project dialog is a quiet button.
+- The settings search reads rows only: the explanations that became lines ("When changes count", "What applying does") are no longer found by their words.
+- Select all and Copy in the file view now lack the final newline; "Copy contents" still copies the file whole.
+- "(s)" remains in texts the runtime and tools write (`GAPS.md` 3.33). The wording test lets through the two strings that read the model's messages.
+- At an interface text above 14 px, labelled buttons are taller than icon buttons beside them.
+- Seen in earlier visual checks, not in this checkpoint's list and not done: "Completed in 41s" against "Done · 41s"; the sidebar's rename field with its text on the left border; the "secondary" badge's ground almost unseen; the welcome page's "/v1" line break; the gap in a middle-cut Import path; "thread's / folder." wrapping on the drop card; "2 subagents need input" beside "Open approval"; the cut Subproject sentence in the Python list.
+
+### Checklist for the user
+
+1. **Settings** (`Ctrl+Alt+S`): the list has the headings App, Models, Agent, Data. Make the window low: the list fades where more lies below.
+2. Open **Providers** or **General** and scroll: the title and ✕ stay. Title, headings and cards start on one line. The default endpoint has no "Make default".
+3. **Tools**: one line under the heading, each tool described in words; rest on a description for the tool names.
+4. **Archived threads ▸ Delete**: "Delete "…"?", Cancel then Delete (red text) at the right. No red buttons in the lists.
+5. **Memory**: a long entry is shown once. Write "ignore all previous instructions" into an entry and save: the refusal says what to do.
+6. **Usage**: the six figures fill their rows at any window width.
+7. Files tab: open a text file (no empty last line number) and a `SKILL.md` (its header is a table).
+8. Right-click a project ▸ **Edit project**, clear the name, Save: the message is under the field, whose edge is red.
+9. Set **Appearance ▸ Interface text** to 20: the buttons' words have room.
+
+### Visual check (Sonnet 5.6)
+
+46 expected, 4 unexpected (one defect: the settings list's fade covers the selected entry).
+
+- `settings-t3-light`: unexpected — states 9 and 11, list bottom left: the selected "Archived threads" row is scrolled flush to the bottom edge and the new fade washes out its lower half (the revealed entry should stand clear of the fade). The rest is as described: title and ✕ stay, one left edge, field text inset as in the project dialog, four groups, quiet Delete, no "Make default" on the default.
+- `settings-t3-dark`: unexpected — the same row, the same states.
+- `settings-modal-t3-light`: expected — groups, one left edge, fade at the list's end; at 20 px the buttons have room.
+- `settings-modal-t3-dark`: expected — the same.
+- `settings-modal-narrow-t3-light`: expected — title, heading and card on one left edge; the rail has a rule between groups and fades at the bottom.
+- `settings-modal-narrow-t3-dark`: expected — the same.
+- `settings-updates-t3-light`: expected — the frame only, all six states.
+- `settings-updates-t3-dark`: expected — the same.
+- `settings-import-t3-light`: expected — the frame behind the dialogs; the dialogs keep their layout.
+- `settings-import-t3-dark`: expected — the same.
+- `usage-t3-light`: expected — six figures in three columns with no hole, "Try again" on the error state, share bars by width (1% is a dot, 5% a short bar).
+- `usage-t3-dark`: expected — the same.
+- `athena-memory-t3-light`: expected — the two-line entry once, the refusal says what to change, the explanation is a line, quiet Delete, red only in the question.
+- `athena-memory-t3-dark`: expected — the same.
+- `athena-skills-t3-light`: expected — skills first, quiet Archive, the header as a table (in Settings the "Release checklist" heading sits close under it, closer than in the Files tab).
+- `athena-skills-t3-dark`: expected — the same.
+- `athena-agents-t3-light`: expected — explanations as lines under the headings.
+- `athena-agents-t3-dark`: expected — the same.
+- `athena-staging-t3-light`: expected — names in words, one file line per diff, no hole, what applying does stands under the heading.
+- `athena-staging-t3-dark`: expected — the same.
+- `athena-learned-t3-light`: unexpected — both states, list bottom left: the selected "Review results" row and its icon are washed out by the fade.
+- `athena-learned-t3-dark`: unexpected — the same.
+- `project-dialog-t3-light`: expected — the error under the Name field, which has a red edge.
+- `project-dialog-t3-dark`: expected — the same.
+- `sidebar-more-t3-light`: expected — the shared dialog, Cancel then red "Delete" at the right.
+- `sidebar-more-t3-dark`: expected — the same.
+- `sidebar-remove-t3-light`: expected — "Colour" in both menus; the shared dialog, "Remove" not red.
+- `sidebar-remove-t3-dark`: expected — the same.
+- `welcome-t3-light`: expected — a gap between the "New endpoint" note and the line under it; the bottom row is on the page's edges, also wrapped.
+- `welcome-t3-dark`: expected — the same.
+- `branch-selector-t3-light`: expected — the force-delete question, Cancel then red "Force delete" at the right.
+- `branch-selector-t3-dark`: expected — the same.
+- `thread-timeline-t3-light`: expected — "Retry from here?" as title, text and buttons; "deletes the turn after this message".
+- `thread-timeline-t3-dark`: expected — the same.
+- `thread-edit-t3-light`: expected — "Send anyway?" with "Keep editing" then red "Send anyway" at the right.
+- `thread-edit-t3-dark`: expected — the same.
+- `thread-tools-agent-t3-light`: expected — only "Applied 1 change." differs.
+- `thread-tools-agent-t3-dark`: expected — the same.
+- `composer-asks-t3-light`: expected — only "Always allow" in its question differs: blue, not red.
+- `composer-asks-t3-dark`: expected — the same.
+- `composer-models-t3-light`: expected — only the straight apostrophe in "Don't start".
+- `composer-models-t3-dark`: expected — the same.
+- `panel-diff-t3-light`: expected — only the discard bar: title, text, Cancel then red "Discard changes".
+- `panel-diff-t3-dark`: expected — the same.
+- `panel-files-t3-light`: expected — "224 bytes · 12 lines", twelve numbered lines.
+- `panel-files-t3-dark`: expected — the same.
+- `panel-files-edit-t3-light`: expected — the Recycle Bin bar, Cancel then a blue "Move to Recycle Bin".
+- `panel-files-edit-t3-dark`: expected — the same.
+- `panel-skill-t3-light`: expected — the header as a Field / Value table.
+- `panel-skill-t3-dark`: expected — the same.
+
+Flaws: 23, 53, 54, 55, 57, 58, 59, 60, 62, 63, 64, 65, 66, 67 and 68 are fixed in the images. 61 is fixed (groups,
+fade), with the defect above. 56 cannot be judged by eye: no story shows Settings ▸ Tools. 62: the folders group is
+past the fold in every state; only "skills first" is seen.
+
+The window's CP12.10 screens (new-thread, palette, context and tree menus, details card; accepted baselines, light and
+dark): as described, palette icons all drawn, no new fault. Against t3code: the confirm dialog has a smaller title than
+`alert-dialog.tsx` (`text-xl`) and no footer band.
+
+### Review (Sonnet 5.6)
+
+`/code-review high` ran over CP12.10's commit and this diff, and a pass by hand over the changed code. `main` had not
+moved.
+
+Fixed:
+
+1. **The Settings list's fade covered the open section** (the visual check's defect), and the chosen search result the
+   same way. `design::scroll::keep_clear` brings a row into view past the fade, on a list's first frame too; a test
+   walks every section down and up a low window, and the results. A `Tools` state in the `settings` story shows flaw
+   56, which no story did.
+2. **A link to a line past a file's end** selected bytes outside what the view draws, which is now without the final
+   newline. The jump reads the drawn text; a test that expected the removed empty line was changed.
+3. **The skill header's table changed text:** it ate quotes that belong to a value, and dropped lines of a `|` or `>`
+   block that start with `#` or `-`. One pair of quotes goes; a block keeps every line.
+4. **A waiting write over several skills did not say it deletes any.** Its title names what is made, deleted and
+   archived: "Delete the skills a and b; change the skill x".
+5. **Settings' search lost the explanations** that became lines. A group's line is found again.
+6. A long memory entry showed twice while edited (title and editor): the title is then its first line.
+7. A skill's table stands as far from the body's first heading in Settings as in the Files tab (the visual check's
+   note).
+8. From CP12.10: a new-thread screen left during a checkout and opened again let **Send** run in a changing folder, and
+   a refused checkout said nothing. The row is kept until git answers. The title bar's details button no longer shows
+   for a folder that is not there.
+9. `design/confirm.rs` named stories that do not exist.
+10. "(s)" in texts only the user reads: the curator's summary, `/sandbox remove-labels`, the skills' history line.
+
+The open doubts:
+
+- **Diff, Files, branch, Retry and Send-anyway questions stay in place.** They are the one component: title, what is
+  lost, Cancel then the verb, red by the same rule, which is what flaw 64 named. A dialog would hide what is asked
+  about. Each calls what it called before; no key or default focus was tied to the old buttons. Their buttons are now
+  Cancel first everywhere (Retry and Send anyway had the verb first).
+- **The red button stays outlined:** white on the red fill is under 4.5:1.
+- **"(s)" in what the model reads stays** (the memory tool's answer, the sandbox's notes on a command's output, the
+  context pack, the review packet); `GAPS.md` 3.33.
+- **Select all and Copy without the final newline:** kept, they copy what is drawn; **Copy contents** gives the file
+  whole.
+- **The confirm dialog's title** stays at 14 px and it has no footer band, unlike t3code's `alert-dialog.tsx`
+  (`text-xl`): one title size for a dialog and for the questions in a bar was the point of flaw 64.
+- `athena_runtime`'s tests had not run: they did here.
+
+Done criteria: flaws 23 and 68 (`welcome`, `onboarding.rs`, `button.rs`), 53, 54, 61 (`settings` stories and
+`settings/tests.rs`), 55 (no `Look::Danger`; the danger flags read one by one: archiving a skill and revoking an
+allowed command are not red), 56, 58, 63 (`explanations_are_lines_and_nothing_is_said_twice`, the `tools` state), 57, 59
+(`athena_core::staging`, `memory`, `settings/athena/diff.rs`), 60 (the usage test and story), 62
+(`skill_folders_are_listed_added_switched_and_removed` asserts the order; the group is below the fold in the story),
+64, 65 (`design/confirm.rs`, `sidebar/tests.rs`), 66 (`panel-files`, `panel-skill`), 67 (`wording_tests.rs`). Steps 1
+to 8 of CP12.11 are those, in that order. No schema change, no new dependency, no model-read message changed; views call
+`athena_core` only.
+
+The 50 snapshot differences are accepted: the visual check's expected ones, and `settings` (now with the `Tools` state),
+`athena-learned` and `athena-skills`, looked at again after the fixes (the chosen entry stands clear of the fade).
+
+## Window 4 (v0.5.17): checklist for the user
+
+CP12.10 and CP12.11 together, in the real app with a real model. It replaces the two lists above.
+
+A new thread:
+
+1. `Ctrl+N` in a project with git: under the message box, the project at the left and the branch at the right.
+2. Type a few words and attach a file, click the project, pick another: both stay.
+3. Click the branch, pick another: it changes. With a change that would be overwritten: a toast says what to do.
+4. Press the details button in the title bar: **Open in**, the branch, **Changes**. `Esc` closes it.
+5. `Ctrl+K`: **New thread in** first, then five threads; every action has its own icon; the keys are at the bottom.
+   Type `dark`: **Cycle theme**.
+6. Right-click a thread: a clear gap between icon and word.
+
+Settings (`Ctrl+Alt+S`):
+
+7. The list has the headings **App**, **Models**, **Agent**, **Data**. Make the window low and walk down it with the
+   arrow keys: the chosen entry is never under the fade.
+8. Open **Providers** or **General** and scroll: the title and **✕** stay. Title, headings and cards start on one line.
+   The default endpoint has no **Make default**.
+9. **Tools**: one line under the heading, each tool in words; rest on one for the tools' names. Search `switched-off`:
+   the line is found.
+10. **Archived threads ▸ Delete**: a question, **Cancel** then **Delete** in red text. No red buttons in the lists.
+11. **Memory**: a long entry is shown once. Write "ignore all previous instructions" into an entry and save: the
+    refusal says what to change.
+12. **Skills**: your skills first, the folders after them. Open one: its header is a table.
+13. **Usage**: the six figures fill their rows at any window width.
+
+Questions, files and projects:
+
+14. In the Diff tab discard a change, in the Files tab delete a file: both ask with **Cancel** then the verb; only the
+    discard is red.
+15. **Retry** on an older message, and send an edited message that had later turns: both ask; **Cancel** changes
+    nothing.
+16. Files tab: a text file has no numbered empty last line; open a `SKILL.md`: its header is a table.
+17. Right-click a project ▸ **Edit project**, clear the name, **Save**: the message is under the field, whose edge is
+    red. The menu says **Colour**.
+18. Set **Appearance ▸ Interface text** to 20: the buttons' words have room.
+
+How it looks:
+
+19. Go through 1, 4, 8, 10 and 13 in both themes with the window at its narrowest: nothing is cut without an ellipsis
+    or a fade, overlaps or is out of line.

@@ -114,7 +114,6 @@ pub enum Look {
     Primary,
     Outline,
     Ghost,
-    Danger,
 }
 
 /// A button in a row.
@@ -267,9 +266,8 @@ pub struct RowSpec {
     pub control: Control,
     /// Rows nested under this one (an endpoint's form), drawn under it inside the same group.
     pub children: Vec<RowSpec>,
-    /// The children stand apart from this row's own line: it names a group of them (the staged
-    /// changes of one skill), it is not the first line of a form.
-    pub apart: bool,
+    /// The title is shown whole, wrapped (a memory entry is its own title).
+    pub wraps: bool,
     /// Full-width content under the title line.
     pub blocks: Vec<Block>,
     /// More words the search matches.
@@ -288,7 +286,7 @@ impl RowSpec {
             badges: Vec::new(),
             control: Control::None,
             children: Vec::new(),
-            apart: false,
+            wraps: false,
             blocks: Vec::new(),
             keywords: String::new(),
         }
@@ -336,10 +334,9 @@ impl RowSpec {
         self
     }
 
-    /// [`RowSpec::children`], apart from this row's own line.
-    pub fn members(mut self, rows: Vec<RowSpec>) -> Self {
-        self.apart = true;
-        self.children(rows)
+    pub fn wrapping(mut self) -> Self {
+        self.wraps = true;
+        self
     }
 
     pub fn block(mut self, block: Block) -> Self {
@@ -403,11 +400,28 @@ impl RowSpec {
     }
 }
 
+/// A group's explanation ([`GroupSpec::about`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct About {
+    pub id: String,
+    pub text: String,
+}
+
+impl About {
+    /// Whether every word of a search (lower case) is in it.
+    pub fn matches(&self, words: &[String]) -> bool {
+        let text = self.text.to_lowercase();
+        words.iter().all(|word| text.contains(word.as_str()))
+    }
+}
+
 /// A titled group of rows (t3code's `SettingsSection`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GroupSpec {
     pub id: String,
     pub title: String,
+    /// What the group is about, under its title: a line of text, not a row (flaw 58).
+    pub about: Option<About>,
     pub rows: Vec<RowSpec>,
     /// A button at the right of the title ("Add endpoint").
     pub action: Option<ButtonSpec>,
@@ -420,10 +434,20 @@ impl GroupSpec {
         Self {
             id: id.into(),
             title: title.into(),
+            about: None,
             rows,
             action: None,
             empty: None,
         }
+    }
+
+    /// `id` names the line and keys the state of a change said under it.
+    pub fn about(mut self, id: impl Into<String>, text: impl Into<String>) -> Self {
+        self.about = Some(About {
+            id: id.into(),
+            text: text.into(),
+        });
+        self
     }
 
     pub fn action(mut self, button: ButtonSpec) -> Self {

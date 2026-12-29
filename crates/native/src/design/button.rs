@@ -30,7 +30,7 @@ use gpui_kit::{
 
 use super::{
     Color, Palette,
-    tokens::{TextSize, control, radius, text},
+    tokens::{TextSize, control, radius, scale, text},
 };
 use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
@@ -52,7 +52,7 @@ pub enum Variant {
     Destructive,
     /// A destructive action in an outlined button: red text on the outline ground (t3code's
     /// `destructive-outline`). White on the destructive red is under 4.5:1 for small text; this
-    /// one reads (the thread's "Retry anyway", CP8.4).
+    /// one reads (the accept button of a question about what cannot be undone, `confirm`).
     DestructiveOutline,
 }
 
@@ -130,8 +130,21 @@ impl Size {
         if icon_only {
             (self.height() - self.icon()).as_f32() / 2.
         } else {
-            1. + self.padding_x().as_f32()
+            1. + self.label_padding().as_f32()
         }
+    }
+
+    /// A labelled button's side padding: wider with a larger text size, or its text almost
+    /// touched the edge at 20 px (flaw 68).
+    fn label_padding(self) -> Pixels {
+        let wider = scale::factor(scale::Kind::Ui).max(1.);
+        px((self.padding_x().as_f32() * wider).round())
+    }
+
+    /// A labelled button's height: the size's, plus what its text grew by.
+    fn label_height(self) -> Pixels {
+        let text = self.text();
+        self.height() + px((text.size().as_f32() - text.base.as_f32()).max(0.))
     }
 
     /// Horizontal padding inside the 1 px border (`px-[calc(--spacing(n)-1px)]`).
@@ -535,9 +548,8 @@ impl RenderOnce for Button {
             .selected(self.selected)
             .relative()
             .flex_shrink_0()
-            .h(size.height())
-            .when(self.icon_only, |b| b.w(size.height()))
-            .when(!self.icon_only, |b| b.px(size.padding_x()))
+            .when(self.icon_only, |b| b.h(size.height()).w(size.height()))
+            .when(!self.icon_only, |b| b.h(size.label_height()).px(size.label_padding()))
             .rounded(radius)
             .border_1()
             .border_color(colors.border.hsla())

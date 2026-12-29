@@ -567,7 +567,7 @@ impl crate::Core {
                 Err(e) => {
                     self.unarchive_after_removal(&archived);
                     return Err(e.context(format!(
-                        "Could not archive “{}”, so the project was not removed",
+                        "Could not archive \"{}\", so the project was not removed",
                         thread_title(session)
                     )));
                 }
@@ -633,7 +633,7 @@ impl crate::Core {
         let running = |s: &&SessionRecord| self.is_live(&s.id) || self.runtime.is_running(&s.id);
         if let Some(session) = sessions.iter().find(running) {
             return Some(format!(
-                "“{}” is running. Stop it, then remove the project.",
+                "\"{}\" is running. Stop it, then remove the project.",
                 thread_title(session)
             ));
         }
@@ -645,12 +645,12 @@ impl crate::Core {
                 .any(|p| p["status"] == "running")
             {
                 Some(format!(
-                    "“{title}” has a background process running. Ask it to stop the process, \
+                    "\"{title}\" has a background process running. Ask it to stop the process, \
                      then remove the project."
                 ))
             } else if !self.subagents(&session.id).is_empty() {
                 Some(format!(
-                    "“{title}” has a subagent running. Stop it, then remove the project."
+                    "\"{title}\" has a subagent running. Stop it, then remove the project."
                 ))
             } else {
                 None

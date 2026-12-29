@@ -327,7 +327,7 @@ fn remove_cell(state: &State, window: &mut Window, cx: &mut App) -> AnyElement {
         } else {
             sidebar.with_stop_first(
                 "prj_athena",
-                "“Fix the sidebar width” is running. Stop it, then remove the project.",
+                "\"Fix the sidebar width\" is running. Stop it, then remove the project.",
                 cx,
             )
         }

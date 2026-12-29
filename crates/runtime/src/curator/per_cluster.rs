@@ -11,7 +11,7 @@ use athena_llm::model::ModelConfig;
 use athena_llm::observer::Purpose;
 
 use super::propose::{self, Answer, Delivery, Job};
-use super::{CuratorModel, contract};
+use super::{CuratorModel, contract, counted};
 use crate::{Runtime, effort_request_params, governor};
 
 /// What the pass did: the line for the summary, and the lines for the report.
@@ -59,8 +59,10 @@ impl Runtime {
             .count();
         let repairs = selection.jobs.len() - merges;
         let found = format!(
-            "{} skill(s) looked at, {merges} duplicate cluster(s) and {repairs} repair(s) found",
-            selection.considered
+            "{} looked at, {} and {} found",
+            counted(selection.considered, "skill"),
+            counted(merges, "duplicate cluster"),
+            counted(repairs, "repair")
         );
         if selection.jobs.is_empty() {
             return Pass {
@@ -105,8 +107,9 @@ impl Runtime {
         for job in selection.jobs {
             let label = job.label();
             if asked >= max_jobs {
+                let limit = counted(max_jobs, "job");
                 lines.push(format!(
-                    "- {label}: not asked, {max_jobs} job(s) a run is the limit (next run)"
+                    "- {label}: not asked, {limit} a run is the limit (next run)"
                 ));
                 continue;
             }
@@ -197,8 +200,11 @@ impl Runtime {
         }
         self.curator_gate.lock().finished(Instant::now(), failed);
         let summary = format!(
-            "per-cluster: {asked} job(s) asked ({requests} request(s)): {staged} proposal(s) \
-             staged, {applied} applied, {unchanged} no change, {refused} refused{}{}",
+            "per-cluster: {} asked ({}): {} staged, {applied} applied, {unchanged} no change, \
+             {refused} refused{}{}",
+            counted(asked as usize, "job"),
+            counted(requests as usize, "request"),
+            counted(staged, "proposal"),
             if unsent > 0 {
                 format!(", {unsent} not sent")
             } else {

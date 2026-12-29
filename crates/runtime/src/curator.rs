@@ -44,6 +44,11 @@ use crate::budget::CuratorMode;
 use crate::session::{OpenSession, TurnRuntime, TurnSession};
 use crate::{ProviderConfig, Runtime, TurnOptions, effort_request_params, ops};
 
+/// "1 job", "3 jobs": the curator's summary and report are read by the user in Settings.
+fn counted(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
 /// The model the consolidation pass runs on.
 pub struct CuratorModel {
     pub provider: ProviderConfig,
@@ -151,7 +156,8 @@ impl Runtime {
         };
         let mut summary = format!("auto: {auto}; llm: {llm}");
         if demotions > 0 {
-            summary.push_str(&format!("; memory: {demotions} demotion(s) proposed"));
+            let demoted = counted(demotions, "demotion");
+            summary.push_str(&format!("; memory: {demoted} proposed"));
         }
         let after: Vec<String> = skills.curated().into_iter().map(|s| s.name).collect();
         let report = self

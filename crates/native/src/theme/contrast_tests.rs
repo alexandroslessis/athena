@@ -288,6 +288,8 @@ const BRIGHT_FILLS: &[(&str, usize)] = &[
     ("panel/subagents.rs", 1),
     // The edge of a field that failed, and the fill of a budget bar that is nearly full.
     ("settings/render.rs", 3),
+    // The edge of the project dialog's name field with a mistake under it.
+    ("sidebar/project_dialog.rs", 1),
     // The tint and the edge of an approval.
     ("thread/composer/panel.rs", 2),
     // The fill of the composer's Stop.

@@ -422,7 +422,7 @@ async fn a_running_thread_or_background_work_holds_the_project() {
     f.core.runtime().store().set_pinned(&quiet, true).unwrap();
     let busy = f.thread(&folder, "busy");
     f.submit(&busy, HOLD).await;
-    let why = "“busy” is running. Stop it, then remove the project.";
+    let why = "\"busy\" is running. Stop it, then remove the project.";
     assert_eq!(
         f.core.project_removal(&made.id).unwrap().blocked.as_deref(),
         Some(why)
@@ -439,7 +439,7 @@ async fn a_running_thread_or_background_work_holds_the_project() {
 
     f.submit(&busy, BACKGROUND).await;
     f.idle(&busy).await;
-    let why = "“busy” has a background process running. Ask it to stop the process, then \
+    let why = "\"busy\" has a background process running. Ask it to stop the process, then \
                remove the project.";
     assert_eq!(
         f.core.project_removal(&made.id).unwrap().blocked.as_deref(),
@@ -491,7 +491,7 @@ async fn a_removal_that_fails_half_way_changes_nothing() {
     let (_, order) = f.core.project_threads(&made.id).unwrap();
     *f.core.archive.fails_on.lock().unwrap() = Some(order[1].id.clone());
     let error = format!("{:#}", f.core.remove_project(&made.id).unwrap_err());
-    let named = format!("Could not archive “{}”", thread_title(&order[1]));
+    let named = format!("Could not archive \"{}\"", thread_title(&order[1]));
     assert!(error.starts_with(&named), "{error}");
     unchanged("the second thread");
     *f.core.archive.fails_on.lock().unwrap() = None;
@@ -530,7 +530,7 @@ async fn a_thread_that_cannot_be_archived_keeps_the_project() {
     std::fs::create_dir(&file).unwrap();
     let error = format!("{:#}", f.core.remove_project(&made.id).unwrap_err());
     assert!(
-        error.starts_with("Could not archive “Fix the parser”, so the project was not removed"),
+        error.starts_with("Could not archive \"Fix the parser\", so the project was not removed"),
         "{error}"
     );
     assert_eq!(f.core.projects().len(), 1);
@@ -599,7 +599,7 @@ async fn a_branch_is_not_switched_under_another_running_thread() {
     f.core.switch_thread_branch(&mine, "main", false).unwrap();
     for (busy, title) in [(&other, "Other work"), (&inside, "In a subfolder")] {
         live(busy, true);
-        let why = format!("“{title}” is running in this folder. Stop it or wait, then switch.");
+        let why = format!("\"{title}\" is running in this folder. Stop it or wait, then switch.");
         assert_eq!(
             f.core.switch_thread_branch(&mine, "other", false),
             Err(why.clone())

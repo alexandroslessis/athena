@@ -588,7 +588,7 @@ fn a_link_with_a_line_selects_it_scrolls_to_it_and_opens_the_folders_above_it() 
     rig.click("file-back");
     assert_eq!(selected(&mut rig).as_deref(), Some("src/generated.rs"));
     assert!(rows(&mut rig).iter().any(|r| r == "  generated.rs"));
-    // A line past the end is the last line (the empty one after the final newline).
+    // A line past the end is the last line drawn (no empty one after the final newline, flaw 66).
     open_link(&mut rig, "src/main.rs", Some(9999));
     let v = view(&mut rig);
     let (text, selection) = rig.cx.update(|cx| {
@@ -596,7 +596,8 @@ fn a_link_with_a_line_selects_it_scrolls_to_it_and_opens_the_folders_above_it() 
         let e = editor.read(cx);
         (e.text().to_string(), e.selected_range())
     });
-    assert!(text[selection].is_empty());
+    assert!(!text.ends_with('\n'));
+    assert_eq!(Some(&text[selection]), text.lines().last());
 }
 
 #[core::prelude::v1::test]

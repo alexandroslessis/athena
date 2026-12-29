@@ -255,7 +255,7 @@ impl Core {
 /// Subagents that run, in the words of a refusal.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct RunningSubagents {
-    /// "the subagent “Parser tests”", "the subagents “A”, “B” and 2 more".
+    /// "the subagent "Parser tests"", "the subagents "A", "B" and 2 more".
     pub names: String,
     pub one: bool,
 }
@@ -286,7 +286,7 @@ impl RunningSubagents {
         // "and 1 more" is as long as the name.
         let shown = if count == NAMED + 1 { count } else { NAMED };
         let mut said: Vec<String> =
-            names.iter().take(shown).map(|name| format!("“{name}”")).collect();
+            names.iter().take(shown).map(|name| format!("\"{name}\"")).collect();
         if count > said.len() {
             said.push(format!("{} more", count - said.len()));
         }
@@ -319,11 +319,11 @@ mod tests {
             assert_eq!(running.one, count == 1);
             running.at_the_start()
         };
-        assert_eq!(said(&["A"], 1), "The subagent “A”");
-        assert_eq!(said(&["A", "B"], 2), "The subagents “A” and “B”");
-        assert_eq!(said(&["A", "B", "C", "D"], 4), "The subagents “A”, “B”, “C” and “D”");
-        assert_eq!(said(&["A", "B", "C", "D", "E"], 5), "The subagents “A”, “B”, “C” and 2 more");
-        assert_eq!(said(&["A"], 2), "The subagents “A” and 1 more");
+        assert_eq!(said(&["A"], 1), "The subagent \"A\"");
+        assert_eq!(said(&["A", "B"], 2), "The subagents \"A\" and \"B\"");
+        assert_eq!(said(&["A", "B", "C", "D"], 4), "The subagents \"A\", \"B\", \"C\" and \"D\"");
+        assert_eq!(said(&["A", "B", "C", "D", "E"], 5), "The subagents \"A\", \"B\", \"C\" and 2 more");
+        assert_eq!(said(&["A"], 2), "The subagents \"A\" and 1 more");
         assert_eq!(said(&[], 1), "A subagent");
         assert_eq!(said(&[], 3), "3 subagents");
         assert_eq!(short_name(&"word ".repeat(20)).chars().count(), 49);

@@ -45,6 +45,7 @@
 //! drawer sits on (t3code has no capture of a pending approval or question; see
 //! `docs/native-ui/reference/t3code/README.md`).
 
+use athena_core::words::word;
 use crate::design::tokens::TextWeight as _;
 use crate::menu::FieldMenu as _;
 use gpui_kit::{
@@ -119,7 +120,7 @@ const CHANGE_SHARE: f32 = 0.4;
 /// `cut`: Athena does not hold all of it (a subagent's log leaves the middle of a long text out),
 /// so how long it is is not known. None when all of it is drawn.
 pub fn shown_of(shown: usize, total: usize, cut: bool) -> Option<String> {
-    let lines = |n: usize| if n == 1 { "line" } else { "lines" };
+    let lines = |n: usize| word(n, "line", "lines");
     match (cut, shown < total) {
         (true, true) => Some(format!("Showing the first {shown} {}", lines(shown))),
         (true, false) => Some(LEFT_OUT.into()),
@@ -847,8 +848,9 @@ impl ComposerView {
                             }),
                     )
                     .child(
+                        // Settings ▸ Sandbox takes it back: not red.
                         Button::new("approval-confirm-always", "Always allow")
-                            .variant(Variant::Destructive)
+                            .variant(Variant::Default)
                             .size(Size::Sm)
                             .hint("\u{21b5}")
                             .disabled(responding)
@@ -1351,8 +1353,8 @@ impl ComposerView {
 /// place: the runtime keeps the allowlist in the data folder; Settings lists it, Phase 7).
 pub fn always_words(reason: &str) -> String {
     format!(
-        "Always allow commands flagged \u{201c}{}\u{201d}? This adds the pattern to your permanent \
-         allowlist: Athena won\u{2019}t ask again for commands like this, in this thread or any \
+        "Always allow commands flagged \"{}\"? This adds the pattern to your permanent \
+         allowlist: Athena won't ask again for commands like this, in this thread or any \
          other, until you remove it.",
         super::ask::one_line(&visible(&Approval::reason_line(reason)).0, 120)
     )

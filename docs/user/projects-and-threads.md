@@ -16,7 +16,7 @@ folder is the **Primary** one: new threads start there (**Make primary** changes
 **Create**.
 
 **To change a project:** right-click its header (or use the gear on it) for **New thread**, **Copy
-path**, **Edit project…**, **Rename project**, **Color** and **Remove project…**. Removing a folder
+path**, **Edit project…**, **Rename project**, **Colour** and **Remove project…**. Removing a folder
 from a project never deletes anything on disk.
 
 **To remove a project:** **Remove project…** (or `Delete` with its header selected) asks first:

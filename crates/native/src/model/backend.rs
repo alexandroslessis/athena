@@ -3495,7 +3495,7 @@ impl Backend for FixtureBackend {
         // As the core does: a running thread first, then the background work a test set.
         let running = threads().find(|t| t.working || t.waiting).map(|t| {
             format!(
-                "“{}” is running. Stop it, then remove the project.",
+                "\"{}\" is running. Stop it, then remove the project.",
                 t.display_title()
             )
         });

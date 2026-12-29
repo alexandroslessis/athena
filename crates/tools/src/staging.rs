@@ -185,10 +185,35 @@ pub fn display_line(text: &str) -> String {
     display_text(text).replace(['\n', '\t'], " ")
 }
 
+/// What a staged write changes ([`StagedItem::changes`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Changes {
+    /// How many entries of which store.
+    Memory(Target, usize),
+    /// Each operation's action and skill.
+    Skill(Vec<(String, String)>),
+    /// The payload cannot be read.
+    Unknown,
+}
+
 impl StagedItem {
     /// One line for a list: what the write does.
     pub fn summary(&self) -> String {
         display_line(&self.raw_summary())
+    }
+
+    /// What the write changes, for a title in the user's words.
+    pub fn changes(&self) -> Changes {
+        match self.kind {
+            Kind::Memory => serde_json::from_value::<MemoryPayload>(self.op.clone())
+                .map_or(Changes::Unknown, |p| Changes::Memory(p.target, p.operations.len())),
+            Kind::Skill => serde_json::from_value::<SkillPayload>(self.op.clone()).map_or(
+                Changes::Unknown,
+                |p| {
+                    Changes::Skill(p.operations.into_iter().map(|o| (o.action, o.name)).collect())
+                },
+            ),
+        }
     }
 
     /// A skill write's first operation: what it changes (a merge: the skill that is kept). `None`

@@ -36,6 +36,7 @@
 //! `app-terminal-open.png` (output colours). The cards and the footer were not in a screenshot:
 //! they follow the source (docs/native-ui/reference/t3code/README.md).
 
+use athena_core::words::plural;
 use crate::design::tokens::TextWeight as _;
 use std::ops::Range;
 use std::sync::Arc;
@@ -1366,11 +1367,7 @@ pub fn footer_row(
                             .text_size(text::XS.size())
                             .weight_medium()
                             .text_color(palette.foreground.hsla())
-                            .child(format!(
-                                "{} changed file{}",
-                                files.len(),
-                                if files.len() == 1 { "" } else { "s" }
-                            ))
+                            .child(plural(files.len(), "changed file", "changed files"))
                             .when(additions > 0 || deletions > 0, |d| {
                                 d.child(stat(additions, deletions, &palette, &mono))
                             }),

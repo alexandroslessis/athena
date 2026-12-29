@@ -14,11 +14,10 @@ use crate::menu::FieldMenu as _;
 use crate::design::a11y::AccessibleExt as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, Icon, Sizable as _, Size as KitSize,
-        FocusTrapElement as _,
         input::{IndentInline, Input, OutdentInline, Textarea},
         switch::Switch,
         text::{TextView, TextViewState},
@@ -33,15 +32,16 @@ use super::spec::{
     Tone,
 };
 use super::{
-    CloseSettings, COMPACT_BELOW, FieldState, FocusSearch, Load, NAV_WIDTH, NavNext, NavPrevious, PAGE_MAX,
-    RAIL_WIDTH, Section, SearchNext, SearchPrevious, SettingsView,
+    CloseSettings, COMPACT_BELOW, FieldState, FocusSearch, Group, Load, NAV_WIDTH, NavNext,
+    NavPrevious, PAGE_MAX, RAIL_WIDTH, Section, SearchNext, SearchPrevious, SettingsView,
 };
 use crate::design::{
-    Badge, Button, EmptyState, KbdGroup, MiddleTruncate,
+    Badge, Button, Confirm, EmptyState, KbdGroup, MiddleTruncate,
     badge::Variant as BadgeVariant,
     button::{self, Variant, icon_button},
+    field::field_box,
     scroll::{self, ScrollAreaExt as _},
-    tokens::{Palette, control, radius, text},
+    tokens::{Color, Palette, control, radius, scale, text},
 };
 use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
@@ -54,6 +54,35 @@ pub const PAGE_PAD: f32 = 24.;
 
 fn id(text: String) -> SharedString {
     SharedString::from(text)
+}
+
+/// The narrowest a figure of the Usage page gets at the default text size, and the space between.
+const STAT_CELL: f32 = 112.;
+const STAT_GAP: f32 = 24.;
+
+/// How many figures stand side by side: the most that fit and leave no hole in the last row.
+fn stat_columns(page_width: f32, figures: usize) -> u16 {
+    let factor = scale::factor(scale::Kind::Ui);
+    // The page's padding and the card row's.
+    let room = (page_width - 2. * PAGE_PAD).min(PAGE_MAX) - 32.;
+    (1..=figures.max(1))
+        .rev()
+        .filter(|n| figures % n == 0)
+        .find(|n| *n as f32 * (STAT_CELL * factor + STAT_GAP) - STAT_GAP <= room)
+        .unwrap_or(1) as u16
+}
+
+/// What a row or a group's explanation says about its last change.
+fn status_of(state: Option<&RowState>, palette: &Palette) -> Option<(String, Color)> {
+    Some(match state? {
+        RowState::Saving => ("Saving…".to_string(), palette.muted_foreground),
+        RowState::Working(what) => (what.to_string(), palette.muted_foreground),
+        RowState::Saved(message) if message.is_empty() => {
+            ("Saved".to_string(), palette.success_foreground)
+        }
+        RowState::Saved(message) => (message.clone(), palette.success_foreground),
+        RowState::Failed(why) => (why.clone(), palette.error_foreground),
+    })
 }
 
 /// What a screen reader calls a row's text field: the name the field was given, else the row's
@@ -73,7 +102,6 @@ fn look(look: Look) -> Variant {
         Look::Primary => Variant::Default,
         Look::Outline => Variant::Outline,
         Look::Ghost => Variant::GhostMuted,
-        Look::Danger => Variant::Destructive,
     }
 }
 
@@ -125,11 +153,14 @@ impl SettingsView {
             .into_any_element()
     }
 
-    fn nav(&mut self, rail: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn nav(&mut self, rail: bool, cx: &mut Context<Self>) -> AnyElement {
         let palette = cx.design_theme().palette;
         let searching = !self.hits.is_empty() || !self.query.read(cx).value().is_empty();
         let mut list: Vec<AnyElement> = Vec::new();
+        // The row of the list to keep in view.
+        let mut current = 0;
         if searching {
+            current = self.hit;
             if self.hits.is_empty() {
                 list.push(
                     div()
@@ -188,45 +219,47 @@ impl SettingsView {
                 );
             }
         } else {
-            if self.nav_reveal {
-                // GPUI drops a scroll request on a list's very first frame (it does not know
-                // yet that the list scrolls): ask again on the next one.
-                if self.nav_scroll.bounds().size.height > px(0.) {
-                    self.nav_reveal = false;
-                    // The list's children are the sections in order, with the "Athena" heading
-                    // before the second group.
-                    let at = Section::ALL
-                        .iter()
-                        .position(|s| *s == self.section)
-                        .unwrap_or(0);
-                    self.nav_scroll
-                        .scroll_to_item(at + usize::from(self.section.group() == 1));
-                } else {
-                    cx.on_next_frame(window, |_, _, cx| cx.notify());
-                }
-            }
-            for group in 0..2 {
-                if group == 1 {
+            for group in Group::ALL {
+                let heading = div()
+                    .id(id(format!("nav-heading:{}", group.label())))
+                    .flex_shrink_0();
+                if !rail {
                     list.push(
-                        div()
-                            .id("nav-athena-heading")
-                            .flex_shrink_0()
+                        heading
                             .px(px(8.))
-                            .pt(px(12.))
-                            .pb(px(4.))
+                            .when(group != Group::ALL[0], |d| d.pt(px(10.)))
+                            .pb(px(2.))
                             .text_size(text::XS.size())
                             .weight_medium()
                             .text_color(palette.sidebar_muted_foreground.hsla())
-                            .when(rail, |d| d.h(px(1.)).overflow_hidden())
-                            .child("Athena")
+                            .child(group.label())
+                            .probe()
+                            .into_any_element(),
+                    );
+                } else if group != Group::ALL[0] {
+                    // On the rail a line stands for the heading.
+                    list.push(
+                        heading
+                            .h(px(1.))
+                            .mx(px(8.))
+                            .my(px(4.))
+                            .bg(palette.sidebar_border.hsla())
+                            .probe()
                             .into_any_element(),
                     );
                 }
                 for section in Section::ALL.iter().copied().filter(|s| s.group() == group) {
+                    if section == self.section {
+                        // Where it stands among the list's children, headings counted.
+                        current = list.len();
+                    }
                     list.push(self.nav_item(section, rail, cx));
                 }
             }
         }
+        // The open section, or the chosen result, is brought into view clear of the fades.
+        let reveal = std::mem::take(&mut self.nav_reveal)
+            .then(|| scroll::keep_clear(&self.nav_scroll, current));
         div()
             .id("settings-nav")
             .probe()
@@ -262,9 +295,8 @@ impl SettingsView {
                     .on_action(cx.listener(|this, _: &SearchPrevious, _, cx| this.move_hit(-1, cx)))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
                     .h(px(32.))
-                    .px(px(8.))
+                    .pl(px(8.))
                     .rounded(radius::LG)
                     .border_1()
                     .border_color(palette.sidebar_border.hsla())
@@ -279,16 +311,27 @@ impl SettingsView {
             })
             .child(
                 div()
-                    .id("settings-sections")
+                    .relative()
                     .flex()
                     .flex_col()
-                    .gap(px(2.))
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.nav_scroll)
-                    .children(list)
-                    .probe(),
+                    .child(
+                        div()
+                            .id("settings-sections")
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.nav_scroll)
+                            .children(list)
+                            .probe(),
+                    )
+                    .children(reveal)
+                    // Where more sections lie above or below, the edge fades (flaw 61).
+                    .child(scroll::edges(&self.nav_scroll, palette.sidebar.hsla(), px(0.))),
             )
             .into_any_element()
     }
@@ -561,8 +604,6 @@ impl SettingsView {
                                     .id(id(format!("input:{}", row.id)))
                                     .w_full()
                                     .min_w_0()
-                                    .px(px(10.))
-                                    .py(px(6.))
                                     .rounded(radius::LG)
                                     .border_1()
                                     .border_color(if failed {
@@ -616,20 +657,19 @@ impl SettingsView {
                     .gap(px(8.))
                     .when(stacked, |d| d.w_full())
                     .child(
-                        div()
-                            .id(id(format!("input:{}", row.id)))
-                            .flex()
-                            .items_center()
-                            .h(px(32.))
-                            .px(px(10.))
+                        field_box(id(format!("input:{}", row.id)), border, palette)
                             .flex_shrink_0()
                             .when(stacked, |d| d.flex_1().min_w_0())
                             .when(!stacked, |d| d.w(px(if wide { 300. } else { 140. })))
-                            .rounded(radius::LG)
-                            .border_1()
-                            .border_color(border)
-                            .bg(palette.background.hsla())
-                            .child(div().flex_1().min_w_0().field_menu(&state).child(Input::new(&state).aria_label(field_name(row, spec)).appearance(false)))
+                            .child(
+                                div()
+                                    .id(id(format!("text-input:{}", row.id)))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .field_menu(&state)
+                                    .child(Input::new(&state).aria_label(field_name(row, spec)).appearance(false))
+                                    .probe(),
+                            )
                             .probe(),
                     )
                     .when_some(spec.unit.clone(), |d, unit| {
@@ -851,9 +891,9 @@ impl SettingsView {
                 .probe()
                 .into_any_element(),
             Block::Stats(stats) => frame
-                .flex()
-                .flex_wrap()
-                .gap_x(px(24.))
+                .grid()
+                .grid_cols(stat_columns(self.page_width(), stats.len()))
+                .gap_x(px(STAT_GAP))
                 .gap_y(px(16.))
                 .py(px(4.))
                 .children(stats.iter().enumerate().map(|(at, stat)| {
@@ -861,8 +901,7 @@ impl SettingsView {
                         .id(id(format!("stat:{key}:{at}")))
                         .flex()
                         .flex_col()
-                        .flex_1()
-                        .min_w(px(112.))
+                        .min_w_0()
                         .gap(px(2.))
                         .child(
                             div()
@@ -961,7 +1000,9 @@ impl SettingsView {
                                     div()
                                         .id(id(format!("share:{name}:{at}")))
                                         .h_full()
-                                        .min_w(px(8.))
+                                        // A trace for the smallest share, never a fixed stub: 1% and 5% are
+                        // told apart (flaw 60).
+                        .min_w(px(1.))
                                         .w(gpui_kit::relative(part))
                                         .rounded_full()
                                         .bg(palette.primary.hsla())
@@ -1040,15 +1081,8 @@ impl SettingsView {
             (Control::Select { options, value, .. }, true) => Some(self.options_list(spec, options, value, palette, window, cx)),
             _ => None,
         };
-        let status = match &state {
-            Some(RowState::Saving) => Some(("Saving…".to_string(), palette.muted_foreground)),
-            Some(RowState::Working(what)) => Some((what.to_string(), palette.muted_foreground)),
-            Some(RowState::Saved(message)) if message.is_empty() => Some(("Saved".to_string(), palette.success_foreground)),
-            Some(RowState::Saved(message)) => Some((message.clone(), palette.success_foreground)),
-            Some(RowState::Failed(why)) => Some((why.clone(), palette.error_foreground)),
-            None if dirty => Some(("Unsaved. Enter saves, Esc undoes.".to_string(), palette.muted_foreground)),
-            None => None,
-        };
+        let status = status_of(state.as_ref(), palette)
+            .or_else(|| dirty.then(|| ("Unsaved. Enter saves, Esc undoes.".to_string(), palette.muted_foreground)));
         let children: Vec<AnyElement> = spec
             .children
             .iter()
@@ -1096,17 +1130,18 @@ impl SettingsView {
                                     .gap(px(6.))
                                     .min_h(px(20.))
                                     .when(!spec.title.is_empty(), |d| {
-                                        d.child(
-                                            div()
-                                                .id(id(format!("label:{}", spec.id)))
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_size(text::SM.size())
-                                                .line_height(text::SM.line_height())
-                                                .weight_medium()
-                                                .child(spec.title.clone())
-                                                .probe_text(spec.title.clone()),
-                                        )
+                                        let title = div()
+                                            .id(id(format!("label:{}", spec.id)))
+                                            .min_w_0()
+                                            .text_size(text::SM.size())
+                                            .line_height(text::SM.line_height())
+                                            .child(spec.title.clone());
+                                        // A memory of several lines is its own title, whole: said
+                                        // once (flaw 59).
+                                        d.child(match spec.wraps {
+                                            true => title.w_full().probe(),
+                                            false => title.truncate().weight_medium().probe_text(spec.title.clone()),
+                                        })
                                     })
                                     .children(spec.badges.iter().enumerate().map(|(at, (label, tone))| {
                                         Badge::new(id(format!("badge:{}:{at}", spec.id)), label.clone()).variant(match tone {
@@ -1178,8 +1213,9 @@ impl SettingsView {
             )
             .when_some(open_options, |d, list| d.child(list))
             .children(blocks)
-            // A group's rows stand as far from its line as its edge does.
-            .when(spec.apart, |d| {
+            // The rows under this one (a form, a skill's changes) stand as far from its own lines
+            // as the card's edge does: they touched them (flaw 23).
+            .when(!spec.children.is_empty() && !bare, |d| {
                 d.child(div().h(px(crate::design::tokens::scale::space(12.))).flex_shrink_0())
             })
             .children(children)
@@ -1199,30 +1235,67 @@ impl SettingsView {
             let target = format!("group:{}", spec.id);
             self.button(&target, a, cx)
         });
+        // The heading, the explanation and the card stand on the page title's left edge.
+        let heading = (!spec.title.is_empty() || action.is_some()).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .min_h(px(28.))
+                .child(
+                    div()
+                        .id(id(format!("title:{}", spec.id)))
+                        .min_w_0()
+                        .text_size(text::BASE.size())
+                        .line_height(text::BASE.line_height())
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(spec.title.clone())
+                        .probe(),
+                )
+                .children(action)
+        });
+        // What the group is about is a line of text, not a row without a control (flaw 58).
+        let about = spec.about.as_ref().map(|about| {
+            let status = status_of(self.rows.get(&about.id), palette);
+            div()
+                .id(id(format!("about:{}", about.id)))
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .max_w(px(672.))
+                .text_size(text::XS.size())
+                .line_height(px(18.))
+                .text_color(palette.muted_foreground.hsla())
+                .child(about.text.clone())
+                .when_some(status, |d, (message, color)| {
+                    d.child(
+                        div()
+                            .id(id(format!("status:{}", about.id)))
+                            .text_color(color.hsla())
+                            .child(message)
+                            .probe(),
+                    )
+                })
+                .probe()
+        });
+        // A group that only explains has no card.
+        let card = !rows.is_empty() || spec.empty.is_some();
+        let head = (heading.is_some() || about.is_some()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .children(heading)
+                .children(about)
+        });
         div()
             .id(id(format!("group:{}", spec.id)))
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .min_h(px(28.))
-                    .px(px(4.))
-                    .child(
-                        div()
-                            .id(id(format!("title:{}", spec.id)))
-                            .text_size(text::BASE.size())
-                            .line_height(text::BASE.line_height())
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(spec.title.clone())
-                            .probe(),
-                    )
-                    .children(action),
-            )
-            .child(
+            .children(head)
+            .when(card, |d| d.child(
                 div()
                     .id(id(format!("card:{}", spec.id)))
                     .flex()
@@ -1246,86 +1319,32 @@ impl SettingsView {
                     })
                     .children(rows)
                     .probe(),
-            )
+            ))
             .probe()
             .into_any_element()
     }
 
     fn confirm_card(&self, palette: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let confirm = self.confirm.as_ref()?;
-        Some(
-            div()
-                .id("confirm-layer")
-                // a11y: the backdrop; Escape and Cancel do the same.
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(12.))
-                .bg(palette.background.with_alpha(163).hsla())
-                .occlude()
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.cancel_confirm(cx)))
-                .child(
-                    div()
-                        .id("confirm")
-                        .named(gpui_kit::Role::AlertDialog, confirm.title.clone())
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                        .w(px(420.))
-                        .max_w_full()
-                        .p(px(16.))
-                        .rounded(radius::XL)
-                        .border_1()
-                        .border_color(palette.panel_edge.hsla())
-                        .bg(palette.panel_surface.over(palette.background).hsla())
-                        .text_color(palette.popover_foreground.hsla())
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            div()
-                                .id("confirm-title")
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(confirm.title.clone())
-                                .probe(),
-                        )
-                        .child(
-                            div()
-                                .id("confirm-detail")
-                                .text_size(text::XS.size())
-                                .line_height(px(18.))
-                                .text_color(palette.muted_foreground.hsla())
-                                .child(confirm.detail.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .justify_end()
-                                .gap(px(8.))
-                                .child(
-                                    Button::new("confirm-cancel", "Cancel")
-                                        .variant(Variant::Outline)
-                                        .size(button::Size::Sm)
-                                        .on_click(cx.listener(|this, _, _, cx| this.cancel_confirm(cx))),
-                                )
-                                .child(
-                                    Button::new("confirm-accept", confirm.accept.clone())
-                                        .variant(if confirm.danger { Variant::Destructive } else { Variant::Default })
-                                        .size(button::Size::Sm)
-                                        .on_click(cx.listener(|this, _, _, cx| this.accept_confirm(cx))),
-                                ),
-                        )
-                        .probe()
-                        .focus_trap("confirm", &self.modal.handle),
-                )
-                .probe()
-                .into_any_element(),
-        )
+        let (cancel, accept, scrim) = (cx.entity(), cx.entity(), cx.entity());
+        let question = Confirm::new("confirm", confirm.title.clone(), confirm.accept.clone())
+            .line(confirm.detail.clone())
+            .destructive(confirm.danger)
+            .on_cancel(move |_, cx| cancel.update(cx, |this, cx| this.cancel_confirm(cx)))
+            .on_accept(move |_, cx| accept.update(cx, |this, cx| this.accept_confirm(cx)));
+        let layer = crate::design::confirm::dialog(
+            question,
+            palette.background.with_alpha(163).hsla(),
+            &self.modal.handle,
+            move |_, cx| scrim.update(cx, |this, cx| this.cancel_confirm(cx)),
+            cx,
+        );
+        Some(layer.probe().into_any_element())
     }
 
-    /// The close button at the panel's top right (t3code's `AppRouteModalClose`): over the page
-    /// with the page's own background, so what scrolls under it is hidden.
-    fn close_button(&self, palette: &crate::design::Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// The close button at the panel's top right (t3code's `AppRouteModalClose`), beside the
+    /// page's title, above the part that scrolls.
+    fn close_button(&self, cx: &mut Context<Self>) -> AnyElement {
         // Level with the page title (t3code puts the button in the page's header row), at every
         // text size: the title's line is centred on the button's (CP8.9 review; it sat 12 px
         // above at 100 % and 17 px at 140 %).
@@ -1335,8 +1354,6 @@ impl SettingsView {
             .absolute()
             .top(px(top))
             .right(px(12.))
-            .rounded(radius::LG)
-            .bg(palette.background.hsla())
             .child(
                 icon_button("settings-close", IconName::Close, "Close (Esc)")
                     .variant(Variant::GhostMuted)
@@ -1404,6 +1421,12 @@ impl SettingsView {
                         .text_color(palette.muted_foreground.hsla())
                         .child("Usage could not be read.")
                         .child(div().max_w_full().child(why))
+                        .child(
+                            Button::new("usage-retry", "Try again")
+                                .variant(Variant::Outline)
+                                .size(button::Size::Sm)
+                                .on_click(cx.listener(|this, _, _, cx| this.load_usage(cx))),
+                        )
                         .probe()
                         .into_any_element(),
                 ),
@@ -1416,9 +1439,10 @@ impl SettingsView {
                 Load::Ready => {
                     let groups = self.groups(section, cx);
                     if let Some(target) = self.target.clone() {
-                        scroll_to = groups
-                            .iter()
-                            .position(|g| g.all_rows().iter().any(|r| r.id == target));
+                        scroll_to = groups.iter().position(|g| {
+                            g.about.as_ref().is_some_and(|a| a.id == target)
+                                || g.all_rows().iter().any(|r| r.id == target)
+                        });
                     }
                     for group in &groups {
                         body.push(self.group(group, stacked, &palette, window, cx));
@@ -1431,16 +1455,25 @@ impl SettingsView {
         }
         // A link's scroll waits until the page's data is there.
         if ready && self.scroll_to.take().is_some() {
-            // The header is the page's first child.
-            self.scroll.scroll_to_item(scroll_to.map_or(0, |ix| ix + 1));
+            match scroll_to {
+                Some(at) => self.scroll.scroll_to_item(at),
+                None => self.scroll.set_offset(gpui_kit::Point::default()),
+            }
         }
+        // Above the part that scrolls (flaw 54): the title stays, and nothing passes under the
+        // close button.
         let header = div()
             .id("page-header")
             .flex()
+            .flex_shrink_0()
             .items_center()
             .gap(px(8.))
+            .min_h(control::SM)
+            .mt(px(PAGE_PAD))
+            .mb(px(8.))
+            .px(px(pad))
             // Room for the close button, which stands at the panel's top right.
-            .pr(px(36.))
+            .pr(px(pad.max(48.)))
             .child(
                 div()
                     .id("page-title")
@@ -1459,21 +1492,28 @@ impl SettingsView {
                 )
             })
             .probe();
-        div()
+        let scroller = div()
             .id("settings-page")
             .flex()
             .flex_col()
             .gap(px(32.))
             .flex_1()
-            .min_w_0()
-            .h_full()
-            .py(px(PAGE_PAD))
+            .min_h_0()
+            .pt(px(PAGE_PAD))
+            .pb(px(PAGE_PAD))
             .px(px(pad))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(header)
             .children(body)
-            .probe()
+            .probe();
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(header)
+            .child(scroller)
             .into_any_element()
     }
 }
@@ -1512,7 +1552,7 @@ impl Render for SettingsView {
         // holds the rail's place meanwhile, so the page does not move.
         let mut overlay = None;
         let nav = if compact && !self.nav_open {
-            self.nav(true, window, cx)
+            self.nav(true, cx)
         } else if compact {
             overlay = Some(
                 div()
@@ -1522,12 +1562,12 @@ impl Render for SettingsView {
                     .top_0()
                     .h_full()
                     .occlude()
-                    .child(self.nav(false, window, cx))
+                    .child(self.nav(false, cx))
                     .probe(),
             );
             div().w(px(RAIL_WIDTH)).flex_shrink_0().into_any_element()
         } else {
-            self.nav(false, window, cx)
+            self.nav(false, cx)
         };
         let page = self.page(window, cx);
         self.modal.sync(
@@ -1558,7 +1598,7 @@ impl Render for SettingsView {
             .child(nav)
             .child(page)
             .children(overlay)
-            .child(self.close_button(&palette, cx))
+            .child(self.close_button(cx))
             .children(import)
             .children(confirm)
             .probe()

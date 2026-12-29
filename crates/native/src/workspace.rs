@@ -74,6 +74,7 @@ use crate::{
         OpenScreen, OpenSkillInPanel, OpenSubagent, ThreadDetails, ThreadHeader, ThreadView,
         new_thread::{DraftCard, NewThreadEvent, NewThreadRow},
         composer::{Target, data::new_thread_key, mention::Typed},
+        header_data::GitState,
     },
     titlebar::{self, TitleBar},
     ui_state::{self, MIN_WINDOW, UiState},
@@ -313,6 +314,9 @@ pub struct Workspace {
     new_thread: Option<Entity<NewThreadRow>>,
     draft_card: Option<Entity<DraftCard>>,
     new_thread_subscription: Option<Subscription>,
+    /// Rows left while their checkout runs. Back on the project's screen, such a row holds Send
+    /// again; and it still says what git refused.
+    left_rows: Vec<(Entity<NewThreadRow>, Subscription)>,
     details_subscription: Option<Subscription>,
     /// The card is open over the conversation: there is no room beside it (CP12.8).
     details_over: bool,
@@ -460,6 +464,7 @@ impl Workspace {
             new_thread: None,
             draft_card: None,
             new_thread_subscription: None,
+            left_rows: Vec::new(),
             details_subscription: None,
             details_over: false,
             details_card_bounds: Rc::default(),
@@ -782,31 +787,64 @@ impl Workspace {
             }
         });
         self.details_over = false;
-        self.new_thread = None;
+        if let (Some(row), Some(subscription)) =
+            (self.new_thread.take(), self.new_thread_subscription.take())
+            && row.read(cx).switching()
+        {
+            self.left_rows.push((row, subscription));
+        }
         self.draft_card = None;
-        self.new_thread_subscription = None;
         let (Some(project), Some(view)) = (project, self.composer_view.clone()) else {
             return;
         };
-        let app = self.model.clone();
-        let row = cx.new(|cx| NewThreadRow::new(app, project, window, cx));
+        let left = self
+            .left_rows
+            .iter()
+            .position(|(row, _)| row.read(cx).project() == project);
+        let (row, subscription) = match left {
+            Some(at) => self.left_rows.swap_remove(at),
+            None => {
+                let app = self.model.clone();
+                let row = cx.new(|cx| NewThreadRow::new(app, project, window, cx));
+                let subscription = cx.subscribe(&row, Self::on_new_thread_row);
+                (row, subscription)
+            }
+        };
+        if row.read(cx).switching() {
+            let composer = view.read(cx).model().clone();
+            composer.update(cx, |c, cx| c.hold_send(true, cx));
+        }
         view.update(cx, |view, cx| view.set_under(row.clone().into(), cx));
         self.draft_card = Some(cx.new(|cx| DraftCard::new(row.clone(), cx)));
-        self.new_thread_subscription = Some(cx.subscribe(
-            &row,
-            |this, _, event: &NewThreadEvent, cx| match event {
-                NewThreadEvent::Pick(project) => this.move_new_thread(project, cx),
-                NewThreadEvent::CheckingOut(on) => {
-                    if let Some(composer) = this.model.read(cx).composer().cloned() {
-                        composer.update(cx, |c, cx| c.hold_send(*on, cx));
-                    }
-                }
-                NewThreadEvent::Notice(spec) => {
-                    this.push_toast(spec.clone(), cx);
-                }
-            },
-        ));
+        self.new_thread_subscription = Some(subscription);
         self.new_thread = Some(row);
+    }
+
+    fn on_new_thread_row(
+        &mut self,
+        row: Entity<NewThreadRow>,
+        event: &NewThreadEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            NewThreadEvent::Pick(project) => self.move_new_thread(project, cx),
+            NewThreadEvent::CheckingOut(on) => {
+                // The message box of this project, when it is the one on screen.
+                let project = row.read(cx).project();
+                let composer = self.model.read(cx).composer().filter(|c| {
+                    matches!(c.read(cx).target(), Target::Draft(p) if p == project)
+                });
+                if let Some(composer) = composer.cloned() {
+                    composer.update(cx, |c, cx| c.hold_send(*on, cx));
+                }
+                if !on {
+                    self.left_rows.retain(|(left, _)| *left != row);
+                }
+            }
+            NewThreadEvent::Notice(spec) => {
+                self.push_toast(spec.clone(), cx);
+            }
+        }
     }
 
     /// The folder was picked on the new-thread screen: what was typed goes with the thread to
@@ -846,7 +884,13 @@ impl Workspace {
     fn draft_has_card(&self, cx: &App) -> bool {
         match self.drawn(cx) {
             Selection::Draft(project) => {
-                self.model.read(cx).snapshot().project(&project).is_some_and(|p| p.has_folder())
+                let listed = self.model.read(cx).snapshot().project(&project);
+                // A folder that is not there has no card to show.
+                let gone = self.new_thread.as_ref().is_some_and(|row| {
+                    let place = row.read(cx).place();
+                    place.is_some_and(|p| p.git == GitState::NoFolder)
+                });
+                listed.is_some_and(|p| p.has_folder()) && !gone
             }
             _ => false,
         }

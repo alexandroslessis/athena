@@ -18,9 +18,10 @@ use std::sync::Arc;
 use athena_llm::conversation::message::{Message, MessageContent};
 use athena_runtime::{ProviderConfig, TurnOptions};
 use athena_tools::SkillStore;
+use athena_tools::staging::Changes;
 use serde_json::Value;
 
-use crate::Core;
+use crate::{Core, words};
 
 /// The built-in commands this backend runs and offers in the `/` menu: the coding commands
 /// ([`coding_command`]) and `/sandbox` (ours).
@@ -821,7 +822,9 @@ impl Core {
         .unwrap_or_default();
         let review = (staged > 0).then(|| {
             format!(
-                "{staged} memory change(s) wait for your review in Settings ▸ Staging."
+                "{} {} for your review in Settings ▸ Staging.",
+                words::plural(staged, "memory change", "memory changes"),
+                words::word(staged, "waits", "wait")
             )
         });
         let mut out = if pending.is_empty() {
@@ -836,7 +839,12 @@ impl Core {
             let mut out = vec![format!(
                 "Memory writes waiting for approval (gate: {gate}):"
             )];
-            out.extend(pending.iter().map(|w| format!("  {}  {}", w.id, w.summary)));
+            out.extend(pending.iter().map(|w| {
+                // The store's first line counts its operations in its own words: ours instead.
+                let entries = w.summary.split_once('\n').map_or("", |(_, rest)| rest);
+                let title = crate::staging::title(&Changes::Memory(w.target, w.operations.len()));
+                format!("  {}  {}:\n{entries}", w.id, title.unwrap_or_default())
+            }));
             out
         };
         out.extend(review);
@@ -858,29 +866,31 @@ pub fn sandbox_text(data_dir: &Path, arg: &str) -> String {
         "remove-labels" | "remove" | "unlabel" => match sandbox_labels::remove_all(data_dir) {
             Ok(removal) => {
                 let mut out = vec![format!(
-                    "Sandbox labels removed: {} folder(s) put back as they were.",
-                    removal.restored.len()
+                    "Sandbox labels removed: {} put back as they were.",
+                    words::plural(removal.restored.len(), "folder", "folders")
                 )];
                 listed(&mut out, &removal.restored);
                 if !removal.gone.is_empty() {
                     out.push(format!(
-                        "{} folder(s) no longer exist (forgotten; a folder that was moved keeps \
-                         its label where it is now):",
-                        removal.gone.len()
+                        "{} no longer {} (forgotten; a folder that was moved keeps its label \
+                         where it is now):",
+                        words::plural(removal.gone.len(), "folder", "folders"),
+                        words::word(removal.gone.len(), "exists", "exist")
                     ));
                     listed(&mut out, &removal.gone);
                 }
                 if !removal.changed.is_empty() {
                     out.push(format!(
-                        "{} folder(s) carry a label someone else set since (left as they are):",
-                        removal.changed.len()
+                        "{} {} a label someone else set since (left as they are):",
+                        words::plural(removal.changed.len(), "folder", "folders"),
+                        words::word(removal.changed.len(), "carries", "carry")
                     ));
                     listed(&mut out, &removal.changed);
                 }
                 if !removal.failed.is_empty() {
                     out.push(format!(
-                        "{} folder(s) could not be put back (still recorded; try again):",
-                        removal.failed.len()
+                        "{} could not be put back (still recorded; try again):",
+                        words::plural(removal.failed.len(), "folder", "folders")
                     ));
                     out.extend(
                         removal

@@ -168,7 +168,7 @@ fn every_page_fits_three_window_sizes_with_long_text() {
         rig.with(move |v, _, cx| v.open_skill(&name, cx));
         rig.button("file:0", "view");
         rig.layout().check().no_overflow("settings").assert();
-        assert!(rig.has("block:skill.md:1"), "the markdown body");
+        assert!(rig.has("block:skill.md:0"), "the markdown text");
         assert!(rig.has("block:file:0:0"), "the file's text");
         // The editors.
         let row = format!("skill:{}", rig.open_skill_name().unwrap());
@@ -196,9 +196,17 @@ fn memory_lists_the_tiers_with_their_budgets() {
         .inside("fill:block:mem:budget:memory:0", "block:mem:budget:memory:0")
         .same_row("text:mem:budget:memory", "control:mem:budget:memory")
         .assert();
-    // A multi-line entry is shown whole under its title; a note opens under its entry.
+    // A multi-line entry is its own title, whole and said once; a note opens under its entry.
     let multi = rig.entry("Tests make folders");
-    assert!(rig.has(&format!("block:{multi}:0")));
+    let row = rig.row_of(Section::Memory, &multi).unwrap();
+    assert!(row.wraps && row.blocks.is_empty(), "{row:?}");
+    assert_eq!(row.title.lines().count(), 2, "{}", row.title);
+    let l = rig.layout();
+    l.check().inside(&format!("label:{multi}"), &format!("row:{multi}")).assert();
+    assert!(
+        l.bounds(&format!("label:{multi}")).size.height > gpui_kit::px(30.),
+        "both lines are drawn"
+    );
     let archived = rig.entry("The old installer");
     rig.button(&archived, "note");
     assert!(matches!(
@@ -221,7 +229,7 @@ fn a_long_archive_is_shown_a_page_at_a_time_and_blocked_entries_say_so() {
                 e
             })
             .collect();
-        h.memory.blocked.insert("Archived fact 0".into());
+        h.memory.blocked.insert("Archived fact 0".into(), "Reword it.".into());
     });
     rig.show(Section::Memory);
     let entries = |rig: &mut Rig| {
@@ -286,6 +294,25 @@ fn an_entry_is_edited_saved_and_a_refusal_keeps_the_text() {
     assert!(rig.with(|v, _, _| v.athena().editing.is_none()));
     let ops = rig.fixture().ops();
     assert_eq!(ops.len(), 2, "{ops:?}");
+}
+
+/// Flaw 59: a long entry is its own title, once; while it is edited the editor holds it whole and
+/// the title names it only.
+#[test]
+fn a_long_entry_is_said_once_also_while_it_is_edited() {
+    let mut rig = rig(MEDIUM);
+    rig.fixture().update_reference(|h| {
+        h.memory.core[1].entries = vec!["Release notes:\nkeep them short.\nOne line each.".into()];
+    });
+    rig.show(Section::Memory);
+    let row = rig.entry("Release notes:");
+    let shown = rig.row_of(Section::Memory, &row).unwrap();
+    assert!(shown.wraps && shown.blocks.is_empty());
+    assert_eq!(shown.title, "Release notes:\nkeep them short.\nOne line each.");
+    rig.button(&row, "edit");
+    let edited = rig.row_of(Section::Memory, &row).unwrap();
+    assert!(!edited.wraps);
+    assert_eq!(edited.title, "Release notes:");
 }
 
 #[test]
@@ -375,13 +402,15 @@ fn deleting_an_entry_asks_first_and_a_vanished_entry_keeps_the_typed_text() {
 fn skill_folders_are_listed_added_switched_and_removed() {
     let mut rig = rig(MEDIUM);
     rig.show(Section::Skills);
-    for id in ["row:skillfolders.about", "row:skill-folder:0", "row:skill-folder:2"] {
+    for id in ["about:skillfolders.about", "row:skill-folder:0", "row:skill-folder:2"] {
         assert!(rig.has(id), "{id}");
     }
     let l = rig.layout();
     l.check()
         .inside("row:skill-folder:1", "card:skill-folders")
         .inside("control:skill-folder:1", "row:skill-folder:1");
+    // Flaw 62: the folders stand after the skills.
+    assert!(l.bounds("row:skill:team-style").bottom() < l.bounds("group:skill-folders").top());
     let added = rig.row_of(Section::Skills, "skill-folder:0").unwrap();
     assert!(matches!(&added.control, Control::Buttons(b) if b[0].label == "Remove"));
     let standard = rig.row_of(Section::Skills, "skill-folder:1").unwrap();
@@ -427,7 +456,7 @@ fn skill_folders_are_listed_added_switched_and_removed() {
 fn agent_folders_are_listed_switched_added_and_removed_and_the_switch_hides_them() {
     let mut rig = rig(MEDIUM);
     rig.show(Section::Agents);
-    for id in ["row:agents.use", "row:agents.limits", "row:agentfolders.about"] {
+    for id in ["row:agents.use", "about:agents.limits", "about:agentfolders.about"] {
         assert!(rig.has(id), "{id}");
     }
     let l = rig.layout();
@@ -473,7 +502,7 @@ fn agent_folders_are_listed_switched_added_and_removed_and_the_switch_hides_them
             Op::UseAgentFolders(false),
         ]
     );
-    assert!(rig.row_of(Section::Agents, "agentfolders.about").is_none(), "off");
+    assert!(!rig.has("about:agentfolders.about"), "off");
     assert!(rig.row_of(Section::Agents, "agent:0").is_none(), "off");
     rig.press("agents.use", Press::Toggle(true));
     // A refusal is said in the group.
@@ -507,8 +536,10 @@ fn skills_are_searched_filtered_switched_and_opened() {
     rig.button("skill:release-checklist", "view");
     assert_eq!(rig.open_skill_name().as_deref(), Some("release-checklist"));
     let text = rig.row_of(Section::Skills, "skill.md").unwrap();
-    assert!(matches!(&text.blocks[0], Block::Text { mono: true, text } if text.starts_with("name: release")));
-    assert!(matches!(&text.blocks[1], Block::Markdown(body) if body.contains("# Release checklist")));
+    let [Block::Markdown(shown)] = text.blocks.as_slice() else {
+        panic!("one text: {:?}", text.blocks);
+    };
+    assert!(shown.contains("| name | release-checklist |") && shown.contains("# Release checklist"));
     let curator = rig.row_of(Section::Skills, "skill.curator").unwrap();
     assert!(curator.description.contains("managed by the curator"), "{}", curator.description);
     rig.button("file:0", "view");
@@ -769,8 +800,13 @@ fn a_staged_row_says_what_was_read_shortly_and_keeps_the_paths_for_the_tooltip()
         .check()
         .inside(&format!("desc:{id}"), &format!("row:{id}"))
         .assert();
-    let about = rig.row_of(Section::Staging, "staged.about").unwrap();
-    assert!(!about.description.contains(". "), "one sentence: {}", about.description);
+    let about = rig
+        .with(|v, _, cx| v.groups(Section::Staging, cx))
+        .into_iter()
+        .find_map(|g| g.about)
+        .expect("what applying does");
+    assert!(!about.text.contains(". "), "one sentence: {}", about.text);
+    assert!(rig.has("about:staged.about"));
 }
 
 #[test]

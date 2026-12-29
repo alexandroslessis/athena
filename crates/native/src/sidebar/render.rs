@@ -26,13 +26,13 @@
 //!
 //! Gallery stories: `sidebar`, `sidebar-more`, `empty-states`.
 
+use athena_core::words::plural;
 use crate::design::tokens::TextWeight as _;
 use gpui_kit::component::ActiveTheme as _;
 use crate::design::kit_menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use crate::menu::FieldMenu as _;
 use crate::design::tooltip::TipExt as _;
 use crate::design::a11y::AccessibleExt as _;
-use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Div, FontWeight, InteractiveElement as _,
     IntoElement, MouseButton, ParentElement as _, Render, SharedString, Stateful,
@@ -53,7 +53,7 @@ use super::{
 };
 use crate::{
     design::{
-        Button, Color, ListRow, Palette,
+        Button, Color, Confirm, ListRow, Palette,
         button::{self, Variant, icon_button},
         list_row::{Status, row_fill},
         tokens::{Appearance, control, radius, text},
@@ -287,7 +287,7 @@ struct Paint {
 pub struct FolderMenu {
     pub id: String,
     pub kind: ProjectKind,
-    /// The project's colour now, ticked in the Color submenu.
+    /// The project's colour now, ticked in the Colour submenu.
     pub color: &'static str,
 }
 
@@ -337,7 +337,7 @@ pub fn folder_menu(
         let (sidebar2, id2, current) = (sidebar.clone(), of.id.clone(), of.color);
         menu = menu.submenu_with_icon(
             Some(Icon::new(IconName::Palette)),
-            "Color",
+            "Colour",
             window,
             cx,
             move |m, _, _| {
@@ -542,10 +542,7 @@ impl Sidebar {
         // How many of its subagents run (t3code: `SidebarThreadRow.tsx`, the robot and a number).
         let subagents = (thread.subagents > 0).then(|| {
             let count = thread.subagents.to_string();
-            let words = match thread.subagents {
-                1 => "1 subagent running".to_string(),
-                n => format!("{n} subagents running"),
-            };
+            let words = plural(thread.subagents, "subagent running", "subagents running");
             div()
                 .id(dom_id("subagents", &id))
                 .named(gpui_kit::Role::Label, words)
@@ -1370,94 +1367,29 @@ impl Sidebar {
     fn confirm_card(&self, paint: &Paint, cx: &mut Context<Self>) -> Option<AnyElement> {
         let confirm = self.confirm.as_ref()?;
         let palette = &paint.palette;
-        let danger = matches!(confirm.kind, ConfirmKind::DeleteThread(_));
+        let (cancel, accept, scrim) = (cx.entity(), cx.entity(), cx.entity());
+        let mut question = Confirm::new("confirm", confirm.title.clone(), confirm.accept)
+            .line(confirm.detail.clone())
+            // Deleting a thread cannot be undone; removing a project only archives its threads.
+            .destructive(matches!(confirm.kind, ConfirmKind::DeleteThread(_)))
+            .on_cancel(move |_, cx| cancel.update(cx, |this, cx| this.cancel_confirm(cx)))
+            .on_accept(move |_, cx| accept.update(cx, |this, cx| this.accept_confirm(cx)));
         // "Stop it first" only closes: one button.
-        let asks = !matches!(confirm.kind, ConfirmKind::StopFirst(_));
-        Some(
-            div()
-                .id("confirm-layer")
-                // a11y: the backdrop; Escape and Cancel do the same.
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(12.))
-                .bg(palette.sidebar.with_alpha(204).hsla())
-                .occlude()
-                // The key that asked (Delete, Enter) let go: Enter may answer now.
-                .on_key_up(cx.listener(|this, _: &gpui_kit::KeyUpEvent, _, _| {
-                    this.confirm_armed = true;
-                }))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.cancel_confirm(cx)),
-                )
-                .child(
-                    div()
-                        .id("confirm")
-                        .named(gpui_kit::Role::AlertDialog, confirm.title.clone())
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                        .w_full()
-                        .p(px(16.))
-                        .rounded(radius::XL)
-                        .border_1()
-                        .border_color(palette.panel_edge.hsla())
-                        .bg(palette.panel_surface.over(palette.background).hsla())
-                        .text_color(palette.popover_foreground.hsla())
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            div()
-                                .id("confirm-title")
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(confirm.title.clone())
-                                .probe(),
-                        )
-                        .child(
-                            div()
-                                .id("confirm-detail")
-                                .text_size(text::XS.size())
-                                .line_height(text::XS.line_height())
-                                .text_color(palette.muted_foreground.hsla())
-                                .child(confirm.detail.clone())
-                                .probe(),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .justify_end()
-                                .gap(px(8.))
-                                .when(asks, |row| {
-                                    row.child(
-                                        Button::new("confirm-cancel", "Cancel")
-                                            .variant(Variant::Outline)
-                                            .size(button::Size::Sm)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.cancel_confirm(cx)
-                                            })),
-                                    )
-                                })
-                                .child(
-                                    Button::new("confirm-accept", confirm.accept)
-                                        .variant(if danger {
-                                            Variant::Destructive
-                                        } else {
-                                            Variant::Default
-                                        })
-                                        .size(button::Size::Sm)
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| this.accept_confirm(cx)),
-                                        ),
-                                ),
-                        )
-                        .probe()
-                        .focus_trap("confirm", &self.modal.handle),
-                )
-                .probe()
-                .into_any_element(),
+        if matches!(confirm.kind, ConfirmKind::StopFirst(_)) {
+            question = question.only_accept();
+        }
+        let layer = crate::design::confirm::dialog(
+            question,
+            palette.sidebar.with_alpha(204).hsla(),
+            &self.modal.handle,
+            move |_, cx| scrim.update(cx, |this, cx| this.cancel_confirm(cx)),
+            cx,
         )
+        // The key that asked (Delete, Enter) let go: Enter may answer now.
+        .on_key_up(cx.listener(|this, _: &gpui_kit::KeyUpEvent, _, _| {
+            this.confirm_armed = true;
+        }));
+        Some(layer.probe().into_any_element())
     }
 }
 
@@ -1580,7 +1512,7 @@ impl Render for Sidebar {
         let empty_text = if starting {
             None
         } else if !filter_text.trim().is_empty() && tree.matches == 0 {
-            Some(format!("No threads match “{}”", filter_text.trim()))
+            Some(format!("No threads match \"{}\"", filter_text.trim()))
         } else if snapshot.is_empty() {
             Some("No threads yet. Add a project to start.".to_string())
         } else {

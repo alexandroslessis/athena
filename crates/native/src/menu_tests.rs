@@ -925,7 +925,9 @@ fn the_file_views_menu_selects_all_and_copies_and_copy_contents_copies_the_file(
     assert_eq!(clipboard(&mut cx), "NOTHING COPIED");
     right_click(&mut cx, at);
     keys(&mut cx, "down enter");
-    assert_eq!(clipboard(&mut cx), whole);
+    // What is drawn: without the newline the file ends with, which would be a numbered line of
+    // its own (CP12.11). "Copy contents" gives the file whole.
+    assert_eq!(clipboard(&mut cx), whole.trim_end());
 
     set_clipboard(&mut cx, "NOTHING COPIED");
     let button = bounds(&mut cx, "file-copy-contents").center();

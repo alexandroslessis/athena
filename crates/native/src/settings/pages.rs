@@ -14,6 +14,7 @@
 //! lists other agents' providers).
 
 use athena_core::aux_models::EFFORTS;
+use athena_core::words::plural;
 use serde_json::Value;
 
 use super::Section;
@@ -544,11 +545,15 @@ fn providers(ctx: &Ctx) -> Vec<GroupSpec> {
             (Some(mask), false) => row.badge(format!("Key {mask}"), Tone::Neutral),
             (None, _) => row,
         };
-        row = row.buttons(vec![
-            ButtonSpec::new("default", "Make default", Look::Outline).disabled(e.is_current),
+        let mut buttons = vec![
             ButtonSpec::new("edit", if editing { "Close" } else { "Edit" }, Look::Outline),
             ButtonSpec::new("delete", "Remove", Look::Ghost),
-        ]);
+        ];
+        // The default is badged: a greyed "Make default" beside it said nothing (flaw 63).
+        if !e.is_current {
+            buttons.insert(0, ButtonSpec::new("default", "Make default", Look::Outline));
+        }
+        row = row.buttons(buttons);
         if editing {
             row = row.children(endpoint_form(ctx.draft.unwrap()));
         }
@@ -995,24 +1000,21 @@ fn tools(ctx: &Ctx) -> Vec<GroupSpec> {
         .toolsets
         .iter()
         .map(|t| {
+            // Said once, in words; the tools' own names are in the tooltip and in the search
+            // (flaw 56).
+            let names = t.tools.join(", ");
             RowSpec::new(format!("tool:{}", t.name), t.label)
-                .describe(format!("{}  ({})", t.description, t.tools.join(", ")))
+                .describe(t.description)
+                .description_tip(format!("Tools: {names}"))
+                .keywords(names)
                 .toggle(t.enabled)
         })
         .collect();
     vec![
         GroupSpec::new("toolsets", "Toolsets", rows)
+            .about("tools.about", "A switched-off toolset is not offered to the model and does not run, from the next turn (subagents included).")
             .empty("No tools."),
     ]
-    .into_iter()
-    .map(|mut g| {
-        // The note sits on the first row only: it applies to all of them.
-        if let Some(first) = g.rows.first_mut() {
-            first.note = Some("A switched-off toolset is not offered to the model and does not run, from the next turn (subagents included).".into());
-        }
-        g
-    })
-    .collect()
 }
 
 // --- Sandbox ------------------------------------------------------------------------------------
@@ -1122,14 +1124,14 @@ fn archived(ctx: &Ctx) -> Vec<GroupSpec> {
         .map(|a| {
             RowSpec::new(format!("arch:{}", a.id), a.title.clone())
                 .describe(format!(
-                    "{}  ·  {} message(s)  ·  {}",
+                    "{}  ·  {}  ·  {}",
                     a.project,
-                    a.messages,
+                    plural(a.messages, "message", "messages"),
                     crate::sidebar::data::relative_time(ctx.now_ms, a.updated_ms)
                 ))
                 .buttons(vec![
                     ButtonSpec::new("restore", "Restore", Look::Outline),
-                    ButtonSpec::new("delete", "Delete", Look::Danger),
+                    ButtonSpec::new("delete", "Delete", Look::Ghost),
                 ])
         })
         .collect();

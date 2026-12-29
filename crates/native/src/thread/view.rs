@@ -80,7 +80,7 @@ use super::scroller::Timeline;
 use super::skill_chip;
 use super::turn_actions;
 use crate::design::{
-    Button, EmptyState,
+    Button, Confirm, EmptyState,
     button::{self, Variant, icon_button},
     details::details_toggle,
     icons::icon,
@@ -90,6 +90,7 @@ use crate::design::{
 use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
+use athena_core::words::{plural, word};
 
 /// What a thread's page says while its history is still being read.
 pub const LOADING: &str = "Loading the thread\u{2026}";
@@ -1372,27 +1373,39 @@ fn retry_confirmation(model: &Entity<ThreadModel>, key: u64, cx: &App) -> AnyEle
         (model.later_prompts(key), model.changed_files_after(key))
     };
     let (confirm, cancel) = (model.clone(), model.clone());
-    let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mut says = Vec::new();
     if later > 0 {
         says.push(format!(
             "Retry from here also deletes the {} after this message.",
-            plural(later, "later turn", "later turns")
+            match later {
+                1 => "turn".to_string(),
+                n => plural(n, "turn", "turns"),
+            }
         ));
     }
     if files > 0 {
         says.push(format!(
-            "The {} changed stay as they are: Retry does not undo them.",
-            plural(files, "file the agent", "files the agent")
+            "The {} the agent changed {} as {} now: Retry does not undo {}.",
+            match files {
+                1 => "file".to_string(),
+                n => plural(n, "file", "files"),
+            },
+            word(files, "stays", "stay"),
+            word(files, "it is", "they are"),
+            word(files, "it", "them"),
         ));
     }
+    let question = Confirm::new("retry-ask", "Retry from here?", "Retry anyway")
+        .lines(says)
+        .detail_id(("retry-ask-text", key as usize))
+        .cancel_id(("retry-cancel", key as usize))
+        .accept_id(("retry-anyway", key as usize))
+        // The later turns are gone for good.
+        .destructive(true)
+        .on_cancel(move |_, cx| cancel.update(cx, |m, cx| m.cancel_retry(cx)))
+        .on_accept(move |_, cx| confirm.update(cx, |m, cx| m.confirm_retry(cx)));
     div()
         .id(("retry-ask", key as usize))
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_end()
-        .gap(px(8.))
         .max_w(relative(0.8))
         .px(px(12.))
         .py(px(8.))
@@ -1400,28 +1413,7 @@ fn retry_confirmation(model: &Entity<ThreadModel>, key: u64, cx: &App) -> AnyEle
         .border_1()
         .border_color(palette.border.hsla())
         .bg(palette.popover.hsla())
-        .text_size(text::XS.size())
-        .line_height(text::XS.line_height())
-        .text_color(palette.muted_foreground.hsla())
-        .child(
-            div()
-                .id(("retry-ask-text", key as usize))
-                .min_w_0()
-                .child(says.join(" "))
-                .probe(),
-        )
-        .child(
-            Button::new(("retry-anyway", key as usize), "Retry anyway")
-                .variant(Variant::DestructiveOutline)
-                .size(button::Size::Xs)
-                .on_click(move |_, _, cx| confirm.update(cx, |m, cx| m.confirm_retry(cx))),
-        )
-        .child(
-            Button::new(("retry-cancel", key as usize), "Cancel")
-                .variant(Variant::Outline)
-                .size(button::Size::Xs)
-                .on_click(move |_, _, cx| cancel.update(cx, |m, cx| m.cancel_retry(cx))),
-        )
+        .child(question)
         .probe()
         .into_any_element()
 }

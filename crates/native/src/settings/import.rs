@@ -10,6 +10,7 @@
 //! t3code: none (it imports no threads). The card is the settings' question card (`render.rs`),
 //! its rows the composer's checkbox mark.
 
+use athena_core::words::{plural, word};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -851,11 +852,7 @@ impl SettingsView {
             0 => "No date".to_string(),
             ms => when::ago_local(now_ms, ms),
         };
-        let messages = format!(
-            "{} message{}",
-            thread.messages,
-            if thread.messages == 1 { "" } else { "s" }
-        );
+        let messages = plural(thread.messages, "message", "messages");
         let title = if thread.title.is_empty() {
             "Untitled thread".to_string()
         } else {
@@ -1059,9 +1056,9 @@ impl SettingsView {
             children.push(muted(
                 "import-unreadable",
                 format!(
-                    "{n} message{} or parts of them could not be read and {} left out.",
-                    if n == 1 { "" } else { "s" },
-                    if n == 1 { "was" } else { "were" }
+                    "{} or parts of them could not be read and {} left out.",
+                    plural(n, "message", "messages"),
+                    word(n, "was", "were")
                 ),
                 palette,
             ));

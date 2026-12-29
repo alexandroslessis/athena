@@ -332,6 +332,15 @@ fn search_matches_descriptions_and_every_word() {
     assert!(rig.with(|v, _, _| v.hits().is_empty()));
     rig.with(|v, w, cx| v.set_query("daily request", w, cx));
     assert!(rig.with(|v, _, _| v.hits().iter().any(|h| h.section == Section::Budget)));
+    // A group's explanation is a line, not a row (flaw 58): it is found all the same.
+    rig.with(|v, w, cx| v.set_query("switched-off toolset", w, cx));
+    let hits = rig.with(|v, _, _| v.hits().to_vec());
+    assert_eq!(
+        hits.iter().map(|h| (h.section, h.row.as_str())).collect::<Vec<_>>(),
+        [(Section::Tools, "tools.about")]
+    );
+    rig.with(|v, _, cx| v.open_hit(cx));
+    assert!(rig.has("about:tools.about"));
 }
 
 // --- the sections --------------------------------------------------------------------------------------
@@ -1956,4 +1965,205 @@ fn general_sets_whether_models_are_asked_and_what_subagents_run_on() {
     rig.press("subagents.model", Press::Pick(pages::SAME_MODEL.into()));
     assert_eq!(rig.fixture().ops().last(), Some(&Op::SubagentModel(None)));
     assert!(!rig.has("row:subagents.effort"));
+}
+
+// --- CP12.11: the frame, the rows, the dialogs and the wording -------------------------------------
+
+/// The ids of the groups of a section, those with a title and a card.
+fn titled_groups(rig: &mut Rig, section: Section) -> Vec<String> {
+    rig.with(move |v, _, cx| {
+        v.groups(section, cx)
+            .iter()
+            .filter(|g| !g.title.is_empty() && !g.rows.is_empty())
+            .map(|g| g.id.clone())
+            .collect()
+    })
+}
+
+/// Flaws 53 and 54: the title and the close button stay while the page scrolls under them, and the
+/// title, the headings and the cards start on one left edge.
+#[core::prelude::v1::test]
+fn the_page_title_stays_and_shares_the_left_edge_of_the_headings_and_cards() {
+    for window in [SMALL, MEDIUM, LARGE] {
+        let mut rig = rig(window);
+        rig.show(Section::General);
+        let group = titled_groups(&mut rig, Section::General)[0].clone();
+        let l = rig.layout();
+        let title = l.bounds("page-title");
+        for part in [format!("title:{group}"), format!("card:{group}")] {
+            let left = l.bounds(&part).left();
+            assert!((left - title.left()).abs() < px(0.5), "{window:?} {part}: {left:?} {title:?}");
+        }
+        let page = l.bounds("settings-page");
+        assert!(page.top() >= title.bottom(), "{window:?}: the page scrolls under the title");
+        assert!(page.top() >= l.bounds("settings-close").bottom(), "{window:?}: nor the button");
+        let card = l.bounds(&format!("card:{group}"));
+        rig.wheel_over("settings-page");
+        let l = rig.layout();
+        assert_eq!(l.bounds("page-title"), title, "{window:?}: the title stays");
+        if window == SMALL {
+            assert!(l.bounds(&format!("card:{group}")).top() < card.top(), "the page scrolled");
+        }
+    }
+}
+
+/// Flaw 53: every field's text starts as far from its edge as the project dialog's: the box adds
+/// nothing to the inset the input has of its own.
+#[core::prelude::v1::test]
+fn a_fields_box_adds_no_inset_to_its_text() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Archived);
+    let row = rows(&mut rig, Section::Archived)
+        .into_iter()
+        .find(|r| matches!(r.control, Control::Field(_)))
+        .expect("the days field")
+        .id;
+    let l = rig.layout();
+    let inset = l.bounds(&format!("text-input:{row}")).left() - l.bounds(&format!("input:{row}")).left();
+    assert_eq!(inset, px(1.), "the border and nothing else");
+}
+
+fn rows(rig: &mut Rig, section: Section) -> Vec<super::spec::RowSpec> {
+    rig.rows(section)
+}
+
+/// Flaw 61: the list stands in four groups, each under its heading.
+#[core::prelude::v1::test]
+fn the_list_of_sections_is_in_groups() {
+    use super::Group;
+    let mut rig = rig(LARGE);
+    rig.open();
+    let l = rig.layout();
+    let mut bottom = l.bounds("settings-search").bottom();
+    for group in Group::ALL {
+        let heading = l.bounds(&format!("nav-heading:{}", group.label()));
+        assert!(heading.top() >= bottom, "{group:?}");
+        bottom = heading.bottom();
+        for section in Section::ALL.iter().filter(|s| s.group() == group) {
+            let row = l.bounds(&format!("nav:{}", section.slug()));
+            assert!(row.top() >= bottom, "{section:?} under {group:?}");
+            bottom = row.bottom();
+        }
+    }
+    // The arrow keys walk the list in the order it is drawn.
+    let groups: Vec<Group> = Section::ALL.iter().map(|s| s.group()).collect();
+    let mut seen = groups.clone();
+    seen.dedup();
+    assert_eq!(seen, Group::ALL);
+}
+
+/// The fades at the list's ends (flaw 61) do not cover the open section or the chosen search
+/// result: in a low window each stands clear of an edge the list goes on past.
+#[core::prelude::v1::test]
+fn the_open_section_and_the_chosen_result_stand_clear_of_the_fades() {
+    const FADE: f32 = 24.;
+    let mut rig = rig((1100., 480.));
+    rig.open();
+    let first = format!("nav-heading:{}", super::Group::ALL[0].label());
+    let last = format!("nav:{}", Section::ALL.last().unwrap().slug());
+    let mut faded = [0, 0];
+    // Down the list and back up it, as the arrow keys walk it.
+    for section in Section::ALL.iter().chain(Section::ALL.iter().rev()).copied() {
+        rig.show(section);
+        let l = rig.layout();
+        let list = l.bounds("settings-sections");
+        let row = l.bounds(&format!("nav:{}", section.slug()));
+        let above = l.bounds(&first).top() < list.top();
+        let below = l.bounds(&last).bottom() > list.bottom();
+        let clear = px(if above { FADE } else { 0. });
+        assert!(row.top() >= list.top() + clear, "{section:?}: {row:?} in {list:?}");
+        let clear = px(if below { FADE } else { 0. });
+        assert!(row.bottom() <= list.bottom() - clear, "{section:?}: {row:?} in {list:?}");
+        faded[0] += usize::from(above);
+        faded[1] += usize::from(below);
+    }
+    assert!(faded[0] > 0 && faded[1] > 0, "the list did not fit: {faded:?}");
+    rig.with(|v, w, cx| v.set_query("the", w, cx));
+    let hits = rig.with(|v, _, _| v.hits().len());
+    let mut below_seen = 0;
+    for n in 1..hits {
+        rig.with(|v, _, cx| v.move_hit(1, cx));
+        let l = rig.layout();
+        let list = l.bounds("settings-sections");
+        let row = l.bounds(&format!("hit:{n}"));
+        let below = l.bounds(&format!("hit:{}", hits - 1)).bottom() > list.bottom();
+        let clear = px(if below { FADE } else { 0. });
+        assert!(row.bottom() <= list.bottom() - clear, "result {n}: {row:?} in {list:?}");
+        below_seen += usize::from(below);
+    }
+    assert!(below_seen > 0, "{hits} results fit");
+}
+
+/// Flaws 56, 58 and 63: an explanation is a line under its heading, a tool is named once and in
+/// words, and the default endpoint offers no "Make default".
+#[core::prelude::v1::test]
+fn explanations_are_lines_and_nothing_is_said_twice() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Tools);
+    let l = rig.layout();
+    l.check()
+        .inside("about:tools.about", "group:toolsets")
+        .assert();
+    assert!(l.bounds("about:tools.about").bottom() <= l.bounds("card:toolsets").top());
+    for row in rows(&mut rig, Section::Tools) {
+        assert!(row.note.is_none(), "{}: the note is the group's", row.id);
+        assert!(!row.description.contains('_'), "{}: {}", row.id, row.description);
+        assert!(row.description_tip.is_some_and(|tip| tip.starts_with("Tools: ")), "{}", row.id);
+    }
+    rig.show(Section::Providers);
+    for row in rows(&mut rig, Section::Providers) {
+        let default = row.badges.iter().any(|(badge, _)| badge == "Default");
+        let Control::Buttons(buttons) = &row.control else {
+            continue;
+        };
+        assert_eq!(buttons.iter().any(|b| b.id == "default"), !default, "{}", row.id);
+        assert!(buttons.iter().all(|b| !b.disabled), "{}: none greyed", row.id);
+    }
+}
+
+/// Flaw 64: a question has its title, what is lost, and Cancel before the verb at the right.
+#[core::prelude::v1::test]
+fn a_dialog_has_cancel_then_the_verb_at_its_right() {
+    let mut rig = rig(MEDIUM);
+    rig.show(Section::Archived);
+    let id = rows(&mut rig, Section::Archived)
+        .into_iter()
+        .find(|r| r.id.starts_with("arch:"))
+        .expect("an archived thread")
+        .id;
+    rig.click(&format!("btn:{id}.delete"));
+    let l = rig.layout();
+    l.check()
+        .inside("confirm-title", "confirm")
+        .inside("confirm-detail", "confirm")
+        .same_row("confirm-cancel", "confirm-accept")
+        .assert();
+    let (cancel, accept) = (l.bounds("confirm-cancel"), l.bounds("confirm-accept"));
+    assert!(cancel.right() < accept.left(), "Cancel, then the verb");
+    // The verb ends where the card's padding does.
+    let edge = l.bounds("confirm").right() - accept.right();
+    assert!((edge - px(17.)).abs() < px(0.5), "at the right: {edge:?}");
+}
+
+/// Flaw 60: six figures in a grid with no hole at any width, and a failed read can be tried again.
+#[core::prelude::v1::test]
+fn usage_fills_its_grid_and_offers_to_try_again() {
+    for window in [SMALL, MEDIUM, LARGE] {
+        let mut rig = rig(window);
+        rig.show(Section::Usage);
+        let l = rig.layout();
+        let mut rows: Vec<(gpui_kit::Pixels, usize)> = Vec::new();
+        for at in 0..6 {
+            let top = l.bounds(&format!("stat:block:totals:figures:1:{at}")).top();
+            match rows.iter_mut().find(|(y, _)| *y == top) {
+                Some((_, n)) => *n += 1,
+                None => rows.push((top, 1)),
+            }
+        }
+        assert!(rows.iter().all(|(_, n)| *n == rows[0].1), "{window:?}: {rows:?}");
+        rig.with(|v, _, cx| v.show_usage(Some(Err("the database is locked".into())), cx));
+        rig.layout().check().inside("usage-retry", "load-failed").assert();
+        rig.click("usage-retry");
+        assert!(!rig.has("load-failed") && rig.has("table:models"), "{window:?}");
+    }
 }

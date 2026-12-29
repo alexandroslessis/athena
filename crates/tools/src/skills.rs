@@ -1197,10 +1197,9 @@ impl SkillStore {
             }
         }
         if !report.imported.is_empty() {
-            self.commit(&format!(
-                "Import {} skill(s) from Athena",
-                report.imported.len()
-            ));
+            let n = report.imported.len();
+            let s = if n == 1 { "" } else { "s" };
+            self.commit(&format!("Import {n} skill{s} from Athena"));
         }
         report
     }

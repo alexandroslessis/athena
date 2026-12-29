@@ -752,7 +752,7 @@ impl Sidebar {
     fn delete_question(id: &str, title: &str, scratch: bool) -> Confirm {
         Confirm {
             kind: ConfirmKind::DeleteThread(id.to_string()),
-            title: format!("Delete “{title}”?"),
+            title: format!("Delete \"{title}\"?"),
             detail: if scratch {
                 // `Runtime::delete_session` removes the thread's own folder (unless a branch of
                 // it still works there).
@@ -793,7 +793,7 @@ impl Sidebar {
                     id,
                     &project.name,
                     format!(
-                        "“{}” is running. Stop it, then remove the project.",
+                        "\"{}\" is running. Stop it, then remove the project.",
                         busy.display_title()
                     ),
                 ),
@@ -812,7 +812,7 @@ impl Sidebar {
         };
         Confirm {
             kind: ConfirmKind::RemoveProject(id.to_string()),
-            title: format!("Remove “{name}”?"),
+            title: format!("Remove \"{name}\"?"),
             detail: format!("{archived}Nothing on disk is touched."),
             accept: "Remove",
         }
@@ -821,7 +821,7 @@ impl Sidebar {
     fn stop_first(id: &str, name: &str, why: String) -> Confirm {
         Confirm {
             kind: ConfirmKind::StopFirst(id.to_string()),
-            title: format!("Remove “{name}”?"),
+            title: format!("Remove \"{name}\"?"),
             detail: why,
             accept: "OK",
         }

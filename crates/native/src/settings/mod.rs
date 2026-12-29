@@ -117,26 +117,49 @@ pub enum Section {
     Usage,
 }
 
+/// The list's groups (flaw 61), in the order they stand in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    App,
+    Models,
+    Agent,
+    Data,
+}
+
+impl Group {
+    pub const ALL: [Group; 4] = [Group::App, Group::Models, Group::Agent, Group::Data];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::App => "App",
+            Group::Models => "Models",
+            Group::Agent => "Agent",
+            Group::Data => "Data",
+        }
+    }
+}
+
 impl Section {
+    /// In the order the list shows them, group by group (the arrow keys follow it).
     pub const ALL: [Section; 18] = [
         Section::General,
         Section::Appearance,
+        Section::Keybindings,
+        Section::About,
         Section::Providers,
         Section::Models,
         Section::Budget,
+        Section::Usage,
         Section::Tools,
         Section::Sandbox,
-        Section::Keybindings,
-        Section::Archived,
-        Section::Maintenance,
-        Section::Data,
-        Section::About,
         Section::Memory,
         Section::Skills,
         Section::Agents,
         Section::Staging,
         Section::Learning,
-        Section::Usage,
+        Section::Archived,
+        Section::Data,
+        Section::Maintenance,
     ];
 
     pub fn label(self) -> &'static str {
@@ -231,23 +254,24 @@ impl Section {
         self.is_reference() || self == Section::Usage
     }
 
-    /// The nav group: 0 the settings, 1 the Athena screens.
-    pub fn group(self) -> usize {
-        usize::from(!matches!(
-            self,
-            Section::General
-                | Section::Appearance
-                | Section::Providers
-                | Section::Models
-                | Section::Budget
-                | Section::Tools
-                | Section::Sandbox
-                | Section::Keybindings
-                | Section::Archived
-                | Section::Maintenance
-                | Section::Data
-                | Section::About
-        ))
+    /// The group of the list it stands in.
+    pub fn group(self) -> Group {
+        match self {
+            Section::General | Section::Appearance | Section::Keybindings | Section::About => {
+                Group::App
+            }
+            Section::Providers | Section::Models | Section::Budget | Section::Usage => {
+                Group::Models
+            }
+            Section::Tools
+            | Section::Sandbox
+            | Section::Memory
+            | Section::Skills
+            | Section::Agents
+            | Section::Staging
+            | Section::Learning => Group::Agent,
+            Section::Archived | Section::Data | Section::Maintenance => Group::Data,
+        }
     }
 }
 
@@ -846,19 +870,33 @@ impl SettingsView {
             let mut hits = Vec::new();
             for section in Section::ALL.iter().copied() {
                 for group in self.groups(section, cx) {
+                    // An explanation is a line, not a row: it finds its group.
+                    if let Some(about) = group.about.as_ref().filter(|a| a.matches(&words)) {
+                        hits.push(Hit {
+                            section,
+                            row: about.id.clone(),
+                            title: match group.title.is_empty() {
+                                true => section.label().to_string(),
+                                false => group.title.clone(),
+                            },
+                        });
+                    }
                     for row in group.all_rows() {
                         if !row.title.is_empty() && row.matches(&words) {
                             hits.push(Hit {
                                 section,
                                 row: row.id.clone(),
-                                title: row.title.clone(),
+                                // A long memory entry is its own title: its first line names it.
+                                title: row.title.lines().next().unwrap_or_default().to_string(),
                             });
                         }
                     }
                 }
                 // A section's own name finds the section (its first row).
                 if section.label().to_lowercase().contains(&words.join(" ")) && hits.iter().all(|h| h.section != section) {
-                    if let Some(first) = self.groups(section, cx).first().and_then(|g| g.rows.first()) {
+                    // (A page may open with a line of text: the first row of the first group
+                    // that has rows.)
+                    if let Some(first) = self.groups(section, cx).iter().flat_map(|g| &g.rows).next() {
                         hits.push(Hit {
                             section,
                             row: first.id.clone(),
@@ -878,7 +916,7 @@ impl SettingsView {
             return;
         }
         self.hit = (self.hit as isize + by).rem_euclid(self.hits.len() as isize) as usize;
-        crate::design::scroll::reveal(&self.nav_scroll, self.hit, self.hits.len());
+        self.nav_reveal = true;
         cx.notify();
     }
 

@@ -22,7 +22,7 @@ const MONTHS: [&str; 12] =
     ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 fn plural(n: i64, unit: &str) -> String {
-    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+    format!("{} ago", athena_core::words::plural(n, unit, &format!("{unit}s")))
 }
 
 /// `then_ms` as seen at `now_ms`, in the time zone `offset`.

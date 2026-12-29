@@ -150,9 +150,16 @@ impl SettingsView {
             .child(if has_endpoint {
                 div().into_any_element()
             } else {
-                Button::new("welcome-skip", "Start without a model")
-                    .variant(Variant::GhostMuted)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::WelcomeDone)))
+                // Its text stands on the page's left edge, not its (unseen) box (flaw 68).
+                div()
+                    .ml(px(-button::Size::Default.inset(false)))
+                    .child(
+                        Button::new("welcome-skip", "Start without a model")
+                            .variant(Variant::GhostMuted)
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(SettingsEvent::WelcomeDone)
+                            })),
+                    )
                     .into_any_element()
             })
             .child(
@@ -160,6 +167,8 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .gap(px(12.))
+                    // On the page's right edge also where the row wraps.
+                    .ml_auto()
                     .when(!has_endpoint, |d| {
                         d.child(
                             div()

@@ -61,6 +61,7 @@ use gpui_kit::{
 };
 
 use athena_core::skills::SkillDocument;
+use athena_core::words::word;
 
 use super::folders::Place;
 use super::fs::{Content, FileRead, Refused, TextFile, human_size};
@@ -933,19 +934,32 @@ fn code_editor(
     window: &mut Window,
     cx: &mut Context<FileView>,
 ) -> Entity<EditorState> {
+    let shown = match shown_text(text) {
+        drawn if drawn.len() == text.len() => text.clone(),
+        drawn => SharedString::from(drawn.to_string()),
+    };
     cx.new(|cx| {
         EditorState::new(window, cx)
             .context_menu(false)
             .language(language.to_string())
             .line_number(true)
             .soft_wrap(false)
-            .default_value(text.clone())
+            .default_value(shown)
     })
+}
+
+/// The text the source view draws: without the newline a file ends with, which the editor would
+/// draw as one more, empty, numbered line (flaw 66).
+fn shown_text(text: &str) -> &str {
+    text.strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(text)
 }
 
 /// Selects line `line` (1-based) of `text` and scrolls it into view with a few rows above it.
 fn jump_to_line(editor: &Entity<EditorState>, text: &str, line: u32, cx: &mut Context<FileView>) {
-    let (start, end, row) = line_span(text, line);
+    // In what is drawn: a line past the last must not be the one after its newline.
+    let (start, end, row) = line_span(shown_text(text), line);
     // The editor's rows are 1.5 times the monospace size (`Editor`'s own rule).
     let row_height = cx.theme().mono_font_size * 1.5;
     let above = row.saturating_sub(JUMP_CONTEXT) as f32;
@@ -1100,10 +1114,11 @@ impl FileView {
         let mut meta = self.skill_meta();
         meta.push(human_size(shown.size));
         if let Some(lines) = shown.lines {
-            meta.push(match lines {
-                1 => "1 line".to_string(),
-                n => format!("{} lines", super::finder::group_digits(n)),
-            });
+            meta.push(format!(
+                "{} {}",
+                super::finder::group_digits(lines),
+                word(lines, "line", "lines")
+            ));
         }
         if let Some(picture) = self.picture() {
             meta.push(format!("{} x {}", picture.width, picture.height));
@@ -1129,7 +1144,7 @@ impl FileView {
                         .truncate()
                         .text_size(text::XXS2.size())
                         .text_color(palette.muted_foreground.hsla())
-                        .child(meta.join(" - ")),
+                        .child(meta.join(" · ")),
                 )
                 .when(has_switch, |d| {
                     d.child(
@@ -1386,13 +1401,17 @@ pub fn svg_without_references(svg: &str) -> String {
     out
 }
 
-/// A SKILL.md as it is rendered: its frontmatter as a block of its own, which markdown would
-/// otherwise make a heading of.
+/// A SKILL.md as it is rendered: its frontmatter as a small table (markdown would make a heading
+/// of it), or as a block of its own when it is more than names and values.
 fn skill_markdown(text: &str) -> String {
-    let (front, body) = crate::settings::athena::pages::split_frontmatter(text);
+    use crate::settings::athena::pages::{frontmatter_table, split_frontmatter};
+    let (front, body) = split_frontmatter(text);
     let Some(front) = front else {
         return body.to_string();
     };
+    if let Some(table) = frontmatter_table(front) {
+        return format!("{table}\n{body}");
+    }
     let mut fence = "```".to_string();
     while front.contains(&fence) {
         fence.push('`');
@@ -1502,6 +1521,12 @@ mod tests {
         assert_eq!(line_span(text, 99).2, 3);
         assert_eq!(line_span("", 5), (0, 0, 0));
         assert_eq!(line_span("a\nb", 0), (0, 1, 0), "line 0 is line 1");
+        // The view draws the file without its final newline: a jump past the end stays in it.
+        for (file, drawn) in [(text, "one\ntwo\r\nthree"), ("a\r\n", "a"), ("a\n\n", "a\n"), ("a", "a")] {
+            assert_eq!(shown_text(file), drawn);
+            let (start, end, _) = line_span(shown_text(file), 99);
+            assert!(start <= end && end <= drawn.len(), "{file:?}");
+        }
     }
 
     #[core::prelude::v1::test]

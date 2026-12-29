@@ -1058,7 +1058,7 @@ fn remove_says_how_many_threads_it_archives_and_they_go_with_the_project() {
         let before = rig.snapshot();
         rig.with(|s, _, cx| s.request_remove_project(id, cx));
         let question = rig.confirm().expect("a question");
-        assert_eq!(question.title, format!("Remove “{name}”?"));
+        assert_eq!(question.title, format!("Remove \"{name}\"?"));
         assert_eq!(question.detail, detail);
         assert_eq!(question.accept, "Remove");
         assert!(rig.ops().is_empty(), "nothing before the answer");
@@ -1110,7 +1110,7 @@ fn a_project_with_running_work_asks_to_stop_it_first() {
         let card = rig.confirm().expect("a card");
         assert_eq!(
             card.detail,
-            "“hi” is running. Stop it, then remove the project."
+            "\"hi\" is running. Stop it, then remove the project."
         );
         assert_eq!(card.accept, "OK");
         assert!(rig.layout().get("confirm-cancel").is_err(), "one button");
@@ -1120,7 +1120,7 @@ fn a_project_with_running_work_asks_to_stop_it_first() {
     }
     // Background work only the core knows of: the question turns into the card.
     let mut rig = rig();
-    let why = "“hi” has a background process running. Ask it to stop the process, then remove \
+    let why = "\"hi\" has a background process running. Ask it to stop the process, then remove \
                the project.";
     rig.backend.block_removal(Some(why));
     rig.with(|s, _, cx| s.request_remove_project("prj_athena", cx));
@@ -1151,10 +1151,10 @@ fn a_stop_first_card_never_turns_into_the_question() {
     rig.click("confirm-accept");
     assert!(rig.confirm().is_none() && rig.ops().is_empty());
     // Work the core names instead does change what it says.
-    rig.backend.block_removal(Some("“hi” has a subagent running."));
+    rig.backend.block_removal(Some("\"hi\" has a subagent running."));
     rig.with(|s, _, cx| s.request_remove_project("prj_athena", cx));
     let card = rig.confirm().expect("a card");
-    assert_eq!((card.accept, card.detail.as_str()), ("OK", "“hi” has a subagent running."));
+    assert_eq!((card.accept, card.detail.as_str()), ("OK", "\"hi\" has a subagent running."));
 }
 
 /// The core refuses after the question was answered: the project is as it was, and what was open
@@ -1170,7 +1170,7 @@ fn a_refused_removal_puts_the_project_back_as_it_was() {
             false => model.open("t4", cx),
         });
         let open = rig.selected();
-        rig.backend.fail_with(Some("“hi” has a subagent running."));
+        rig.backend.fail_with(Some("\"hi\" has a subagent running."));
         rig.with(|s, _, cx| s.request_remove_project("prj_athena", cx));
         rig.click("confirm-accept");
         assert_eq!(rig.ops().len(), 1);
@@ -1190,7 +1190,7 @@ fn an_automatic_projects_menu_removes_renames_and_colours_it() {
     rig.right_click(&header);
     rig.press_each("up enter");
     let question = rig.confirm().expect("Remove project…");
-    assert_eq!(question.title, "Remove “scratch-repo”?");
+    assert_eq!(question.title, "Remove \"scratch-repo\"?");
     // New thread, Copy path, Change icon…, Rename project.
     let mut rig = self::rig();
     rig.right_click(&header);
@@ -2728,4 +2728,25 @@ fn an_empty_group_says_whether_its_threads_are_pinned() {
     let note = |id: &str| layout.get(&format!("empty-{id}")).unwrap().text.clone();
     assert_eq!(note("prj_athena").as_deref(), Some("All threads are pinned"));
     assert_eq!(note("prj_docs").as_deref(), Some("No threads yet"));
+}
+
+/// Flaw 65: a missing name is said under the name field, and the field is marked.
+#[core::prelude::v1::test]
+fn a_missing_name_is_said_under_its_field_which_is_marked() {
+    let story = crate::gallery::all()
+        .into_iter()
+        .find(|s| s.name == "project-dialog")
+        .expect("the dialog's story");
+    let index = |name: &str| story.states.iter().position(|s| s.name == name).expect("a state");
+    let mut cx = crate::testing::headless_app();
+    let mut layout = |state: &str| {
+        let window =
+            crate::gallery::open_story(&mut cx, story, index(state), ThemeChoice::T3Light);
+        crate::testing::layout(&mut cx, window)
+    };
+    let (empty, refused) = (layout("new"), layout("empty-name"));
+    refused.check().inside("dialog-error", "name-section").assert();
+    assert!(refused.bounds("dialog-error").top() >= refused.bounds("name-field").bottom());
+    let edge = |l: &crate::testing::Layout| l.get("name-field").expect("the field").border;
+    assert_ne!(edge(&refused), edge(&empty), "its edge is red");
 }

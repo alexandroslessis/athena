@@ -39,7 +39,7 @@ const fn at_rest(name: &'static str) -> State {
     }
 }
 
-const STATES: [State; 14] = [
+const STATES: [State; 15] = [
     at_rest("general"),
     at_rest("general-end"),
     at_rest("providers"),
@@ -55,6 +55,8 @@ const STATES: [State; 14] = [
     // The default model's list open, with a favourite and a recent pick (CP12.9).
     at_rest("model-list"),
     at_rest("model-list-narrow"),
+    // Each tool said once, in words, under one line about all of them (CP12.11).
+    at_rest("tools"),
 ];
 
 pub const WIDTH: f32 = 900.;
@@ -99,6 +101,7 @@ fn make(name: &str, window: &mut Window, cx: &mut App) -> Entity<SettingsView> {
         "models" | "context" | "model-list" | "model-list-narrow" => Section::Models,
         "budget" => Section::Budget,
         "sandbox" => Section::Sandbox,
+        "tools" => Section::Tools,
         "archived" | "confirm" => Section::Archived,
         "maintenance" => Section::Maintenance,
         _ => Section::General,

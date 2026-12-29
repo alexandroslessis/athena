@@ -703,7 +703,8 @@ pub fn edit_seen(
     let error = result["error"]
         .as_str()
         .unwrap_or("The skill couldn't be saved.");
-    Err(SkillError::Invalid(error.to_string()))
+    // The security scan's words are the model's too: the user's editor says them plainly.
+    Err(SkillError::Invalid(crate::memory::in_words(error)))
 }
 
 fn write(store: &SkillStore, op: SkillOp) -> Result<Value, SkillError> {
@@ -714,10 +715,11 @@ fn write(store: &SkillStore, op: SkillOp) -> Result<Value, SkillError> {
     let error = result["error"]
         .as_str()
         .unwrap_or("The skill couldn't be saved.");
+    let error = crate::memory::in_words(error);
     if error.to_lowercase().contains("not found") {
-        Err(SkillError::NotFound(error.to_string()))
+        Err(SkillError::NotFound(error))
     } else {
-        Err(SkillError::Invalid(error.to_string()))
+        Err(SkillError::Invalid(error))
     }
 }
 

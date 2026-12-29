@@ -186,13 +186,16 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   offset *at the time of the call* (daylight saving), not at today's.
 - **`ScrollHandle::scroll_to_item` is how a list follows a keyboard selection** (the settings' section list scrolls at
   small heights): track the handle on the scrolling element and ask when the selection changes, not on every draw.
+  It stops at the edge, so **under an `edges` fade the row is washed out**: such a list uses `scroll::keep_clear`
+  (CP12.11), which needs a second frame (tests draw twice).
 - **Two kinds of waiting writes.** Tainted sessions stage into `staging/`; `memory.write_approval` /
   `skills.write_approval` (and a review's unattended memory removals) queue in the stores' own `pending/` folders. A
   screen that lists only `staging::list` hides the second kind: use `athena_core::staging::waiting`.
 - **A skill that is switched off is invisible to `SkillStore::find`** (`find_any` sees it). The user's archive
   uses `find_any`; the curator's does not.
 - **`thread::diff::parse_unified` drops everything before the first hunk**: a memory write's staged diff has no hunk.
-  Staging parses with `settings::athena::diff::parse`, which keeps every line.
+  Staging parses with `settings::athena::diff::parse`, which keeps every line of what is written or removed (git's
+  own `---`, `+++` and `@@` lines are said in words).
 - **A multi-line field is a `TextareaState`**, not an `InputState` (`settings::FieldState` holds either).
 
 - **A linked file is shown, never run.** The Files tab reads a file; it never opens it with the shell. Every

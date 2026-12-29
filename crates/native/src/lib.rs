@@ -42,6 +42,8 @@ pub mod theme;
 pub mod thread;
 pub mod titlebar;
 pub mod ui_state;
+#[cfg(test)]
+mod wording_tests;
 pub mod workspace;
 
 /// Sends `tracing` warnings and errors (a theme file skipped, fonts that failed to load) to

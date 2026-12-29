@@ -126,7 +126,9 @@ OpenAI-compatible endpoint (a local server such as Ollama, LM Studio or llama.cp
   change them all, as in Zed), and settings pages (each choice button as wide as its choice, CP11.9) for providers, models, budget, tools, sandbox,
   keybindings, memory, skills, agents, staging (one short line per item, the whole sources in its tooltip, CP11.1; grouped by skill, CP11.18), review results and usage (an
   endpoint is shown by its current name, a removed one by its last, two of one name by their hosts
-  too, CP11.7). The mouse wheel scrolls only the
+  too, CP11.7). The settings list stands in four groups (App, Models, Agent, Data), the page's title
+  stays while it scrolls, a waiting change is named in the user's words, a question before anything
+  is one shared dialog whose button is red only when it cannot be undone (CP12.11). The mouse wheel scrolls only the
   list or page under the pointer, never what lies behind a menu or a dialog (v0.5.2). **Open in** (the
   thread details card, `Ctrl+O`, "Open in editor" in the diff and file views) lists the editors found
   on the machine (Zed, the VS Code family, Cursor, Windsurf, Sublime Text, Notepad++, JetBrains IDEs,

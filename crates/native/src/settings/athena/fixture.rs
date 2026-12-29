@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use athena_core::memory::in_words;
 use athena_memory::threats::{Scope, first_threat_message};
 use athena_memory::{Target, Tier, TierEntry};
 
@@ -186,7 +187,7 @@ fn staged(
                 created: THEN_MS,
                 status: "pending",
                 error: None,
-                // "skill: patch release-checklist"
+                // The titles end with the skill's name.
                 skill: match kind {
                     "skill" => summary.rsplit(' ').next().unwrap_or_default().into(),
                     _ => String::new(),
@@ -213,7 +214,7 @@ fn release_patch(id: &str, line: u32, old: &str, new: &str) -> Staged {
         Queue::Staging,
         id,
         "skill",
-        "skill: patch release-checklist",
+        "Change to the skill release-checklist",
         &diff,
         Some("Port the config loader"),
     )
@@ -372,7 +373,7 @@ impl FixtureAthena {
                     Queue::Staging,
                     "0a1b2c3d4e5f",
                     "memory",
-                    "add, remove memory",
+                    "Two changes to memory",
                     "# MEMORY.md\n+ Releases are tagged from the main branch only.\n- The installer needs an elevated shell.\n",
                     Some("Port the config loader"),
                 ),
@@ -381,7 +382,7 @@ impl FixtureAthena {
                         Queue::Staging,
                         "1a1b2c3d4e5f",
                         "skill",
-                        "skill: create deploy-preview",
+                        "New skill deploy-preview",
                         SKILL_DIFF,
                         Some("Why does the build fail on the release branch after the merge?"),
                     ),
@@ -472,7 +473,7 @@ impl FixtureAthena {
                 return Err("An entry cannot be empty. Delete it instead.".into());
             }
             if let Some(threat) = first_threat_message(new, Scope::Strict) {
-                return Err(threat);
+                return Err(in_words(&threat));
             }
         }
         if at.tier == Tier::Core {
@@ -617,7 +618,7 @@ impl FixtureAthena {
                     return Err(format!("A skill named '{name}' already exists."));
                 }
                 if let Some(threat) = first_threat_message(content, Scope::All) {
-                    return Err(format!("Security scan blocked this skill (SKILL.md): {threat}"));
+                    return Err(in_words(&format!("Security scan blocked this skill (SKILL.md): {threat}")));
                 }
                 self.skills.skills.push(skill(
                     name,
@@ -639,7 +640,7 @@ impl FixtureAthena {
                     return Err("SKILL.md changed since you opened it, so nothing was written. Copy your text, cancel and edit again.".into());
                 }
                 if let Some(threat) = first_threat_message(content, Scope::All) {
-                    return Err(format!("Security scan blocked this skill (SKILL.md): {threat}"));
+                    return Err(in_words(&format!("Security scan blocked this skill (SKILL.md): {threat}")));
                 }
                 self.contents.insert(name.clone(), content.clone());
                 return Ok(Done::say("Saved."));

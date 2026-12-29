@@ -112,7 +112,8 @@ athena.exe
   corners concentric with the menu's; GPUI Kit's menu is copied in `kit_menu/` so its rows follow
   it), the mouse wheel's rules (`scroll.rs`: an overlay occludes, a
   scroll area inside another uses `scroll_area`) and the drag handle between two parts
-  (`resize.rs`), and the "Details" toggle (`details.rs`) that the approval panel and the note
+  (`resize.rs`), the one question asked before something is done (`confirm.rs`), a text field's
+  box (`field.rs`), and the "Details" toggle (`details.rs`) that the approval panel and the note
   about untrusted content put the rest behind. Views use these components with the token scale,
   so most misalignment cannot happen.
 
@@ -154,6 +155,7 @@ header (`//! t3code: \`apps/web/src/components/Sidebar.tsx\` (...)`). Paths belo
 | Command palette | `components/CommandPalette.tsx` | `palette.rs` |
 | Settings, usage | `components/AppRouteModal.tsx`, `routes/_chat.settings.tsx`, `components/settings/SettingsSidebarNav.tsx`, `components/settings/settingsLayout.tsx`, `components/usage/` | `settings/` (`mod.rs`, `pages.rs`, `spec.rs`, `render.rs`; `settings/usage/`; About's update row: `updates.rs`, its state in `model/update.rs`; Import threads: `import.rs`, its run in `model/import.rs`) |
 | Empty and first-run states | `components/NoProjectsHero.tsx`, `components/NoActiveThreadState.tsx`, `components/onboarding/` | `onboarding.rs`, `sidebar/empty.rs` |
+| The question before something is done, a text field's box | `components/ui/alert-dialog.tsx`, `components/ui/input.tsx` | `design/confirm.rs` (CP12.11: settings, sidebar, the Diff and Files bars, the branch list, Retry and Send anyway), `design/field.rs` (settings' fields and the project dialog's name) |
 | Tokens | `index.css`, `components/ui/button.tsx` | `design/tokens.rs` |
 
 **What Athena keeps from t3code:** the frame, sidebar, thread view, composer, right panel tabs,

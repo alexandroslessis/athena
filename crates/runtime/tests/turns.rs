@@ -9116,7 +9116,7 @@ async fn the_curator_asks_once_per_cluster_and_stages_each_proposal_with_a_diff(
     assert_requests(&h, Purpose::Curator, 2..=2);
     assert_requests(&h, Purpose::Main, 0..=0);
     assert!(
-        outcome.summary.contains("2 job(s) asked (2 request(s)): 2 proposal(s) staged"),
+        outcome.summary.contains("2 jobs asked (2 requests): 2 proposals staged"),
         "{}",
         outcome.summary
     );
@@ -9159,7 +9159,7 @@ async fn the_cap_on_jobs_a_run_is_respected_and_the_rest_wait_for_the_next_run()
     assert_requests(&h, Purpose::Curator, 1..=1);
     assert_eq!(h.runtime.staging().list().len(), 1);
     let report = std::fs::read_to_string(outcome.report.unwrap()).unwrap();
-    assert!(report.contains("1 job(s) a run is the limit"), "{report}");
+    assert!(report.contains("1 job a run is the limit"), "{report}");
 }
 
 #[tokio::test]
@@ -9191,7 +9191,7 @@ async fn an_unreadable_reply_gets_one_repair_request_and_then_the_job_is_given_u
     // One request and exactly one repair, then nothing more.
     assert_requests(&h, Purpose::Curator, 2..=2);
     assert!(
-        outcome.summary.contains("1 job(s) asked (2 request(s))")
+        outcome.summary.contains("1 job asked (2 requests)")
             && outcome.summary.contains("1 refused"),
         "{}",
         outcome.summary
@@ -9305,7 +9305,7 @@ async fn auto_apply_merges_through_the_validated_path_and_nothing_waits() {
     h.runtime.set_curator_auto_apply(true);
     deploy_pair(&h.runtime.skills());
     let outcome = run_curator_now(&h).await;
-    assert!(outcome.summary.contains("1 proposal(s) staged, 0 applied"), "{}", outcome.summary);
+    assert!(outcome.summary.contains("1 proposal staged, 0 applied"), "{}", outcome.summary);
     assert!(h.runtime.skills().find("ship-service").is_some());
     // Skills the curator manages (the review created them, or the user handed them over).
     let h = curator_harness(vec![deploy_merge()], per_cluster_budget(1)).await;
@@ -9394,7 +9394,7 @@ async fn a_low_performer_is_repaired_with_the_evidence_of_what_went_wrong() {
     assert_eq!(items[0].summary(), "skill: edit backup-database");
     assert!(items[0].diff.contains("+7. Always pass --strict."), "{}", items[0].diff);
     assert_eq!(skill_text(&h, "backup-database"), before);
-    assert!(outcome.summary.contains("1 proposal(s) staged"), "{}", outcome.summary);
+    assert!(outcome.summary.contains("1 proposal staged"), "{}", outcome.summary);
 }
 
 #[tokio::test]
@@ -9884,7 +9884,7 @@ async fn the_curator_stages_stale_core_entries_for_demotion_with_zero_requests()
     drop(conn);
     // The curator without a model for consolidation: the memory pass is deterministic.
     let outcome = h.runtime.run_curator(None).await.unwrap();
-    assert!(outcome.summary.contains("memory: 1 demotion(s) proposed"), "{}", outcome.summary);
+    assert!(outcome.summary.contains("memory: 1 demotion proposed"), "{}", outcome.summary);
     assert_eq!(total_requests(&h), 0, "no model request");
     let staged = h.runtime.staging().list();
     assert_eq!(staged.len(), 1, "{staged:?}");

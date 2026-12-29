@@ -823,7 +823,7 @@ async fn a_background_subagents_question_outlives_the_turn_and_its_result_wakes_
     };
     assert_eq!(
         why,
-        "Nothing was changed: the subagent “look”, which was started after this message, still \
+        "Nothing was changed: the subagent \"look\", which was started after this message, still \
          works in the background. Stop it first, or wait for it."
     );
     // It may be writing in the thread's folder.
@@ -834,7 +834,7 @@ async fn a_background_subagents_question_outlives_the_turn_and_its_result_wakes_
         let why = refused.unwrap_err();
         assert_eq!(
             why,
-            "The subagent “look” still works in the background: stop it or wait, then switch."
+            "The subagent \"look\" still works in the background: stop it or wait, then switch."
         );
     }
 

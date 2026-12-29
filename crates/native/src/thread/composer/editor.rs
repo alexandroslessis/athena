@@ -13,6 +13,7 @@
 //! t3code: none. The behaviour is Zed's (its agent panel's editor of a sent message); no code of it
 //! is here. The bubble's padding and corners are the message's (`thread/view.rs`).
 
+use athena_core::words::plural;
 use athena_core::{EditEffects, WhyStays};
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Focusable as _, InteractiveElement as _, IntoElement as _,
@@ -24,7 +25,7 @@ use gpui_kit::{
 use super::model::some_names;
 use super::view::ComposerView;
 use crate::design::{
-    Button,
+    Button, Confirm,
     button::{self, Variant},
     tokens::{Palette, radius, text},
 };
@@ -120,10 +121,8 @@ pub fn question_lines(effects: &EditEffects) -> Vec<String> {
             some_names(&effects.processes)
         ));
     }
-    match effects.memory {
-        0 => {}
-        1 => undone.push("1 change to memory".to_string()),
-        n => undone.push(format!("{n} changes to memory")),
+    if effects.memory > 0 {
+        undone.push(plural(effects.memory, "change to memory", "changes to memory"));
     }
     if !effects.skills.is_empty() {
         undone.push(format!("skills: {}", some_names(&effects.skills)));
@@ -131,10 +130,9 @@ pub fn question_lines(effects: &EditEffects) -> Vec<String> {
     if !effects.mcp.is_empty() {
         undone.push(format!("MCP tools: {}", some_names(&effects.mcp)));
     }
-    match effects.subagents {
-        0 => {}
-        1 => undone.push("what 1 subagent did".to_string()),
-        n => undone.push(format!("what {n} subagents did")),
+    if effects.subagents > 0 {
+        let did = plural(effects.subagents, "subagent", "subagents");
+        undone.push(format!("what {did} did"));
     }
     if !undone.is_empty() {
         lines.push("Not undone:".to_string());
@@ -401,12 +399,27 @@ impl ComposerView {
     /// The question before a send that leaves something as it is.
     fn question_box(&self, palette: &Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let lines = question_lines(self.model.read(cx).question()?);
+        let (keep, send) = (cx.entity(), cx.entity());
+        let question = Confirm::new("message-edit-ask", "Send anyway?", "Send anyway")
+            .lines(lines)
+            .detail_id("message-edit-ask-text")
+            .cancel_id("message-edit-keep")
+            .cancel_label("Keep editing")
+            .accept_id("message-edit-anyway")
+            // The later messages and the reply are replaced for good.
+            .destructive(true)
+            .on_cancel(move |window, cx| {
+                keep.update(cx, |this, cx| {
+                    this.model.update(cx, |m, cx| m.drop_question(cx));
+                    this.focus_input(window, cx);
+                })
+            })
+            .on_accept(move |window, cx| {
+                send.update(cx, |this, cx| this.send_anyway(window, cx))
+            });
         Some(
             div()
                 .id("message-edit-ask")
-                .flex()
-                .flex_col()
-                .gap(px(8.))
                 .mt(px(12.))
                 .px(px(12.))
                 .py(px(8.))
@@ -414,41 +427,7 @@ impl ComposerView {
                 .border_1()
                 .border_color(palette.border.hsla())
                 .bg(palette.popover.hsla())
-                .text_size(text::XS.size())
-                .line_height(text::XS.line_height())
-                .text_color(palette.muted_foreground.hsla())
-                .child(
-                    div()
-                        .id("message-edit-ask-text")
-                        .flex()
-                        .flex_col()
-                        .min_w_0()
-                        .children(lines.into_iter().map(|line| div().min_w_0().child(line)))
-                        .probe(),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .gap(px(8.))
-                        .child(
-                            Button::new("message-edit-anyway", "Send anyway")
-                                .variant(Variant::DestructiveOutline)
-                                .size(button::Size::Xs)
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.send_anyway(window, cx)),
-                                ),
-                        )
-                        .child(
-                            Button::new("message-edit-keep", "Keep editing")
-                                .variant(Variant::Outline)
-                                .size(button::Size::Xs)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.model.update(cx, |m, cx| m.drop_question(cx));
-                                    this.focus_input(window, cx);
-                                })),
-                        ),
-                )
+                .child(question)
                 .probe()
                 .into_any_element(),
         )

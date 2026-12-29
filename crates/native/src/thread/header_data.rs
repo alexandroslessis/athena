@@ -10,6 +10,7 @@
 //! the change counts). Reference: `app-thread-dark.png` (the breadcrumb), `app-thread-options.png`
 //! (the actions menu), `sidebar-thread-details.png` (branch and "Changes +N -M").
 
+use athena_core::words::{plural, word};
 use athena_core::export::Format;
 use athena_core::git::RepoStatus;
 use athena_core::git_review::{ChangeStats, STATS_UNTRACKED_MAX};
@@ -73,7 +74,7 @@ pub struct Uncounted {
 impl Uncounted {
     /// `Not counted: 1 file too large to read`; `None` when every file was counted.
     pub fn note(self) -> Option<String> {
-        let files = |n: usize| format!("{} {}", thousands(n as u64), if n == 1 { "file" } else { "files" });
+        let files = |n: usize| format!("{} {}", thousands(n as u64), word(n, "file", "files"));
         let mut parts = Vec::new();
         if self.too_large > 0 {
             parts.push(format!("{} too large to read", files(self.too_large)));
@@ -204,9 +205,9 @@ impl GitSummary {
                 }
             }
             out.push_str(&format!(
-                " · {} changed file{} ({})",
+                " · {} changed {} ({})",
                 self.changed,
-                if self.changed == 1 { "" } else { "s" },
+                word(self.changed, "file", "files"),
                 parts.join(", ")
             ));
         }
@@ -240,8 +241,7 @@ impl PushState {
     /// What the row says beside "Push" (`2 commits`, `up to date`, ...).
     pub fn note(&self) -> String {
         match self {
-            Self::Ready { commits: 1, .. } => "1 commit".to_string(),
-            Self::Ready { commits, .. } => format!("{commits} commits"),
+            Self::Ready { commits, .. } => plural(*commits, "commit", "commits"),
             Self::UpToDate => "up to date".to_string(),
             Self::NoUpstream => "no upstream".to_string(),
             Self::NoBranch => "no branch".to_string(),
@@ -255,7 +255,7 @@ impl PushState {
             // (never forced, no tags).
             Self::Ready { commits, upstream } => format!(
                 "Push {} to {upstream} (click twice)",
-                if *commits == 1 { "1 commit".to_string() } else { format!("{commits} commits") }
+                plural(*commits, "commit", "commits")
             ),
             Self::UpToDate => "Nothing to push".to_string(),
             Self::NoUpstream => "No upstream (push -u once in a terminal)".to_string(),

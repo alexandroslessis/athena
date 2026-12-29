@@ -94,6 +94,7 @@
 //! with its shortcut). References: `thread-details-card-dark.jpg`,
 //! `app-thread-details_open-maximized-dark.jpg`, `details-*`. Gallery story: `thread-details`.
 
+use athena_core::words::plural;
 use crate::design::tokens::TextWeight as _;
 use crate::design::kit_menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::{
@@ -890,7 +891,7 @@ pub fn context_tooltip(used: usize, max: usize) -> String {
 
 /// The requests row's words: "100 requests", "1 request".
 pub fn requests_label(requests: u64) -> String {
-    format!("{requests} {}", if requests == 1 { "request" } else { "requests" })
+    plural(requests, "request", "requests")
 }
 
 /// What the requests row counts, in a few words: the thread's model requests so far, the

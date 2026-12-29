@@ -293,8 +293,8 @@ impl Core {
             .sweep(&candidates, days, chrono::Utc::now().timestamp_millis());
         if !swept.is_empty() {
             tracing::info!(
-                "auto-archive: archived {} session(s) idle for {days} days or more",
-                swept.len()
+                "auto-archive: archived {} idle for {days} days or more",
+                crate::words::plural(swept.len(), "session", "sessions")
             );
         }
         swept

@@ -192,7 +192,7 @@ fn partial_and_unknown_costs_say_so_in_every_table() {
     assert_eq!(stat("Total tokens"), Some("4,400"));
     assert_eq!(stat("Cached input"), Some("1,000"));
     assert_eq!(stat("Uncached input"), Some("3,000"), "input includes what was cached");
-    assert_eq!(stat("Rate limited (429)"), None);
+    assert_eq!(stat("Rate limited (429)"), Some("0"));
 }
 
 #[test]

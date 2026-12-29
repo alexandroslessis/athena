@@ -19,7 +19,8 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::component::FocusTrapElement as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight,
+    AnyElement, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, Focusable as _,
+    FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render, Stateful,
     Styled as _, Subscription, Window, assets::IconName, component::Icon, component::Sizable as _,
     component::Size as KitSize,
@@ -34,7 +35,8 @@ use crate::design::Appearance;
 use crate::design::{
     Button,
     button::{self, Variant, icon_button},
-    tokens::{radius, text},
+    field::field_box,
+    tokens::{Palette, radius, text},
 };
 use crate::dev::ProbeExt as _;
 use crate::theme::DesignTheme as _;
@@ -44,6 +46,14 @@ use crate::theme::DesignTheme as _;
 pub enum DialogTarget {
     New,
     Edit(String),
+}
+
+/// The field or section a mistake is about: it is said under it (flaw 65).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum At {
+    Name,
+    Icon,
+    Folders,
 }
 
 /// What the dialog asks of the sidebar.
@@ -82,7 +92,7 @@ pub struct ProjectDialog {
     preview: Option<std::sync::Arc<gpui_kit::Image>>,
     /// A picture being checked in the background (its file name), for the "Checking…" state.
     checking: Option<PathBuf>,
-    error: Option<String>,
+    error: Option<(At, String)>,
     pub(super) trap: FocusHandle,
     _name: Subscription,
 }
@@ -209,7 +219,23 @@ impl ProjectDialog {
     }
 
     pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+        self.error.as_ref().map(|(_, why)| why.as_str())
+    }
+
+    /// What is wrong at `at`, under it.
+    fn error_line(&self, at: At, palette: &Palette) -> Option<AnyElement> {
+        let (_, why) = self.error.as_ref().filter(|(place, _)| *place == at)?;
+        Some(
+            div()
+                .id("dialog-error")
+                .named(gpui_kit::Role::Alert, why.clone())
+                .text_size(text::XS.size())
+                .line_height(text::XS.line_height())
+                .text_color(palette.error_foreground.hsla())
+                .child(why.clone())
+                .probe()
+                .into_any_element(),
+        )
     }
 
     /// Sets the name (tests and stories).
@@ -237,8 +263,10 @@ impl ProjectDialog {
         if !folder.trim().is_empty()
             && !athena_core::project_data::is_local_path(Path::new(folder.trim()))
         {
-            self.error =
-                Some("Pick a folder on this computer: network folders can't be added.".into());
+            self.error = Some((
+                At::Folders,
+                "Pick a folder on this computer: network folders can't be added.".into(),
+            ));
             cx.notify();
             return;
         }
@@ -322,7 +350,7 @@ impl ProjectDialog {
     /// background and the preview shows the small copy; a refused one is said and not kept.
     pub fn set_picture(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if let Some(why) = picture_problem(&path) {
-            self.error = Some(why);
+            self.error = Some((At::Icon, why));
             cx.notify();
             return;
         }
@@ -349,7 +377,7 @@ impl ProjectDialog {
                         )));
                         this.draft = IconDraft::Picture(path);
                     }
-                    Err(why) => this.error = Some(why),
+                    Err(why) => this.error = Some((At::Icon, why)),
                 }
                 cx.notify();
             });
@@ -416,7 +444,9 @@ impl ProjectDialog {
         match self.op(cx) {
             Ok(op) => cx.emit(DialogEvent::Done(Some(op))),
             Err(why) => {
-                self.error = Some(why);
+                // Without a name it is the name; else the picture still being checked.
+                let named = !self.name.read(cx).value().trim().is_empty();
+                self.error = Some((if named { At::Icon } else { At::Name }, why));
                 cx.notify();
             }
         }
@@ -554,6 +584,7 @@ impl ProjectDialog {
                     }),
             )
             .child(grid)
+            .children(self.error_line(At::Icon, &palette))
             .probe()
             .into_any_element()
     }
@@ -681,14 +712,23 @@ impl ProjectDialog {
                         .on_click(cx.listener(|this, _, _, cx| this.add_folder_dialog(cx))),
                 ),
             )
+            .children(self.error_line(At::Folders, &palette))
             .probe()
             .into_any_element()
     }
 }
 
 impl Render for ProjectDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = cx.design_theme().palette;
+        // The name field's edge: red with a mistake to say, the ring while typed in.
+        let border = if matches!(self.error, Some((At::Name, _))) {
+            palette.error.hsla()
+        } else if self.name.read(cx).focus_handle(cx).is_focused(window) {
+            palette.ring.hsla()
+        } else {
+            palette.input.hsla()
+        };
         let editing = matches!(self.target, DialogTarget::Edit(_));
         let title = if editing { "Edit project" } else { "New project" };
         let icon = self.icon_section(cx);
@@ -731,25 +771,21 @@ impl Render for ProjectDialog {
                     .gap(px(6.))
                     .child(Self::label("name-label", "Name"))
                     .child(
-                        div()
-                            .field_menu(&self.name)
-                            .child(Input::new(&self.name).aria_label("Project name")),
+                        field_box("name-field", border, &palette)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .field_menu(&self.name)
+                                    .child(Input::new(&self.name).aria_label("Project name").appearance(false)),
+                            )
+                            .probe(),
                     )
+                    .children(self.error_line(At::Name, &palette))
                     .probe(),
             )
             .child(icon)
             .child(folders)
-            .when_some(self.error.clone(), |d, error| {
-                d.child(
-                    div()
-                        .id("dialog-error")
-                        .named(gpui_kit::Role::Alert, error.clone())
-                        .text_size(text::XS.size())
-                        .text_color(palette.error_foreground.hsla())
-                        .child(error)
-                        .probe(),
-                )
-            })
             .child(
                 div()
                     .id("dialog-buttons")
@@ -759,7 +795,8 @@ impl Render for ProjectDialog {
                     .when(editing, |d| {
                         d.child(
                             Button::new("remove-project", "Remove project…")
-                                .variant(Variant::DestructiveOutline)
+                                // The question it asks says what is lost.
+                                .variant(Variant::GhostMuted)
                                 .size(button::Size::Sm)
                                 .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
                         )

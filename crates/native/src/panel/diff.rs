@@ -48,6 +48,7 @@
 //! user's choice: one file at a time, as the Files tab shows them), review comments on lines, the
 //! pierre file-tree icons, the "hide test files" switch.
 
+use athena_core::words::{plural, word};
 use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
@@ -1315,10 +1316,7 @@ impl DiffPanel {
                 div()
                     .text_size(text::XS.size())
                     .text_color(palette.foreground.hsla())
-                    .child(match files {
-                        1 => "1 file".to_string(),
-                        n => format!("{n} files"),
-                    }),
+                    .child(plural(files, "file", "files")),
             )
             .child(counts(
                 "diff-total".into(),
@@ -1405,9 +1403,9 @@ impl DiffPanel {
             if shown.skipped > 0 {
                 lines.push((
                     format!(
-                        "{} more new file{} not listed (too many to show)",
+                        "{} more new {} not listed (too many to show)",
                         shown.skipped,
-                        if shown.skipped == 1 { " is" } else { "s are" }
+                        word(shown.skipped, "file is", "files are")
                     ),
                     false,
                 ));
@@ -1452,48 +1450,24 @@ impl DiffPanel {
             // No other scope reverts (`Revert::None` asks nothing).
             Revert::None => return None,
         };
+        let (cancel, accept) = (cx.entity(), cx.entity());
+        let question = crate::design::Confirm::new("diff-confirm", question, label)
+            .line(detail)
+            .accept_id("diff-confirm-ok")
+            .destructive(true)
+            // The user confirms the hunks they see: not before they are in.
+            .disabled(self.is_loading())
+            .on_cancel(move |_, cx| cancel.update(cx, |this, cx| this.cancel_revert(cx)))
+            .on_accept(move |_, cx| accept.update(cx, |this, cx| this.confirm_revert(cx)));
         Some(
             div()
                 .id("diff-confirm")
-                .flex()
-                .flex_col()
-                .gap(px(6.))
                 .flex_shrink_0()
                 .p(px(10.))
                 .border_t_1()
                 .border_color(palette.border.hsla())
                 .bg(palette.warning_surface.hsla())
-                .text_size(text::XS.size())
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.foreground.hsla())
-                        .child(question),
-                )
-                .child(
-                    div()
-                        .text_color(palette.muted_foreground.hsla())
-                        .child(detail),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(6.))
-                        .child(
-                            Button::new("diff-confirm-cancel", "Cancel")
-                                .variant(Variant::Outline)
-                                .size(Size::Xs)
-                                .on_click(cx.listener(|this, _, _, cx| this.cancel_revert(cx))),
-                        )
-                        .child(
-                            Button::new("diff-confirm-ok", label)
-                                .variant(Variant::Destructive)
-                                .size(Size::Xs)
-                                // The user confirms the hunks they see: not before they are in.
-                                .disabled(self.is_loading())
-                                .on_click(cx.listener(|this, _, _, cx| this.confirm_revert(cx))),
-                        ),
-                )
+                .child(question)
                 .probe()
                 .into_any_element(),
         )

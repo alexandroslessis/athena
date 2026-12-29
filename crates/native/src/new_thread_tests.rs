@@ -338,8 +338,22 @@ fn send_waits_while_the_folder_is_checked_out() {
         composer.update(cx, |c, cx| c.send("go", false, cx));
         assert!(!composer.read(cx).sending(), "nothing left while held");
     });
+    // Left for a thread and back before git has answered: the new box holds Send too.
+    let model = rig.model.clone();
+    rig.cx
+        .update(|cx| model.update(cx, |m, cx| m.open("t1", cx)));
+    draw(&mut rig.cx, rig.window);
+    rig.cx
+        .update(|cx| model.update(cx, |m, cx| m.new_thread("prj_structure", cx)));
+    draw(&mut rig.cx, rig.window);
+    let back = rig
+        .cx
+        .update(|cx| model.read(cx).composer().cloned())
+        .expect("the message box");
+    assert!(rig.cx.update(|cx| back.read(cx).held()), "held again");
     rig.settle();
-    assert!(!rig.cx.update(|cx| composer.read(cx).held()));
+    assert!(!rig.cx.update(|cx| back.read(cx).held()));
+    assert!(!rig.cx.update(|cx| composer.read(cx).held()) || composer != back);
 }
 
 #[core::prelude::v1::test]

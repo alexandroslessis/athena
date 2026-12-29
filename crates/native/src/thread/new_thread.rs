@@ -158,6 +158,11 @@ impl NewThreadRow {
         &self.project
     }
 
+    /// A checkout runs.
+    pub fn switching(&self) -> bool {
+        self.switching.is_some()
+    }
+
     /// The folder and git state, as last read.
     pub fn place(&self) -> Option<&DraftPlace> {
         self.place.as_ref()
@@ -285,7 +290,6 @@ impl NewThreadRow {
                 // A read started before the checkout ended says what was, not what is.
                 this.reads += 1;
                 this.place = Some(place);
-                cx.emit(NewThreadEvent::CheckingOut(false));
                 if let Err(why) = made {
                     let title = if created {
                         "Could not create the branch"
@@ -296,6 +300,8 @@ impl NewThreadRow {
                         ToastSpec::new(toast::Kind::Error, title).description(refusal(&why)),
                     ));
                 }
+                // Last: a row left for another screen is dropped on it.
+                cx.emit(NewThreadEvent::CheckingOut(false));
                 cx.notify();
             });
         })

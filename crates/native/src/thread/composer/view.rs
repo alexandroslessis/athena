@@ -54,6 +54,7 @@
 //! meter is not here: it moved to the
 //! thread details card, as in t3code (CP8.2, [`crate::thread::details`]).
 
+use athena_core::words::plural;
 use crate::design::tokens::TextWeight as _;
 use crate::design::menu;
 use crate::menu::FieldMenu as _;
@@ -1838,10 +1839,7 @@ impl ComposerView {
         let total = copying.total.max(1);
         let done = copying.watch.0.done().min(total);
         let percent = done.saturating_mul(100) / total;
-        let files = match copying.files {
-            1 => "1 file".to_string(),
-            n => format!("{n} files"),
-        };
+        let files = plural(copying.files, "file", "files");
         let stopping = copying.watch.0.is_cancelled();
         let says: SharedString = if stopping {
             "Stopping the copy\u{2026}".into()

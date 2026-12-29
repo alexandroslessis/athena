@@ -37,6 +37,7 @@
 use std::sync::Arc;
 
 use athena_core::delegation::{ProcessSnapshot, ProcessState};
+use athena_core::words::plural;
 use serde_json::Value;
 
 use super::retry::RequestRetry;
@@ -598,9 +599,17 @@ pub fn first_line(text: &str) -> String {
     line.chars().take(300).collect()
 }
 
-/// `Read 3 files`, `1 file`.
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
+/// The memory tool's "Applied 2 operation(s)." is written for the model; the card says it in the
+/// user's words. Any other message is left as it is.
+fn in_users_words(message: &str) -> String {
+    let applied = message
+        .strip_prefix("Applied ")
+        .and_then(|rest| rest.split_once(" operation(s)."))
+        .and_then(|(n, rest)| Some((n.parse::<usize>().ok()?, rest)));
+    match applied {
+        Some((n, rest)) => format!("Applied {}.{rest}", plural(n, "change", "changes")),
+        None => message.to_string(),
+    }
 }
 
 /// The host of a URL (`https://example.com/a?b` is `example.com`), or the text as it is.
@@ -1191,8 +1200,8 @@ impl ToolCard {
                 let message = json
                     .as_ref()
                     .and_then(|v| str_of(v, "message").or_else(|| str_of(v, "error")))
-                    .unwrap_or(result)
-                    .to_string();
+                    .unwrap_or(result);
+                let message = in_users_words(message);
                 // A staged write is reviewed on the Staging page, not where it would land.
                 let staged = json
                     .as_ref()

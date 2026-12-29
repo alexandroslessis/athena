@@ -30,6 +30,7 @@
 //! border-b pl-2 pr-1.5 gap-1.5`, the arrow back, the icon, the title in `text-xs` medium, the state
 //! and time, Stop). References: `subagents-*.png`. Gallery stories: `panel-subagents-*`.
 
+use athena_core::words::plural;
 use crate::design::tokens::TextWeight as _;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -685,10 +686,7 @@ fn counts(looks: &[Look]) -> String {
         .filter(|(n, _)| *n > 0)
         .map(|(n, word)| format!("{n} {word}"))
         .collect();
-    parts.push(match looks.len() {
-        1 => "1 subagent".to_string(),
-        n => format!("{n} subagents"),
-    });
+    parts.push(plural(looks.len(), "subagent", "subagents"));
     parts.join(" \u{b7} ")
 }
 

@@ -23,7 +23,8 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 10 | The backlog from real use (after v0.5.3) | done 2026-12-16 (CP10.1 to CP10.12 built and reviewed; CP10.1 to CP10.7 released as v0.5.4, CP10.8 to CP10.12 as v0.5.5) |
 | 11 | The second backlog (after v0.5.5) | done 2026-12-24 (CP11.1 to CP11.26 built and reviewed; v0.5.12 released 2026-12-24): window 1 done 2026-12-16 (CP11.1 to CP11.5, released as v0.5.6 on 2026-12-17); window 2 done 2026-12-22 (CP11.6 to CP11.10, released as v0.5.8 on 2026-12-22); window 3 done 2026-12-23 (CP11.11 to CP11.16, released as v0.5.9 on 2026-12-23); window 4 done 2026-12-23 (CP11.17 to CP11.20, released as v0.5.10 on 2026-12-23); window 5 done 2026-12-24 (CP11.21 to CP11.23, released as v0.5.11 on 2026-12-24); window 6 done 2026-12-24 (CP11.24 to CP11.26, released as v0.5.12 on 2026-12-24); replanned 2026-12-22 with the user's new list; every question decided |
 | 12 | Subagents in the right panel, and a polished interface (after v0.5.12) | planned 2026-12-24; five release windows, v0.5.13 to v0.5.15, then v0.5.17 and v0.5.18 (v0.5.16, released on 2026-12-26, is six fixes the user asked for): window 1 done 2026-12-25 (CP12.6, CP12.1 and CP12.2 built and reviewed; released as v0.5.13 on 2026-12-25); window 2 done 2026-12-25 (CP12.3, CP12.4 and CP12.5 built and reviewed; released as v0.5.14 on 2026-12-25); window 3 done 2026-12-26 (CP12.7, CP12.8 and CP12.9 built and reviewed; released as v0.5.15 on 2026-12-26); window 4 done 2026-12-29 (CP12.10 and CP12.11 built and reviewed; v0.5.17, not released yet) |
-| 13 | Visuals, context and control (v0.6.0) | planned 2026-12-30; 16 checkpoints in four windows, one release at the end; starts when Phase 12 is merged |
+| 13 | Visuals, context and control (v0.6.0) | planned 2026-12-30; 15 checkpoints in four windows, one release at the end; starts when Phase 12 is merged |
+| 14 | HTML in the conversation (after v0.6.0) | planned 2026-12-30, moved out of Phase 13 the same day; one checkpoint; starts when v0.6.0 is out |
 
 The finished app ships as **v0.5**.
 
@@ -2008,7 +2009,8 @@ Done when a second fresh reviewer finds nothing new. The user guide and its shor
 
 ## Phase 13: Visuals, context and control (v0.6.0)
 
-**Planned 2026-12-30.** The user's list of 18 points, all for **one release, v0.6.0**. The windows below are places
+**Planned 2026-12-30.** The user's list of 18 points for **one release, v0.6.0**; only the HTML half of point 5 comes later, as
+[Phase 14](#phase-14-html-in-the-conversation-after-v060) (user, 2026-12-30). The windows below are places
 to stop, try the app and merge into `main`; nothing is released before the last checkpoint. It starts from `main` once
 Phase 12 is merged (CP12.14 and v0.5.18): several points change what CP12.10 to CP12.14 built. Read against
 t3code `b96074c89`, Zed `a83ce671` and OpenCode `7c9f1257`, all of 2026-12-29. No schema change (rule 4).
@@ -2021,8 +2023,8 @@ t3code `b96074c89`, Zed `a83ce671` and OpenCode `7c9f1257`, all of 2026-12-29. N
 | 2 | Live Markdown in the message box, as in Zed | 13.7 |
 | 3 | Thicker `Esc` and Enter hints on the approval buttons | 13.1 |
 | 4 | Tokens of one turn under its answer, adding up to the context meter; an honest tok/s | 13.2 |
-| 5 | SVG and HTML in the conversation, and a `visualize` tool | 13.12, 13.13 |
-| 6 | The agent reads and changes Athena; MCP | 13.14, 13.15 |
+| 5 | SVG and HTML in the conversation, and a `visualize` tool | 13.12; HTML: 14.1 |
+| 6 | The agent reads and changes Athena; MCP | 13.13, 13.14 |
 | 7 | Preview of attached files in the right panel | 13.6 |
 | 8 | A click on a turn's file or "Open diff" opens the right diff | 13.3 |
 | 9 | Subagents and Skills rows as single buttons | 13.1 |
@@ -2051,7 +2053,7 @@ t3code `b96074c89`, Zed `a83ce671` and OpenCode `7c9f1257`, all of 2026-12-29. N
   never told how many there are.
 - **Message box (2).** GPUI Kit colours text only in its code editor, not in the text area that carries our skill and file
   chips. 1.2.0 is the same, so upgrading from 0.10.0 does not help.
-- **HTML (5).** A WebView2 window lies above everything GPUI draws: menus and dialogs would open behind it.
+- **HTML (5).** A WebView2 window lies above everything GPUI draws: menus and dialogs would open behind it (Phase 14).
 - **MCP (6).** The runtime has a client (`crates/runtime/src/mcp.rs`); nothing in the app configures it (GAPS 3.1).
 - **System prompt (17).** The user's `SOUL.md` already replaces the identity (`crates/prompts/src/system.rs`), and no
   screen says so. `/context` prints estimates by group, without the text.
@@ -2072,14 +2074,12 @@ t3code `b96074c89`, Zed `a83ce671` and OpenCode `7c9f1257`, all of 2026-12-29. N
 | 13.10 | 3 | Editing the system prompt | M | Sonnet 5.6 (high) | Opus 5.6 (high) |
 | 13.11 | 3 | Removing a skill from a thread | M | Opus 5.6 (high) | Opus 5.6 (high) |
 | 13.12 | 4 | `visualize`, and SVG in the conversation | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
-| 13.13 | 4 | HTML in the conversation | L | Opus 5.6 (high) | Opus 5.6 (high) |
-| 13.14 | 4 | The agent reads and changes Athena | L | Opus 5.6 (high) | Opus 5.6 (high) |
-| 13.15 | 4 | Settings for MCP servers | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
-| 13.16 | 4 | Everything together; release v0.6.0 | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+| 13.13 | 4 | The agent reads and changes Athena | L | Opus 5.6 (high) | Opus 5.6 (high) |
+| 13.14 | 4 | Settings for MCP servers | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
+| 13.15 | 4 | Everything together; release v0.6.0 | M | Sonnet 5.6 (high) | Opus 5.6 (medium) |
 
-In number order, with these ties: 13.10 and 13.11 build on 13.9, 13.11 also on 13.2, 13.13 on 13.12. **The proof
-in 13.13 (its step 1) is done first of all**, in a throwaway worktree, since it is the one thing here that may not
-work. A second lane is possible for 13.8 and 13.15, which share few files with the others.
+In number order, with these ties: 13.10 and 13.11 build on 13.9, 13.11 also on 13.2. A second lane
+is possible for 13.8 and 13.14, which share few files with the others.
 
 ### CP13.1: Small interface fixes (M) — window 1
 
@@ -2270,7 +2270,7 @@ focus:** that test, and that no provider key can appear.
 5. **Which threads:** new ones. An open thread whose prompt is older says so in the context window, with **"Use in this
    thread"**. It asks first: "The next reply reads the conversation (about 84k tokens) once without the cache." It waits
    for the turn to end and is a step of 13.2.
-6. The agent cannot change these files or this page (13.14).
+6. The agent cannot change these files or this page (13.13).
 
 This is the second exception to rule 6, on the user's click only; `AGENTS.md` is changed with it. Tests: an old thread's prompt
 stays byte for byte until the click; an empty identity; a reset; the file changed outside the app. **Review focus:** the cache of
@@ -2300,7 +2300,7 @@ must not lose or reorder anything; the thread as the user reads it is unchanged 
 
 ### CP13.12: `visualize`, and SVG in the conversation (M) — window 4
 
-1. **The tool** `visualize`: `title`, `kind` (`svg` or `html`), and `content` or `path`. New threads only (rule 6). Not for
+1. **The tool** `visualize`: `title`, and an SVG as `content` or `path`. New threads only (rule 6). Not for
    subagents or the editor agent. Allowed in plan mode, since it changes nothing; a path follows the path policy.
 2. **In the conversation** it is shown at full text width above the reply, without a tool card around it: the title, and on hover
    Copy, Save as…, Source, and Open in the panel.
@@ -2313,36 +2313,13 @@ must not lose or reorder anything; the thread as the user reads it is unchanged 
 6. **The nudge:** a short guidance in the system prompt, only when the tool is there: use it unasked when a picture says it better
    (structure, flow, comparison, numbers over time, a layout), not for what two sentences or a table say.
 7. **Fenced blocks in a reply:** a complete `svg` block is shown as a picture with a switch to its source. An `html` block stays
-   code, with "Show".
-8. Until 13.13, `html` is offered only as "Open in browser".
+   code, as today.
+8. HTML is left out, and the tool's description says so. Phase 14 adds it as a second kind.
 
 Tests: a broken and a huge SVG, one with a script and an outside picture; both themes; a reload; a thread with 50 of them. **Review
 focus:** limits on size and memory. A check with a real model on ten prompts: how often it draws, and whether it should have.
 
-### CP13.13: HTML in the conversation (L)
-
-A sharp **picture in the conversation, live on a click** (user, 2026-12-30). The engine is WebView2, which Windows 11 has, through
-the crate `webview2-com`.
-
-1. **The proof, before anything else in this phase** (two days at most): a hidden WebView2 draws a page in Athena's process and gives a
-   picture at 100% and 150%, 728 px wide and up to 4,000 px high; a live one sits over the timeline, follows its place and closes. The
-   note says what it costs in memory and time. If the live view in the conversation does not hold up, live is in the right panel only; if
-   the picture fails, the user decides.
-2. **The picture:** drawn off screen, one page at a time, kept in the data folder by content, width, scale and theme, with a limit on
-   the folder's size. While it is made, a placeholder of the right height, so the conversation does not jump.
-3. **Live:** a click makes it interactive in place; `Esc`, a click elsewhere, scrolling it out of view, or any menu or dialog that
-   would open over it turns it back into a picture. "Open in the panel" shows it large and live. One live view at a time.
-4. **Closed in:** no network, no file access, no navigation, no downloads, no permissions, no new windows, no bridge to Athena, and a
-   profile of its own that keeps nothing. A link opens in the browser under the thread's link rules, on a real click. The
-   tool's description says that everything has to be inside the page.
-5. **A page that hangs** is stopped after a time limit without holding up Athena; errors in its console go into the tool's answer.
-6. **Without WebView2:** the source, with "Open in browser".
-
-Tests: the closed doors one by one with a hostile page (fetch, form, `window.open`, `file://`, endless loop, endless
-height); live view with scrolling, resizing, theme change, two screens with different scales. **Review focus:** the closed doors, and
-that no process is left behind.
-
-### CP13.14: The agent reads and changes Athena (L)
+### CP13.13: The agent reads and changes Athena (L)
 
 Built-in tools over `athena_core`, not an MCP server: same process, typed, and approvals as for any tool. They
 are found through `tool_search`, so they cost no context until used.
@@ -2364,7 +2341,7 @@ are found through `tool_search`, so they cost no context until used.
 Tests: a turn test for each tool and mode; every "never" setting tried; a message to a running, archived and removed thread. **Review
 focus:** ways around the list (a file edit of the config, a second thread, an imported setting).
 
-### CP13.15: Settings for MCP servers (M)
+### CP13.14: Settings for MCP servers (M)
 
 1. **A page "MCP servers"** (group Agent): each server with its state (connected, connecting, off, failed with the reason) and number of
    tools; Add, Edit, on and off, Reconnect, Remove.
@@ -2377,7 +2354,7 @@ focus:** ways around the list (a file edit of the config, a second thread, an im
 Tests with a small server in the test folder, over stdio and HTTP: crash, slow start, two servers with the same tool
 name. **Review focus:** child processes end with the app. GAPS 3.1 is closed.
 
-### CP13.16: Everything together; release v0.6.0 (M) — the phase's last
+### CP13.15: Everything together; release v0.6.0 (M) — the phase's last
 
 1. Every new screen in every state, as in CP12.14: both themes, three widths, text sizes 12, 14 and 18, at 100% and 150%, by a
    fresh reviewer beside the t3code, Zed and OpenCode references.
@@ -2386,17 +2363,15 @@ name. **Review focus:** child processes end with the app. GAPS 3.1 is closed.
 3. The user guide (a new page for visuals and one for the context window and system prompt; modes, settings, shortcuts, panes),
    `FEATURES.md`, `GAPS.md`, `docs/ARCHITECTURE.md`, `docs/PITFALLS.md`, the module table, the `athena` skill, `AGENTS.md` (rule 6 and
    the status), `THIRD_PARTY_NOTICES.md`.
-4. The size of the installer, and a start on a machine without WebView2.
 
 **Then release v0.6.0**, when the user says so.
 
 ### Decisions for Phase 13 (user, 2026-12-30)
 
-- Everything ships in one release, v0.6.0.
+- Everything ships in one release, v0.6.0, except HTML in the conversation, which moves to Phase 14.
 - The context viewer is OpenCode's Raw window, opened directly; no overview tab.
 - Edits of the system prompt reach new threads; an open thread has a button for it that says what it costs.
 - A turn's tokens are what it added to the context, first turn with system prompt and tools; compaction has its own line.
-- HTML is a picture in the conversation and live on a click.
 - The agent reads threads and settings freely and asks before changes; keys, permissions and the sandbox are out of its reach.
 - MCP: a settings page for outside servers. Athena is not an MCP server itself.
 - Markdown in the message box as in Zed, with the marks visible.
@@ -2410,10 +2385,55 @@ name. **Review focus:** child processes end with the app. GAPS 3.1 is closed.
 - With files in several folders, a turn's block has one "Open diff" for each folder.
 - Pull only fast-forwards; no pull requests in the menu, though t3code has them.
 - Send confirms one question at a time, and the last Send sends them all.
-- No network for HTML visuals: a page that loads a chart library from the web will not work, and the model is told so.
-- `html` blocks in a reply stay code until "Show" is clicked; only `visualize` shows a page by itself.
 - Deleting threads is not offered to the agent, not even with a question.
-- If the release gets too large, the first to leave: 13.15, then the live view in the conversation (keeping the panel's).
+- If the release gets too large, the first to leave: 13.14.
+
+## Phase 14: HTML in the conversation (after v0.6.0)
+
+**Planned 2026-12-30**, first as part of Phase 13 and moved out of v0.6.0 the same day (user). It builds on CP13.12: `visualize`, its place
+in the conversation and its theme colours are there, for SVG only. It is a phase of its own because it needs a
+browser engine inside Athena, the one thing in the list that may not work as wanted.
+
+| CP | Window | What | Size | Implement (effort) | Review (effort) |
+|---|---|---|---|---|---|
+| 14.1 | 1 | HTML in the conversation | L | Opus 5.6 (high) | Opus 5.6 (high) |
+
+### CP14.1: HTML in the conversation (L)
+
+A sharp **picture in the conversation, live on a click** (user, 2026-12-30). The engine is WebView2, which Windows 11 has, through
+the crate `webview2-com`.
+
+1. **The proof first** (two days at most): a hidden WebView2 draws a page in Athena's process and gives a
+   picture at 100% and 150%, 728 px wide and up to 4,000 px high; a live one sits over the timeline, follows its place and closes. The
+   note says what it costs in memory and time. If the live view in the conversation does not hold up, live is in the right panel only; if
+   the picture fails, the user decides.
+2. **The picture:** drawn off screen, one page at a time, kept in the data folder by content, width, scale and theme, with a limit on
+   the folder's size. While it is made, a placeholder of the right height, so the conversation does not jump.
+3. **Live:** a click makes it interactive in place; `Esc`, a click elsewhere, scrolling it out of view, or any menu or dialog that
+   would open over it turns it back into a picture. "Open in the panel" shows it large and live. One live view at a time.
+4. **Closed in:** no network, no file access, no navigation, no downloads, no permissions, no new windows, no bridge to Athena, and a
+   profile of its own that keeps nothing. A link opens in the browser under the thread's link rules, on a real click. The
+   tool's description says that everything has to be inside the page.
+5. **A page that hangs** is stopped after a time limit without holding up Athena; errors in its console go into the tool's answer.
+6. **Without WebView2:** the source, with "Open in browser".
+
+Tests: the closed doors one by one with a hostile page (fetch, form, `window.open`, `file://`, endless loop, endless
+height); live view with scrolling, resizing, theme change, two screens with different scales. **Review focus:** the closed doors, and
+that no process is left behind.
+
+It also adds `html` as a second kind of `visualize` (new threads only, rule 6) and "Show" on an `html` block in a reply. With it go
+the user guide's page on visuals, the size of the installer, and a start on a machine without WebView2. The release number is
+decided when it is done.
+
+### Decisions for Phase 14 (user, 2026-12-30)
+
+- HTML is a picture in the conversation and live on a click.
+- It is not part of v0.6.0.
+
+### Planner's choices, open to the user's change
+
+- No network: a page that loads a chart library from the web will not work, and the model is told so.
+- `html` blocks in a reply stay code until "Show" is clicked; only `visualize` shows a page by itself.
 
 ---
 
@@ -2436,4 +2456,5 @@ name. **Review focus:** child processes end with the app. GAPS 3.1 is closed.
   environments (Phase 11's decisions).
 - 2026-12-22: Phase 11's unstarted checkpoints replanned with the user's new list: five more windows,
   v0.5.8 to v0.5.12 (CP11.6 to CP11.26). v0.5.7 had shipped "Open in default app" on its own.
-- 2026-12-30: Phase 13 planned from the user's list of 18 points, all for v0.6.0 (Phase 13's decisions).
+- 2026-12-30: Phase 13 planned from the user's list of 18 points, for v0.6.0 (Phase 13's decisions);
+  HTML in the conversation is moved out of it, to Phase 14.

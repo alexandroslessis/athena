@@ -30,6 +30,9 @@ mod usage;
 mod welcome;
 #[cfg(all(test, feature = "snapshots"))]
 mod snapshots;
+#[cfg(all(test, feature = "snapshots"))]
+mod renders;
+mod states;
 mod thread;
 mod tokens;
 mod view;
@@ -240,6 +243,15 @@ register_stories![
     athena::ATHENA_LEARNED,
     usage::USAGE_PAGE,
     welcome::WELCOME_PAGE,
+    states::APP,
+    states::THREAD,
+    states::SIDEBAR,
+    states::FILES,
+    states::SETTINGS_PAGES,
+    states::WELCOME,
+    states::COMPOSER,
+    states::PALETTE,
+    states::TOAST,
 ];
 
 /// One story in one state, on the theme's background: the root view of a snapshot window, and
@@ -301,11 +313,23 @@ pub(crate) fn open_story(
     state: usize,
     theme: crate::theme::ThemeChoice,
 ) -> gpui_kit::AnyWindowHandle {
+    // A story that sets the text size must not leave it to the next one.
+    open_story_with(cx, story, state, theme, crate::ui_state::TextPrefs::default())
+}
+
+/// [`open_story`] at the given text sizes (the renders for a looker).
+#[cfg(test)]
+pub(crate) fn open_story_with(
+    cx: &mut gpui_kit::HeadlessAppContext,
+    story: &'static Story,
+    state: usize,
+    theme: crate::theme::ThemeChoice,
+    text: crate::ui_state::TextPrefs,
+) -> gpui_kit::AnyWindowHandle {
     use crate::testing::{draw, open_window};
     use gpui_kit::{AppContext as _, px, size};
 
-    // A story that sets the text size must not leave it to the next one.
-    crate::ui_state::TextPrefs::default().apply();
+    text.apply();
     cx.update(|cx| crate::theme::apply_theme(theme, cx));
     let (w, h) = story.size;
     let window = open_window(cx, size(px(w), px(h)), |_, cx| {

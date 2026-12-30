@@ -340,6 +340,17 @@ impl FilesPanel {
         cx.notify();
     }
 
+    /// Shows the project's folder as still being read, or with what a read of it gave (stories):
+    /// a read on its way is dropped.
+    pub fn show_root(&mut self, answer: Option<Result<super::fs::Listing, String>>, cx: &mut Context<Self>) {
+        self.generation += 1;
+        match answer {
+            Some(answer) => self.tree.apply("", answer),
+            None => self.tree.hold_loading(),
+        }
+        cx.notify();
+    }
+
     /// Gives the tree its changed files directly (stories).
     pub fn seed_changes(&mut self, changes: &[(&str, Status)], cx: &mut Context<Self>) {
         let changes = changes
@@ -1548,13 +1559,16 @@ impl FilesPanel {
             .gap(px(4.))
             .h(px(crate::design::panel::HEADER_HEIGHT))
             .flex_shrink_0()
-            .px(px(8.))
+            // The refresh icon over the rows' chevrons; the buttons as high as the search beside
+            // them (CP12.14, look 1).
+            .pl(px(2.))
+            .pr(px(8.))
             .border_b_1()
             .border_color(palette.border.hsla())
             .child(
                 icon_button("files-refresh", IconName::RefreshCw, "Refresh")
                     .variant(Variant::GhostMuted)
-                    .size(Size::Xs)
+                    .size(Size::Sm)
                     .disabled(refreshing)
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             )
@@ -1583,7 +1597,7 @@ impl FilesPanel {
             .child(
                 icon_button("files-hidden", IconName::Eye, "Show hidden and ignored files")
                     .variant(Variant::GhostMuted)
-                    .size(Size::Xs)
+                    .size(Size::Sm)
                     .selected(self.tree.show_hidden())
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_hidden(cx))),
             )
@@ -1594,7 +1608,7 @@ impl FilesPanel {
                     "Collapse all",
                 )
                 .variant(Variant::GhostMuted)
-                .size(Size::Xs)
+                .size(Size::Sm)
                 .disabled(!any_open)
                 .on_click(cx.listener(|this, _, _, cx| this.collapse_all(cx))),
             )

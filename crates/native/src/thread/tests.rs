@@ -79,6 +79,41 @@ fn rig_sized(
     rig
 }
 
+/// "Try again" on a thread that could not be read reads all that opening it does, not the page
+/// alone: the to-do list was missing until the thread was opened anew (CP12.14, review).
+#[core::prelude::v1::test]
+fn try_again_reads_the_whole_thread() {
+    let mut rig = rig("t1", None, PAGE);
+    rig.backend.fail_history("t1", Some("the database is locked"));
+    let backend = rig.backend.clone();
+    let model = rig.cx.update(|cx| cx.new(|cx| ThreadModel::new("t1", backend, cx)));
+    rig.view = {
+        let model = model.clone();
+        let window = open_window(&mut rig.cx, size(px(800.), px(600.)), move |window, cx| {
+            cx.new(|cx| ThreadView::new(model, None, window, cx))
+        });
+        rig.window = window.into();
+        rig.cx.update(|cx| window.entity(cx).expect("the thread view"))
+    };
+    rig.model = model;
+    rig.settle();
+    let retry = rig.layout().bounds("thread-retry").center();
+    rig.backend.fail_history("t1", None);
+    rig.backend.set_todos(
+        "t1",
+        vec![athena_tools::TodoItem {
+            id: "1".into(),
+            content: "Read the notes".into(),
+            status: athena_tools::TodoStatus::Pending,
+            parent: None,
+        }],
+    );
+    rig.click_at(retry);
+    assert!(rig.layout().get("thread-failed").is_err());
+    assert!(rig.read(|m, _| !m.rows().is_empty()));
+    assert_eq!(rig.read(|m, _| m.todos().len()), 1);
+}
+
 impl Rig {
     fn settle(&mut self) {
         for _ in 0..3 {

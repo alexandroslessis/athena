@@ -106,10 +106,10 @@ use crate::{
 
 /// The widest the project crumb gets.
 const PROJECT_MAX: f32 = 180.;
-/// Below this much room the project crumb is its monogram alone (its tooltip still names the project):
-/// the name's tail never shrinks, so a long name would push past the buttons at the right of the bar.
-/// It was never reached before CP10.9, whose Settings and Usage buttons took 69 px more.
-const PROJECT_NAME_ROOM: f32 = 110.;
+/// Below this much room there is no project crumb and no slash: the title has the room (the
+/// sidebar says the project, and starts threads in it). A monogram and a slash used to take half
+/// of what was left, so the smallest window showed "ST / …" (CP12.14, look 1).
+pub(crate) const PROJECT_NAME_ROOM: f32 = 110.;
 /// The widest the git and model chips get.
 const CHIP_MAX: f32 = 160.;
 /// The title field's width while renaming.
@@ -786,16 +786,14 @@ impl Render for ThreadHeader {
                     }
                     .probe(),
                 )
-                .when(self.room >= PROJECT_NAME_ROOM, |d| {
-                    d.child(
-                        div()
-                            .id("project-name")
-                            .flex()
-                            .min_w_0()
-                            .child(MiddleTruncate::new("name", name))
-                            .probe(),
-                    )
-                })
+                .child(
+                    div()
+                        .id("project-name")
+                        .flex()
+                        .min_w_0()
+                        .child(MiddleTruncate::new("name", name))
+                        .probe(),
+                )
                 .probe()
         };
 
@@ -933,8 +931,9 @@ impl Render for ThreadHeader {
             .h_full()
             .pl(px(12.))
             .pr(px(8.))
-            .child(project)
-            .child(separator)
+            .when(self.room >= PROJECT_NAME_ROOM, |row| {
+                row.child(project).child(separator)
+            })
             .child(title)
             .when_some(
                 (chips.git && self.git_chip)

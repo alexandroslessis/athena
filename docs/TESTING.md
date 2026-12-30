@@ -393,6 +393,21 @@ reported as different (docs/PITFALLS.md, "`UPDATE_SNAPSHOTS=1` ... saves every s
 ring missing", "dark: label clipped on the right"). The reviewer reads verdicts, and opens an image
 only for an "unexpected" one. Full-window captures of our own instance are for the end of a phase.
 
+**4. Renders for a looker** (CP12.14). `powershell -NoProfile -File scripts/native/renders.ps1`
+draws every screen as the app draws it, in both themes, at window widths 640, 1280 and 1920, text
+sizes 12, 14 and 18 and display scales 100% and 150%, and every gallery story at those sizes and
+scales, into `target/claude/renders/` (about twenty minutes, 1 GB; not baselines, nothing is
+compared). `base/` has one picture of each screen, `sheets/` one contact sheet of each screen's
+widths and text sizes, `stories/` one sheet of each story's states, `all/` the single pictures,
+`findings.txt` the cut labels and what is out of line, `index.txt` the list. `-Only <text>` draws
+only the screens and stories whose name has it, `-Part screens|stories|findings` one part. The
+screens are listed in `crates/native/src/gallery/renders.rs`: a new screen gets a line there, a
+new state a story (`gallery/states.rs` holds the states no component's own story shows).
+
+**The alignment check** (`crates/native/src/dev/align.rs`) reads the element dump and lists
+neighbours whose left edges, content edges, heights, centres or gaps differ by 1 to 4 px. It is
+not a test: much of what it lists is on purpose. It runs with the renders, into `findings.txt`.
+
 **The frame and the design layer.** `workspace_tests.rs` opens the whole `Workspace` in a
 headless window at three sizes (640x480, 1100x700, 1920x1080) and presses real shortcuts
 (`window.press("ctrl-b", cx)`, `window.input("tog", cx)` after `keymap::bind` and `palette::bind`),
@@ -433,7 +448,8 @@ copy buttons, the dev prompt, the workspace wiring, a timing printed as `stream-
 turn is kept in `crates/native/fixtures/thread-session.json`: `the_recorded_session_is_what_the_real_core_sends`
 runs a real `Core` against a `wiremock` provider and fails when the core's events change;
 `UPDATE_FIXTURES=1` rewrites the file. The gallery's `thread` and `thread-live` stories replay it. To try a
-turn by hand: `athena --fixture --dev` (the strip under the thread replays the recording), or the real
+turn by hand: `athena --fixture --dev` (a sent message, or the strip under the thread, plays the
+recording; `model/replay.rs`, `replay_tests.rs`), or the real
 core on a synthetic folder with `--dev --dev-provider http://127.0.0.1:47900/v1` and `scripts/perf/mock_llm.py`.
 
 **The header.** `thread/header_tests.rs` renders a `Workspace` over a `FixtureBackend` with a thread open

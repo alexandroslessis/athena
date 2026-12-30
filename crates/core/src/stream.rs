@@ -21,11 +21,11 @@ use crate::transcript::{self, tool_result_is_error, tool_result_text, without_th
 /// no emoji or check mark (CP10.4): the app draws its own icon beside a `compacting` or
 /// `compacted` line, and the ACP agent shows the words as they are.
 pub const COMPACTING_TEXT: &str =
-    "Compacting context — summarizing earlier conversation so I can continue...";
+    "Compacting context — summarising earlier conversation so I can continue...";
 pub const COMPACTED_TEXT: &str = "Context compaction complete — continuing turn...";
 /// The status lines of a compaction the user asked for (`/compact`): no turn continues after it.
 pub const COMPACTING_ASKED_TEXT: &str =
-    "Compacting context — summarizing the conversation so far...";
+    "Compacting context — summarising the conversation so far...";
 
 /// The last status line of a compaction the user asked for, with the size it left.
 pub fn compacted_asked_text(tokens: usize) -> String {

@@ -26,6 +26,11 @@ icon_assets!(
     ExtraIcons,
     [
         Archive,
+        // The `/` menu's app and report commands (CP12.14).
+        CircleGauge,
+        Coins,
+        Cpu,
+        Shrink,
         ArrowUp,
         Brain,
         ChevronsDownUp,

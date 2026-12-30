@@ -337,7 +337,7 @@ pub const EFFORTS: [(&str, &str); 8] = [
     ("low", "Low"),
     ("medium", "Medium"),
     ("high", "High"),
-    ("xhigh", "Extra High"),
+    ("xhigh", "Extra high"),
     ("max", "Max"),
     ("ultra", "Ultra"),
 ];
@@ -898,7 +898,7 @@ mod tests {
 
     #[test]
     fn efforts_have_names_and_an_unknown_one_keeps_its_id() {
-        assert_eq!(effort_label("xhigh"), "Extra High");
+        assert_eq!(effort_label("xhigh"), "Extra high");
         assert_eq!(effort_label("weird"), "weird");
         let controls = Controls::default();
         assert_eq!(controls.effort_text(), "Medium");

@@ -41,7 +41,7 @@ const GAP: u32 = 4;
 const GAP_COLOR: Rgba<u8> = Rgba([255, 0, 255, 255]);
 
 /// A headless app that can render: real text, GPUI Kit's assets, the wgpu offscreen renderer.
-fn rendering_app() -> HeadlessAppContext {
+pub(super) fn rendering_app() -> HeadlessAppContext {
     let mut cx = HeadlessAppContext::with_platform(
         text_system(),
         Arc::new(crate::design::AppAssets),
@@ -115,7 +115,7 @@ fn render_story_at(
 }
 
 /// The part of `image` (device pixels) under `bounds` (logical pixels).
-fn crop(image: &RgbaImage, bounds: gpui_kit::Bounds<gpui_kit::Pixels>, scale: f32) -> RgbaImage {
+pub(super) fn crop(image: &RgbaImage, bounds: gpui_kit::Bounds<gpui_kit::Pixels>, scale: f32) -> RgbaImage {
     let to_px = |v: gpui_kit::Pixels| (v.as_f32() * scale).round().max(0.) as u32;
     let x = to_px(bounds.origin.x).min(image.width());
     let y = to_px(bounds.origin.y).min(image.height());

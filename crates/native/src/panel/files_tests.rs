@@ -318,7 +318,7 @@ fn the_tree_lays_out_at_three_window_sizes_with_names_that_never_overflow() {
             .inside("files-list", "files-panel")
             .same_row("files-refresh", "files-search")
             .same_row("files-search", "files-collapse")
-            .same_height(&["files-refresh", "files-collapse"])
+            .same_height(&["files-refresh", "files-collapse", "files-search"])
             .inside("files-search", "files-toolbar")
             .no_overflow("files-toolbar");
         for i in 0..n {

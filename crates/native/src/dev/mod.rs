@@ -10,6 +10,8 @@ pub use probe::{Probe, ProbeFacts};
 pub use probe::{ProbeExt, Probed};
 
 #[cfg(any(test, feature = "dev"))]
+pub mod align;
+#[cfg(any(test, feature = "dev"))]
 mod dump;
 #[cfg(any(test, feature = "dev"))]
 pub use dump::{Color, Dump, Entry};

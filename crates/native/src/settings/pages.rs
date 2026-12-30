@@ -15,6 +15,7 @@
 
 use athena_core::aux_models::EFFORTS;
 use athena_core::words::plural;
+use crate::design::empty_state::sentence;
 use serde_json::Value;
 
 use super::Section;
@@ -448,7 +449,7 @@ fn appearance(ctx: &Ctx) -> Vec<GroupSpec> {
                     .describe("Follow Windows' light or dark setting, or always use the light theme (Default Light) or the dark one (Delta).")
                     .choice(&modes, mode),
                 RowSpec::new("theme.pick", "Theme")
-                    .describe("t3code's themes, the bundled ones and the theme files in your themes folder.")
+                    .describe("The built-in themes and the theme files in your themes folder.")
                     .select(
                         ctx.themes
                             .iter()
@@ -533,7 +534,8 @@ fn providers(ctx: &Ctx) -> Vec<GroupSpec> {
                 if e.model.is_empty() {
                     String::new()
                 } else {
-                    format!("  ·  {}", e.model)
+                    // Spaces that do not break: a wrapped line never starts with the dot.
+                    format!("\u{a0}\u{a0}\u{b7}  {}", e.model)
                 }
             ))
             .keywords(format!("{} endpoint provider ollama lm studio openrouter", e.id));
@@ -566,7 +568,7 @@ fn providers(ctx: &Ctx) -> Vec<GroupSpec> {
                 .children(endpoint_form(draft)),
         );
     }
-    let add = ButtonSpec::new("add", "Add endpoint", Look::Primary).disabled(ctx.draft.is_some_and(|d| d.id.is_empty()));
+    let add = ButtonSpec::new("add", "Add endpoint", Look::Outline).disabled(ctx.draft.is_some_and(|d| d.id.is_empty()));
     vec![
         GroupSpec::new("endpoints", "Endpoints", rows)
             .action(add)
@@ -927,9 +929,9 @@ fn context_rows(ctx: &Ctx) -> Vec<RowSpec> {
 
 fn aux_label(slot: &str) -> (String, String) {
     let (title, description) = match slot {
-        "compression" => ("Compression", "Summarises a long conversation to make room"),
-        "approval" => ("Approvals", "Judges risky commands in the Auto mode"),
-        "title_generation" => ("Thread titles", "Names a thread from its first message"),
+        "compression" => ("Compression", "Summarises a long conversation to make room."),
+        "approval" => ("Approvals", "Judges risky commands in the Auto mode."),
+        "title_generation" => ("Thread titles", "Names a thread from its first message."),
         _ => ("Side job", ""),
     };
     (title.to_string(), description.to_string())
@@ -1090,11 +1092,13 @@ fn keybindings() -> Vec<GroupSpec> {
     for command in crate::keymap::COMMANDS {
         let labels = crate::keymap::shortcut_labels(command);
         let also = match labels.get(1..) {
-            Some(rest) if !rest.is_empty() => format!("  ·  also {}", rest.join(", ")),
+            Some(rest) if !rest.is_empty() => format!("Also {}", rest.join(", ")),
             _ => String::new(),
         };
+        // The command's id is searched, not shown: nothing the user sees is named by it.
         let row = RowSpec::new(format!("key:{}", command.id), command.title)
-            .describe(format!("{}{also}", command.id))
+            .describe(also)
+            .keywords(command.id)
             .control(match crate::keymap::shortcut_label(command) {
                 Some(label) => Control::Keys(label),
                 None => Control::Text {
@@ -1258,7 +1262,7 @@ fn data(ctx: &Ctx) -> Vec<GroupSpec> {
                     .describe("Threads, settings, memory and skills. Back it up by copying this folder while the app is closed.")
                     .text(ctx.data.data_dir.clone(), true)
                     .keywords("path appdata location"),
-                RowSpec::new("data.open", "Show in Explorer")
+                RowSpec::new("data.open", "Open or copy")
                     .buttons(vec![
                         ButtonSpec::new("open", "Open folder", Look::Outline),
                         ButtonSpec::new("copy", "Copy path", Look::Ghost),
@@ -1291,7 +1295,15 @@ fn about(ctx: &Ctx) -> Vec<GroupSpec> {
             vec![
                 RowSpec::new("about.version", "Version").text(ctx.version.to_string(), false),
                 RowSpec::new("about.build", "Build")
-                    .text(format!("{profile} · {} · {}", std::env::consts::OS, std::env::consts::ARCH), false),
+                    .text(
+                        format!(
+                            "{} · {} · {}",
+                            sentence(profile),
+                            sentence(std::env::consts::OS),
+                            std::env::consts::ARCH
+                        ),
+                        false,
+                    ),
                 RowSpec::new("about.license", "Licence")
                     .describe("Free software under the GNU General Public License, version 3 or later.")
                     .text("GPL-3.0-or-later", false),

@@ -770,7 +770,7 @@ impl Core {
             row("Skills", b.skills),
             row("Memory", b.memory),
             row("Conversation", b.conversation),
-            "Estimates (characters / 4); in the app, /compact summarizes the conversation now."
+            "Estimates (characters / 4); in the app, /compact summarises the conversation now."
                 .into(),
         ]
         .join("\n"))

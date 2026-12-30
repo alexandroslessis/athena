@@ -4,7 +4,9 @@ The right panel (`Ctrl+Alt+B`, or its button in the title bar) shows the thread'
 ways: **Diff** (its changes) and **Files** (its tree), the two tabs at its top. In a project with
 more than one folder, each can show another of its folders. A thread that has had a subagent has a third, **Subagents**
 ([Subagents](projects-and-threads.md#subagents)). Drag the panel's edge to make it wider;
-Athena remembers the size.
+Athena remembers the size. In a window too narrow for it beside the conversation, it opens over the
+conversation; the same button or key closes it. A window you make narrow shows the conversation: the
+panel is beside it again when there is room.
 
 ## Diff: what changed
 

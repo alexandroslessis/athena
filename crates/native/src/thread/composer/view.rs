@@ -328,7 +328,7 @@ pub struct ComposerView {
     /// The model chip's top right corner and the window's width, at the last frame: the thread's
     /// picker is no wider than the window left of that, and no menu of the footer taller than what
     /// is above it.
-    chip_corner: Rc<Cell<Option<(Point<Pixels>, Pixels)>>>,
+    chip_corner: Rc<Cell<Option<(Point<Pixels>, Bounds<Pixels>)>>>,
     /// The scroll of the permissions menu, which a low window cuts.
     mode_scroll: ScrollHandle,
     /// The scroll of the panel's list of subagents (CP11.23).
@@ -2925,7 +2925,8 @@ impl ComposerView {
                 let corner = self.chip_corner.clone();
                 canvas(
                     move |bounds, window, _| {
-                        corner.set(Some((bounds.top_right(), window.viewport_size().width)))
+                        // The clip is the main column's: what is drawn past it is not seen.
+                        corner.set(Some((bounds.top_right(), window.content_mask().bounds)))
                     },
                     |_, _, _, _| {},
                 )
@@ -2973,20 +2974,21 @@ impl ComposerView {
                 Some("Asking the endpoints for their models...".to_string())
             }
             Choices::Failed(why) => Some(format!("Could not list the models: {why}")),
-            Choices::Ready(_) if matches.is_empty() => Some("No model matches.".to_string()),
+            Choices::Ready(_) if matches.is_empty() => Some("No model matches".to_string()),
             Choices::Ready(_) => None,
         };
         let listed = matches!(self.model.read(cx).choices(), Choices::Ready(_));
         let current = self.picker_current(cx);
         let highlight = self.highlighted_model(&matches, cx);
         let memory = self.model.read(cx).model_memory(cx);
-        // The thread's picker ends where its chip does and is as wide as the room to the left
-        // allows. A card with less than the narrowest picker there puts it further right.
+        // The thread's picker ends where its chip does and is as wide as the room to the left of
+        // it in the main column allows (a picker over the sidebar is clipped away). With less than
+        // the narrowest picker there, it goes further right.
         let margin = px(super::models::MENU_MARGIN);
         let (width, over) = match (controls, self.chip_corner.get()) {
-            (Some(_), Some((corner, window))) => {
-                let least = px(PICKER_NARROWEST).min(window - margin - margin);
-                let room = corner.x - margin;
+            (Some(_), Some((corner, column))) => {
+                let least = px(PICKER_NARROWEST).min(column.size.width - margin - margin);
+                let room = corner.x - column.left() - margin;
                 let width = room.min(px(PICKER_WIDTH)).max(least);
                 (width, (width - room).max(px(0.)))
             }
@@ -3148,7 +3150,8 @@ impl ComposerView {
                                         .py(px(8.))
                                         .text_size(text::XS.size())
                                         .text_color(palette.muted_foreground.hsla())
-                                        .child(status),
+                                        .child(status)
+                                        .probe(),
                                 )
                             })
                             .probe(),
@@ -3180,7 +3183,7 @@ impl ComposerView {
                             // The check below says which it is.
                             .child(match narrow {
                                 true => "Effort".to_string(),
-                                false => format!("Reasoning effort: {}", effort_label(picked)),
+                                false => format!("Effort: {}", effort_label(picked)),
                             }),
                     )
                     .children(efforts)

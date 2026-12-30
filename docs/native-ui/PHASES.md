@@ -22,7 +22,7 @@ Checkpoint by checkpoint history is in the git log (`native p<N> cp<x>: ...`), a
 | 9 | Athena: rename, one app, docs, user guide, installer | done 2026-12-10 (CP9.1 to CP9.5 built and reviewed; released as v0.5.0) |
 | 10 | The backlog from real use (after v0.5.3) | done 2026-12-16 (CP10.1 to CP10.12 built and reviewed; CP10.1 to CP10.7 released as v0.5.4, CP10.8 to CP10.12 as v0.5.5) |
 | 11 | The second backlog (after v0.5.5) | done 2026-12-24 (CP11.1 to CP11.26 built and reviewed; v0.5.12 released 2026-12-24): window 1 done 2026-12-16 (CP11.1 to CP11.5, released as v0.5.6 on 2026-12-17); window 2 done 2026-12-22 (CP11.6 to CP11.10, released as v0.5.8 on 2026-12-22); window 3 done 2026-12-23 (CP11.11 to CP11.16, released as v0.5.9 on 2026-12-23); window 4 done 2026-12-23 (CP11.17 to CP11.20, released as v0.5.10 on 2026-12-23); window 5 done 2026-12-24 (CP11.21 to CP11.23, released as v0.5.11 on 2026-12-24); window 6 done 2026-12-24 (CP11.24 to CP11.26, released as v0.5.12 on 2026-12-24); replanned 2026-12-22 with the user's new list; every question decided |
-| 12 | Subagents in the right panel, and a polished interface (after v0.5.12) | planned 2026-12-24; five windows, released as v0.5.13 to v0.5.15, then windows 4 and 5 together as v0.5.17 (v0.5.16, released on 2026-12-26, is six fixes the user asked for): window 1 done 2026-12-25 (CP12.6, CP12.1 and CP12.2 built and reviewed; released as v0.5.13 on 2026-12-25); window 2 done 2026-12-25 (CP12.3, CP12.4 and CP12.5 built and reviewed; released as v0.5.14 on 2026-12-25); window 3 done 2026-12-26 (CP12.7, CP12.8 and CP12.9 built and reviewed; released as v0.5.15 on 2026-12-26); window 4 done 2026-12-29 (CP12.10 and CP12.11 built and reviewed; not released on its own: it goes out with window 5 as v0.5.17) |
+| 12 | Subagents in the right panel, and a polished interface (after v0.5.12) | ✅ done 2026-12-30 (CP12.1 to CP12.14 built and reviewed); planned 2026-12-24; five windows, released as v0.5.13 to v0.5.15, then windows 4 and 5 together as v0.5.17 (v0.5.16, released on 2026-12-26, is six fixes the user asked for): window 1 done 2026-12-25 (CP12.6, CP12.1 and CP12.2 built and reviewed; released as v0.5.13 on 2026-12-25); window 2 done 2026-12-25 (CP12.3, CP12.4 and CP12.5 built and reviewed; released as v0.5.14 on 2026-12-25); window 3 done 2026-12-26 (CP12.7, CP12.8 and CP12.9 built and reviewed; released as v0.5.15 on 2026-12-26); window 4 done 2026-12-29 (CP12.10 and CP12.11 built and reviewed; not released on its own); window 5 done 2026-12-30 (CP12.12, CP12.13 and CP12.14 built and reviewed; windows 4 and 5 are v0.5.17, not released yet) |
 | 13 | Visuals, context and control (v0.6.0) | planned 2026-12-30; 15 checkpoints in four windows, one release at the end; starts when Phase 12 is merged |
 | 14 | HTML in the conversation (after v0.6.0) | planned 2026-12-30, moved out of Phase 13 the same day; one checkpoint; starts when v0.6.0 is out |
 
@@ -1490,7 +1490,7 @@ None: all answered (decisions above).
 
 ## Phase 12: Subagents in the right panel, and a polished interface (after v0.5.12)
 
-**Planned 2026-12-24; window 1 (CP12.6, CP12.1, CP12.2) and window 2 (CP12.3, CP12.4, CP12.5) done 2026-12-25; window 3 (CP12.7, CP12.8, CP12.9) done 2026-12-26.** The user wants t3code's interface for
+**Planned 2026-12-24; window 1 (CP12.6, CP12.1, CP12.2) and window 2 (CP12.3, CP12.4, CP12.5) done 2026-12-25; window 3 (CP12.7, CP12.8, CP12.9) done 2026-12-26; window 4 (CP12.10, CP12.11) done 2026-12-29; window 5 (CP12.12, CP12.13, CP12.14) done 2026-12-30.** The user wants t3code's interface for
 subagents and background work: a subagent opens in the right panel, not in the conversation, and has a
 simple composer there. Studied in t3code's source at `10f00c468` and in the user's running t3code
 (screenshots: `subagents-*.png` and `background-line-details.png` in
@@ -1894,7 +1894,7 @@ Flaws 23 and 53 to 68.
 
 **Not released on its own:** it goes out with window 5 as v0.5.17 (user, 2026-12-29).
 
-### CP12.12: Beyond t3code: the agent's work, easier to read and use (L) — window 5
+### CP12.12: Beyond t3code: the agent's work, easier to read and use (L, built and reviewed) — window 5
 
 Proposals of the planner, open to the user. "t3code" says what it has of each.
 
@@ -1913,7 +1913,7 @@ Proposals of the planner, open to the user. "t3code" says what it has of each.
 
 **Review focus:** a page or a tool cannot make a dangerous link; a folded block is found by Find in thread.
 
-### CP12.13: Beyond t3code: find your way, undo a slip (L)
+### CP12.13: Beyond t3code: find your way, undo a slip (L, built and reviewed)
 
 Proposals too.
 
@@ -1936,7 +1936,7 @@ Proposals too.
 
 **Review focus:** Undo after a restart, after a second action, and when the thread began to run.
 
-### CP12.14: Every screen in every state (L) — window 5's last
+### CP12.14: Every screen in every state (L, built and reviewed) — window 5's last
 
 The last look, once the rest is in. A list of every screen and its states (empty, loading, full, too long,
 failed, waiting, disabled, hover, focus, selected) in both themes, at three window widths and at text
@@ -2017,7 +2017,7 @@ Done when a second fresh reviewer finds nothing new. The user guide and its shor
 **Planned 2026-12-30.** The user's list of 18 points for **one release, v0.6.0**; only the HTML half of point 5 comes later, as
 [Phase 14](#phase-14-html-in-the-conversation-after-v060) (user, 2026-12-30). The windows below are places
 to stop, try the app and merge into `main`; nothing is released before the last checkpoint. It starts from `main` once
-Phase 12 is merged (CP12.14 and v0.5.18): several points change what CP12.10 to CP12.14 built. Read against
+Phase 12 is merged (CP12.14 and v0.5.17): several points change what CP12.10 to CP12.14 built. Read against
 t3code `b96074c89`, Zed `a83ce671` and OpenCode `7c9f1257`, all of 2026-12-29. No schema change (rule 4).
 
 ### The user's list, and where each point went

@@ -345,12 +345,18 @@ fn the_header_sits_in_the_title_bar_at_three_sizes_with_the_sidebar_open_or_coll
             let ctx = format!("{window:?} sidebar {sidebar}");
             let mut rig = rig(window, sidebar);
             let l = rig.layout();
+            // The smallest window with the sidebar open leaves no room for the project.
+            let crumb = !(window == SMALL && sidebar);
+            assert_eq!(l.get("header-project").is_ok(), crumb, "{ctx}");
             let mut check = l.check();
+            if crumb {
+                check
+                    .same_row("header-project", "header-title")
+                    .same_row("header-project", "header-sep");
+            }
             check
                 .inside("thread-header", "titlebar")
                 .no_overflow("thread-header")
-                .same_row("header-project", "header-title")
-                .same_row("header-project", "header-sep")
                 .same_row("header-title", "panel-toggles")
                 .same_row("header-title", "caption-buttons")
                 .inside("panel-toggles", "titlebar")
@@ -359,11 +365,13 @@ fn the_header_sits_in_the_title_bar_at_three_sizes_with_the_sidebar_open_or_coll
             assert_eq!(l.bounds("titlebar").size.height.as_f32(), 40., "{ctx}");
             // Left to right: project, slash, title (and its menu), drag zone, toggles, caption.
             let b = |name: &str| l.bounds(name);
-            assert!(
-                b("header-project").right() <= b("header-sep").left(),
-                "{ctx}"
-            );
-            assert!(b("header-sep").right() <= b("header-title").left(), "{ctx}");
+            if crumb {
+                assert!(
+                    b("header-project").right() <= b("header-sep").left(),
+                    "{ctx}"
+                );
+                assert!(b("header-sep").right() <= b("header-title").left(), "{ctx}");
+            }
             assert!(
                 b("header-title-text").right() <= b("header-title-chevron").left() + px(0.5),
                 "{ctx}"
@@ -451,10 +459,9 @@ fn settings_and_usage_sit_before_the_toggles_and_the_title_gives_way_first() {
             dragged.is_some(),
             "{ctx}: Usage goes only when the header would be left with too little"
         );
-        // ... and the project crumb is its monogram alone with the sidebar open in the
-        // smallest window (the name's tail never shrinks).
-        assert_eq!(l.get("project-name").is_err(), window == SMALL && sidebar, "{ctx}");
-        assert!(l.get("monogram").is_ok(), "{ctx}");
+        // ... and the project crumb is gone with the sidebar open in the smallest window: the
+        // title has its room.
+        assert_eq!(l.get("header-project").is_err(), window == SMALL && sidebar, "{ctx}");
         let mut order = vec!["open-settings", "open-usage", "toggles-divider", "toggle-details", "toggle-right"];
         order.retain(|name| !(compact && *name == "open-usage"));
         for pair in order.windows(2) {
@@ -523,9 +530,12 @@ fn very_long_titles_names_and_branches_never_overflow() {
             check
                 .inside("thread-header", "titlebar")
                 .no_overflow("thread-header")
-                .same_row("header-project", "header-title")
-                .inside("header-title", "thread-header")
-                .inside("header-project", "thread-header");
+                .inside("header-title", "thread-header");
+            if l.get("header-project").is_ok() {
+                check
+                    .same_row("header-project", "header-title")
+                    .inside("header-project", "thread-header");
+            }
             if l.get("header-git").is_ok() {
                 check.inside("header-git", "thread-header");
                 check.same_row("header-git", "header-title");
@@ -557,7 +567,7 @@ fn very_long_titles_names_and_branches_never_overflow() {
 
             // 180 px for the monogram and the name, as before, and 4 px of hover ground each side.
             assert!(
-                b("header-project").size.width.as_f32() <= 188. + 0.5,
+                l.get("header-project").map_or(true, |p| p.bounds.size.width.as_f32() <= 188.5),
                 "{ctx}"
             );
             assert!(
@@ -1755,7 +1765,7 @@ mod details {
         assert_eq!(entry(0), "Open the skill lint, loaded automatically");
         assert_eq!(
             entry(1),
-            "Open the skill deploy-checklist, loaded by you, by the agent"
+            "Open the skill deploy-checklist, loaded by you and the agent"
         );
         let mut check = l.check();
         check

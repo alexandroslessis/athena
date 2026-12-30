@@ -658,7 +658,7 @@ impl AppCommand {
 }
 
 /// What `/compact` says it does in the `/` menu.
-pub const COMPACT_DESCRIPTION: &str = "Summarize the conversation so far to free up context";
+pub const COMPACT_DESCRIPTION: &str = "Summarise the conversation so far to free up context";
 /// What may follow `/compact`: what the summary should keep in full.
 pub const COMPACT_HINT: &str = "[what to keep]";
 

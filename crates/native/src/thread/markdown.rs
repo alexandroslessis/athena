@@ -210,7 +210,13 @@ fn style(folded: bool, cx: &App) -> TextViewStyle {
     }
     let mut table = StyleRefinement::default().rounded(radius::LG);
     table.overflow.x = Some(Overflow::Scroll);
-    TextViewStyle::default().code_block(code).table(table)
+    // In pixels, not the kit's `px_3`: it measures its columns for 12 px a side, and its own
+    // padding grows with the rem (the interface's text size), so at 18 a short word was broken.
+    let cell = StyleRefinement::default().px(px(12.));
+    TextViewStyle::default()
+        .code_block(code)
+        .table(table)
+        .table_cell(cell)
 }
 
 /// What a code block is filled with: `dark:bg-input/32`, `bg-secondary`.

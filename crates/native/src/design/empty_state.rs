@@ -53,6 +53,33 @@ pub struct EmptyState {
     description: Option<SharedString>,
     size: Size,
     actions: Vec<AnyElement>,
+    wide: bool,
+}
+
+/// `text` with its first letter in upper case: errors arrive as their source wrote them. One
+/// that starts with a file or a path ("sessions.db ...") keeps it as it is spelled.
+pub fn sentence(text: &str) -> String {
+    let first_word = text.split_whitespace().next().unwrap_or_default();
+    let name = first_word.trim_end_matches([':', '.', ',']).contains(['.', '/', '\\', '_']);
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) if !name => first.to_uppercase().chain(chars).collect(),
+        _ => text.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sentence;
+
+    #[test]
+    fn a_sentence_starts_in_upper_case_unless_it_starts_with_a_file() {
+        assert_eq!(sentence("the database is locked"), "The database is locked");
+        assert_eq!(sentence("disk full."), "Disk full.");
+        assert_eq!(sentence("sessions.db could not be opened"), "sessions.db could not be opened");
+        assert_eq!(sentence("state_5.sqlite: busy"), "state_5.sqlite: busy");
+        assert_eq!(sentence(""), "");
+    }
 }
 
 impl EmptyState {
@@ -65,6 +92,7 @@ impl EmptyState {
             description: None,
             size: Size::Default,
             actions: Vec::new(),
+            wide: false,
         }
     }
 
@@ -77,6 +105,12 @@ impl EmptyState {
     /// The muted line under the title.
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    /// A wider column, for a description with a path in it.
+    pub fn wide(mut self) -> Self {
+        self.wide = true;
         self
     }
 
@@ -114,7 +148,8 @@ impl RenderOnce for EmptyState {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .max_w(px(384.))
+                    .w_full()
+                    .max_w(px(if self.wide { 560. } else { 384. }))
                     .when_some(self.icon, |d, icon| {
                         d.child(
                             div()
@@ -160,6 +195,10 @@ impl RenderOnce for EmptyState {
                     div()
                         .id("actions")
                         .flex()
+                        // One under the other where the column is too narrow for them.
+                        .flex_wrap()
+                        .justify_center()
+                        .max_w_full()
                         .items_center()
                         .gap(px(8.))
                         .children(self.actions)

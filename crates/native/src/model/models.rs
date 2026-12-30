@@ -168,6 +168,13 @@ impl ModelList {
         self.read_at
     }
 
+    /// Stays at "being asked" (stories: the picker while the endpoints have not answered). Call
+    /// it before anything reads the list.
+    pub fn hold_loading(&mut self, cx: &mut Context<Self>) {
+        (self.list, self.error, self.reading) = (None, None, true);
+        cx.notify();
+    }
+
     /// Reads the list if there is none and none is on its way (a menu opening: with a list, it
     /// asks nothing).
     pub fn ensure(&mut self, cx: &mut Context<Self>) {

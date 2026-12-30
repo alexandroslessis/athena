@@ -309,7 +309,10 @@ pub fn row(
                 .w(px(ICON_BOX))
                 .mr(px(ICON_GAP - 6.))
                 .flex_shrink_0()
-                .pt(px(3.))
+                // Centred on the first line at every text size (CP12.14, look 1).
+                .h(text::SM.line_height())
+                .flex()
+                .items_center()
                 .child(
                     icon(IconName::CircleAlert)
                         .with_size(KitSize::Size(px(14.)))

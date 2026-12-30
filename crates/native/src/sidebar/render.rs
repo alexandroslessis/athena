@@ -1413,6 +1413,11 @@ impl Sidebar {
     }
 }
 
+/// Whether the keyboard's cursor is on a row that is drawn.
+pub(super) fn on_a_row(cursor: Option<&RowKey>, tree: &Tree) -> bool {
+    cursor.is_some_and(|key| tree.keys().contains(key))
+}
+
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.design_theme();
@@ -1442,6 +1447,14 @@ impl Render for Sidebar {
             now_ms,
             selected,
             cursor: if keyboard { self.cursor.clone() } else { None },
+        };
+        // With a row under the cursor its ring says where the keyboard is; a second one round the
+        // whole list only framed everything (CP12.14, look 1). A cursor in a folder closed since
+        // has no row to show it: the list's ring does.
+        let list_ring = if on_a_row(paint.cursor.as_ref(), &tree) {
+            gpui_kit::transparent_black()
+        } else {
+            palette.ring.hsla()
         };
         let filter_text = self.filter_text(cx);
 
@@ -1529,8 +1542,14 @@ impl Render for Sidebar {
                 }
             }
         }
+        let failed = matches!(
+            self.model.read(cx).phase(),
+            crate::model::Phase::Failed(_)
+        );
         let empty_text = if starting {
             None
+        } else if failed && snapshot.is_empty() {
+            Some("Threads could not be read.".to_string())
         } else if !filter_text.trim().is_empty() && tree.matches == 0 {
             Some(format!("No threads match \"{}\"", filter_text.trim()))
         } else if snapshot.is_empty() {
@@ -1568,7 +1587,7 @@ impl Render for Sidebar {
             .control(
                 gpui_kit::Role::Tree,
                 "Projects and threads",
-                palette.ring.hsla(),
+                list_ring,
             )
             .on_action(
                 cx.listener(|this, _: &keys::NextRow, window, cx| this.on_move(true, window, cx)),

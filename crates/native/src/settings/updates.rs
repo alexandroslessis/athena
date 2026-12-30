@@ -36,7 +36,6 @@ fn row(state: &UpdateState, version: &str) -> RowSpec {
             RowSpec::new("about.update", "Athena is up to date")
                 .keywords("upgrade new version release download install")
                 .describe(text)
-                .badge("Up to date", Tone::Good)
                 .buttons(check("Check again", false))
         }
         UpdateState::Available(release) => RowSpec::new("about.update", format!("{} is available", release.version))

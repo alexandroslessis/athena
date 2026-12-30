@@ -129,7 +129,10 @@ impl Items {
                     Item {
                         opens: Opens::Skill(skill.name.clone()),
                         name: skill.name.clone().into(),
-                        meta: ways.join(", ").into(),
+                        meta: ways
+                            .join(", ")
+                            .replace("by you, by the agent", "by you and the agent")
+                            .into(),
                         look: None,
                         step: None,
                     }

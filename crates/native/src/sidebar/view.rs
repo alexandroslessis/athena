@@ -745,15 +745,18 @@ impl Sidebar {
     fn delete_question(id: &str, title: &str, scratch: bool) -> Confirm {
         Confirm {
             kind: ConfirmKind::DeleteThread(id.to_string()),
-            title: format!("Delete \"{title}\"?"),
+            // The name is in the line under it: in the sidebar's width a long one broke the
+            // question in the middle of its quotes (CP12.14, look 1).
+            title: "Delete this thread?".into(),
             detail: if scratch {
                 // `Runtime::delete_session` removes the thread's own folder (unless a branch of
                 // it still works there).
-                "This permanently clears the conversation and deletes the thread's own folder in \
-                 the app's data folder, with the files made there. It cannot be undone."
-                    .into()
+                format!(
+                    "This permanently clears \"{title}\" and deletes the thread's own \
+                     folder in the app's data folder, with the files made there. It cannot be undone."
+                )
             } else {
-                "This permanently clears the conversation. It cannot be undone.".into()
+                format!("This permanently clears \"{title}\". It cannot be undone.")
             },
             accept: "Delete",
         }

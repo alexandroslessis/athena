@@ -441,7 +441,7 @@ fn memory_page(ctx: &Ctx, memory: &Overview) -> Vec<GroupSpec> {
     }
     groups.push(GroupSpec::new("mem-about", "", top).about(
         "mem:about",
-        "Threads started after a change see it; open threads keep the memory they started with. Delete erases an entry for good. Editing a project or archive entry keeps the replaced text in memory.db's history.",
+        "Threads started after a change see it; open threads keep the memory they started with. Delete erases an entry for good. Editing a project or archive entry keeps the replaced text in its history.",
     ));
     groups.extend(memory.core.iter().map(|store| core_group(ctx, store)));
     for (at, project) in memory.projects.iter().enumerate() {
@@ -846,7 +846,7 @@ fn skills_page(ctx: &Ctx) -> Vec<GroupSpec> {
             GroupSpec::new("skills-none", "Installed", Vec::new()).empty(if data.skills.is_empty() {
                 "No skills are installed."
             } else {
-                "No skill matches."
+                "No skill matches"
             }),
         );
     }

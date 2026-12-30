@@ -166,3 +166,102 @@ fn the_frame_and_the_settings_fit_a_full_hd_screen_at_every_scale() {
         }
     }
 }
+
+#[core::prelude::v1::test]
+fn the_model_picker_stays_in_the_main_column_of_the_smallest_window() {
+    let (width, height) = crate::ui_state::MIN_WINDOW;
+    let mut cx = headless_app();
+    cx.update(|cx| crate::theme::apply_theme(ThemeChoice::T3Dark, cx));
+    let window: AnyWindowHandle = open_window(&mut cx, size(px(width), px(height)), |window, cx| {
+        cx.new(|cx| Workspace::new(UiState::default(), None, window, cx))
+    })
+    .into();
+    draw(&mut cx, window);
+    cx.update_window(window, |root, _, cx| {
+        let workspace = root.downcast::<Workspace>().expect("the workspace");
+        let model = workspace.read(cx).model().clone();
+        let id = model.read(cx).snapshot().threads[0].id.clone();
+        model.update(cx, |m, cx| m.open(&id, cx));
+    })
+    .expect("open a thread");
+    cx.run_until_parked();
+    draw(&mut cx, window);
+    cx.update_window(window, |root, window, cx| {
+        let workspace = root.downcast::<Workspace>().expect("the workspace");
+        let composer = workspace.read(cx).composer_view().expect("a composer").clone();
+        composer.update(cx, |c, cx| {
+            c.toggle_menu(crate::thread::composer::Menu::Model, window, cx)
+        });
+    })
+    .expect("open the picker");
+    cx.run_until_parked();
+    draw(&mut cx, window);
+    draw(&mut cx, window);
+    let frame = layout(&mut cx, window);
+    // The main column clips what is drawn outside it, so a picker over the sidebar is half gone.
+    let (main, panel) = (frame.bounds("main"), frame.bounds("model-panel"));
+    assert!(
+        panel.left() >= main.left() && panel.right() <= main.right(),
+        "{panel:?} in {main:?}"
+    );
+}
+
+/// A table cell's short word stays whole under the app's root at the largest text (the kit
+/// measured its columns for less padding than it drew).
+#[core::prelude::v1::test]
+fn a_tables_short_words_do_not_break_at_a_large_chat_size() {
+    use crate::design::tokens::scale::{self, Density};
+    use crate::model::{AppModel, FixtureBackend, fixture};
+    use crate::thread::data::HistoryItem;
+
+    let mut cx = headless_app();
+    cx.update(|cx| {
+        scale::set(18, 18, 18, Density::Comfortable);
+        crate::theme::apply_theme(ThemeChoice::T3Dark, cx);
+    });
+    // The height of the answer with `word` in the first column: the same for each word that fits.
+    let mut height = |word: &str| {
+        let text = format!(
+            "| Step | What it does | How long |\n|---|---|---|\n\
+             | {word} | `crates/native/src/thread/composer/view.rs` | 14 min 3 s |\n\
+             | {word} | reads every file of the project once | 1.2 s |\n"
+        );
+        let backend = FixtureBackend::new(fixture::snapshot());
+        backend.set_history("t1", vec![HistoryItem::Assistant { text, at_ms: 0 }]);
+        let shared = backend.clone();
+        let mut made = None;
+        let window: AnyWindowHandle =
+            open_window(&mut cx, size(px(1280.), px(800.)), |window, cx| {
+                let model = cx.new(|cx| {
+                    AppModel::with_snapshot(shared, fixture::snapshot(), cx)
+                });
+                let workspace = cx.new(|cx| {
+                    Workspace::with_model(UiState::default(), None, model, window, cx)
+                });
+                made = Some(workspace.clone());
+                cx.new(|cx| gpui_kit::component::Root::new(workspace, window, cx))
+            })
+            .into();
+        let workspace = made.expect("the workspace");
+        cx.update(|cx| {
+            let model = workspace.read(cx).model().clone();
+            model.update(cx, |m, cx| m.open("t1", cx));
+        });
+        cx.run_until_parked();
+        draw(&mut cx, window);
+        draw(&mut cx, window);
+        let frame = layout(&mut cx, window);
+        let body = frame
+            .dump()
+            .entries
+            .iter()
+            .find(|e| e.path.last().is_some_and(|s| s.starts_with("assistant-body")))
+            .map(|e| e.bounds.size.height)
+            .unwrap_or_else(|| panic!("no answer: {}", frame.dump().to_text()));
+        body
+    };
+    let one = height("a");
+    let (check, layout_word) = (height("check"), height("layout"));
+    scale::set(14, 14, 13, Density::Comfortable);
+    assert_eq!((check, layout_word), (one, one));
+}

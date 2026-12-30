@@ -410,7 +410,7 @@ pub(super) fn toast_spec(state: &State) -> ToastSpec {
             .description("Connection refused (127.0.0.1:11434)."),
         "loading" => ToastSpec::new(Kind::Loading, "Exporting threads"),
         "undo" => crate::model::undo_toast("Thread archived", "Port the command palette"),
-        _ => ToastSpec::new(Kind::Info, "A queued prompt could not start")
+        _ => ToastSpec::new(Kind::Warning, "A queued message could not start")
             .description("Another turn is running.")
             .action("Open thread"),
     }
@@ -775,7 +775,7 @@ mod tests {
                     .same_row("details-subagents-count", "details-subagents-chevron");
                 let said = layout.get("details-subagents-count").unwrap();
                 let ended = state.name == "subagents-ended";
-                let wanted = if ended { "3" } else { "1 waiting for you" };
+                let wanted = if ended { "3" } else { "1 waiting" };
                 assert_eq!(said.text.as_deref(), Some(wanted));
                 if open {
                     check

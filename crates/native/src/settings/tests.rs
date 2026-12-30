@@ -2145,6 +2145,26 @@ fn a_dialog_has_cancel_then_the_verb_at_its_right() {
     assert!((edge - px(17.)).abs() < px(0.5), "at the right: {edge:?}");
 }
 
+/// A page that could not be read can be read again, the app's settings and a page's own data
+/// alike (CP12.14).
+#[core::prelude::v1::test]
+fn a_page_that_could_not_be_read_offers_to_try_again() {
+    for section in [Section::General, Section::Memory] {
+        let mut rig = rig(MEDIUM);
+        rig.show(section);
+        rig.with(|v, _, cx| match section {
+            Section::Memory => v.show_reference(
+                |athena| athena.memory = Some(Err("the database is locked".into())),
+                cx,
+            ),
+            _ => v.show_load(Load::Failed("the database is locked".into()), cx),
+        });
+        rig.layout().check().inside("page-retry", "load-failed").assert();
+        rig.click("page-retry");
+        assert!(!rig.has("load-failed"), "{section:?}");
+    }
+}
+
 /// Flaw 60: six figures in a grid with no hole at any width, and a failed read can be tried again.
 #[core::prelude::v1::test]
 fn usage_fills_its_grid_and_offers_to_try_again() {

@@ -269,6 +269,12 @@ impl Tree {
         self.rebuild();
     }
 
+    /// The project's folder is being read again (stories).
+    pub fn hold_loading(&mut self) {
+        self.loads.insert(String::new(), Load::Loading);
+        self.rebuild();
+    }
+
     /// Opens or closes a folder row. `Some(dir)` when its entries must be asked for.
     pub fn toggle(&mut self, dir: &str) -> Option<String> {
         if self.open.contains(dir) {

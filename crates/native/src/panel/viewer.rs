@@ -316,6 +316,14 @@ impl FileView {
         self.loaded(self.generation, asked, line, Ok(read), window, cx);
     }
 
+    /// Shows `asked` as still being read (stories).
+    pub fn show_pending(&mut self, asked: &str, cx: &mut Context<Self>) {
+        self.generation += 1;
+        self.for_skill = false;
+        self.phase = Phase::Loading(asked.to_string());
+        cx.notify();
+    }
+
     /// Shows a refusal (stories).
     pub fn show_refused(&mut self, asked: &str, refused: Refused, cx: &mut Context<Self>) {
         self.generation += 1;

@@ -83,6 +83,7 @@ use crate::design::{
     Button, Confirm, EmptyState,
     button::{self, Variant, icon_button},
     details::details_toggle,
+    empty_state::sentence,
     icons::icon,
     motion,
     tokens::{Palette, text},
@@ -861,9 +862,16 @@ impl Render for ThreadView {
 
         let timeline = match phase {
             ThreadPhase::Failed(why) => {
+                let model = self.model.clone();
                 EmptyState::new("thread-failed", "Could not open this thread")
                     .icon(IconName::CircleAlert)
-                    .description(why)
+                    .description(sentence(&why))
+                    .child(
+                        Button::new("thread-retry", "Try again")
+                            .variant(Variant::Outline)
+                            .size(button::Size::Sm)
+                            .on_click(move |_, _, cx| model.update(cx, |m, cx| m.reload_failed(cx))),
+                    )
                     .into_any_element()
             }
             ThreadPhase::Loading | ThreadPhase::Ready => {

@@ -45,7 +45,7 @@ use crate::design::{
     a11y::AccessibleExt as _,
     button, icons, menu,
     scroll::ScrollAreaExt as _,
-    tokens::{radius, text},
+    tokens::{radius, scale, text},
 };
 use crate::design::tooltip::TipExt as _;
 use crate::dev::ProbeExt as _;
@@ -878,7 +878,10 @@ impl Render for PythonPicker {
                 self.name_view(&resolved, scope, error.as_deref(), &palette, cx)
             }
         };
-        selector::panel("python-menu", WIDTH, &palette)
+        // Wider with a larger text size: the search's hint cannot wrap or end in "…" (CP12.14).
+        let factor = scale::factor(scale::Kind::Ui).max(1.);
+        let fits = f32::from(window.viewport_size().width) - 32.;
+        selector::panel("python-menu", (WIDTH * factor).min(fits).round(), &palette)
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &AddVirtualEnvironment, _, cx| {
                 if this.step == Step::Search {

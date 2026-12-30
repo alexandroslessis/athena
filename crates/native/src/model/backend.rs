@@ -101,7 +101,8 @@ use athena_core::wake::Rest;
 use crate::thread::header_data::{
     DraftPlace, Exported, GitState, GitSummary, HeaderInfo, ThreadAgent,
 };
-use crate::thread::recording::Recording;
+use crate::thread::recording::{REPLAY_STEP, Recording};
+use super::replay::{Pace, Player, Prompt};
 
 /// The sidebar's view of the backend. Methods block; see the module docs.
 pub trait Backend: Send + Sync + 'static {
@@ -2654,10 +2655,10 @@ impl Backend for CoreBackend {
 
 /// Fake data in memory. Edits change the list as the core's would and are recorded; a failure can
 /// be scripted; events are sent by hand. Threads have the fixture's histories
-/// ([`super::fixture::history`]) unless given others; a prompt sent in one replays the recorded
-/// session (`--fixture --dev`) when a recording is set, else it is only recorded.
+/// ([`super::fixture::history`]) unless given others; a prompt sent in one plays the recorded
+/// turn (`--fixture --dev`, [`super::replay`]) when a recording is set, else it is only recorded.
 pub struct FixtureBackend {
-    state: Mutex<Snapshot>,
+    state: Arc<Mutex<Snapshot>>,
     log: Mutex<Vec<Op>>,
     failure: Mutex<Option<String>>,
     /// Why the next project removals have to wait, when a test or story set one.
@@ -2666,8 +2667,10 @@ pub struct FixtureBackend {
     removed: Mutex<HashMap<String, Taken>>,
     /// The prompts discarded from a queue, with their places, likewise.
     discarded: Mutex<HashMap<String, (usize, QueuedItem)>>,
-    sender: Mutex<Option<mpsc::UnboundedSender<CoreEvent>>>,
-    histories: Mutex<HashMap<String, Arc<Vec<HistoryItem>>>>,
+    sender: Arc<Mutex<Option<mpsc::UnboundedSender<CoreEvent>>>>,
+    histories: Arc<Mutex<HashMap<String, Arc<Vec<HistoryItem>>>>>,
+    /// The replayed turns; it shares the list, the histories, the controls and the sender.
+    player: Player,
     /// What [`Backend::background_processes`] answers, by thread.
     processes: Mutex<HashMap<String, Vec<ProcessSnapshot>>>,
     /// What [`Backend::background_subagents`] answers, by thread.
@@ -2685,7 +2688,6 @@ pub struct FixtureBackend {
     /// Pages asked for, as `(session, before)`.
     pages: Mutex<Vec<(String, Option<usize>)>>,
     sent: Mutex<Vec<(String, String)>>,
-    replay: Mutex<Option<Recording>>,
     thread_ops: Mutex<Vec<ThreadOp>>,
     /// What an edited message leaves as it is or puts back (nothing, unless a test or story says).
     edit_effects: Mutex<EditEffects>,
@@ -2703,11 +2705,12 @@ pub struct FixtureBackend {
     control_reads: Mutex<std::collections::HashMap<String, usize>>,
     exports: Mutex<Vec<(String, athena_core::export::Format)>>,
     /// The composer's footer: each thread's controls (a thread without set ones gets the default).
-    controls: Mutex<HashMap<String, Controls>>,
+    controls: Arc<Mutex<HashMap<String, Controls>>>,
     choices: Mutex<ModelChoices>,
     /// How many times the model list was read, and whether the next reads fail (CP8.10).
     choice_reads: Mutex<usize>,
     choices_fail: Mutex<Option<String>>,
+    history_fails: Mutex<HashMap<String, String>>,
     /// What [`Backend::agent_choices`] answers, and how often it was asked.
     agents: Mutex<(Vec<AgentChoice>, usize)>,
     /// What [`Backend::retrying`] answers.
@@ -2859,15 +2862,17 @@ pub struct FixtureBranches {
 
 impl FixtureBackend {
     pub fn new(snapshot: Snapshot) -> Arc<Self> {
+        let player = Player::default();
+        *player.state.lock().unwrap_or_else(|e| e.into_inner()) = snapshot;
         Arc::new(Self {
-            state: Mutex::new(snapshot),
+            state: player.state.clone(),
             log: Mutex::default(),
             failure: Mutex::default(),
             removal_blocked: Mutex::default(),
             removed: Mutex::default(),
             discarded: Mutex::default(),
-            sender: Mutex::default(),
-            histories: Mutex::default(),
+            sender: player.sender.clone(),
+            histories: player.histories.clone(),
             processes: Mutex::default(),
             children: Mutex::default(),
             rests: Mutex::default(),
@@ -2877,7 +2882,6 @@ impl FixtureBackend {
             todo_lists: Mutex::default(),
             pages: Mutex::default(),
             sent: Mutex::default(),
-            replay: Mutex::default(),
             thread_ops: Mutex::default(),
             edit_effects: Mutex::default(),
             headers: Mutex::default(),
@@ -2887,10 +2891,11 @@ impl FixtureBackend {
             git_reads: Mutex::default(),
             control_reads: Mutex::default(),
             exports: Mutex::default(),
-            controls: Mutex::default(),
+            controls: player.controls.clone(),
             choices: Mutex::new(Self::default_choices()),
             choice_reads: Mutex::new(0),
             choices_fail: Mutex::new(None),
+            history_fails: Mutex::default(),
             agents: Mutex::default(),
             composer_log: Mutex::default(),
             retrying: Mutex::default(),
@@ -2918,6 +2923,7 @@ impl FixtureBackend {
             python: Mutex::default(),
             found_editors: Mutex::new((vec![EditorChoice::zed(), EditorChoice::vs_code()], 0)),
             settings: Arc::new(crate::settings::fixture::FixtureSettings::sample()),
+            player,
         })
     }
 
@@ -3299,6 +3305,16 @@ impl FixtureBackend {
         *self.choices_fail.lock().unwrap_or_else(|e| e.into_inner()) = why.map(str::to_string);
     }
 
+    /// Makes every read of `session`'s history fail with `why`, or succeed again (stories and
+    /// tests).
+    pub fn fail_history(&self, session: &str, why: Option<&str>) {
+        let mut fails = self.history_fails.lock().unwrap_or_else(|e| e.into_inner());
+        match why {
+            Some(why) => fails.insert(session.to_string(), why.to_string()),
+            None => fails.remove(session),
+        };
+    }
+
     /// What the composer asked for so far, in order.
     pub fn composer_ops(&self) -> Vec<ComposerOp> {
         self.composer_log
@@ -3458,10 +3474,33 @@ impl FixtureBackend {
         self.sent.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Makes a sent prompt replay `recording`'s events (one every `step`), as a mock provider's
-    /// turn would arrive.
+    /// Makes a sent prompt play `recording`'s turn, one event every
+    /// [`REPLAY_STEP`], as a mock provider's turn would arrive.
     pub fn replay_on_submit(&self, recording: Recording) {
-        *self.replay.lock().unwrap_or_else(|e| e.into_inner()) = Some(recording);
+        self.player.set_recording(recording, Pace::Every(REPLAY_STEP));
+    }
+
+    /// The same, but the turn goes on only with [`Self::play`] (tests).
+    pub fn replay_by_hand(&self, recording: Recording) {
+        self.player.set_recording(recording, Pace::ByHand);
+    }
+
+    /// Plays the next `events` events of `session`'s replayed turn; false once it has ended.
+    pub fn play(&self, session: &str, events: usize) -> bool {
+        (0..events).all(|_| self.player.step(session))
+    }
+
+    /// Records a sent prompt, and with a replay set starts its turn.
+    fn submit_prompt(&self, session: &str, text: &str, prompt: Prompt) -> Result<(), String> {
+        self.sent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((session.to_string(), text.to_string()));
+        if let Some(message) = &*self.failure.lock().unwrap_or_else(|e| e.into_inner()) {
+            return Err(message.clone());
+        }
+        self.player.start(session, prompt);
+        Ok(())
     }
 
     /// What the next edited messages do besides cutting the thread.
@@ -3544,6 +3583,18 @@ impl FixtureBackend {
 }
 
 impl FixtureBackend {
+    /// What a replayed turn of `request` starts from.
+    fn prompt_of(request: &SendRequest) -> Prompt {
+        Prompt {
+            admission_id: request.admission_id.clone(),
+            text: request.shown_text().to_string(),
+            skills: request.skills.clone(),
+            images: crate::thread::composer::ComposerModel::row_images(&request.attachments),
+            files: crate::thread::composer::ComposerModel::row_files(&request.attachments),
+            stored: false,
+        }
+    }
+
     /// The thread a fixture's create makes.
     fn add_thread(&self, project: &str) -> Result<String, String> {
         if let Some(message) = self.scripted_failure() {
@@ -3569,6 +3620,8 @@ impl FixtureBackend {
             subagents: 0,
             awaits: false,
         });
+        drop(state);
+        self.set_history(&id, Vec::new());
         Ok(id)
     }
 }
@@ -3655,6 +3708,14 @@ impl Backend for FixtureBackend {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push((session.to_string(), before));
+        if let Some(why) = self
+            .history_fails
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+        {
+            return Err(why.clone());
+        }
         let items = self
             .histories
             .lock()
@@ -3831,6 +3892,12 @@ impl Backend for FixtureBackend {
             items.truncate(at + 1);
         }
         self.set_history(session, items);
+        let prompt = Prompt {
+            admission_id: "replay".into(),
+            stored: true,
+            ..Prompt::default()
+        };
+        self.player.start(session, prompt);
         Ok(())
     }
 
@@ -3876,8 +3943,12 @@ impl Backend for FixtureBackend {
             skills: request.skills.clone(),
         });
         self.set_history(&sent.session, items);
-        // A replay set with `replay_on_submit` plays out.
-        self.submit(&sent.session, &request.text)?;
+        // A replay set with `replay_on_submit` plays out; the history holds the message.
+        let prompt = Prompt {
+            stored: true,
+            ..Self::prompt_of(request)
+        };
+        self.submit_prompt(&sent.session, &request.text, prompt)?;
         Ok(Resent::Sent {
             put_back: effects.put_back,
         })
@@ -4009,45 +4080,22 @@ impl Backend for FixtureBackend {
     }
 
     fn submit(&self, session: &str, text: &str) -> Result<(), String> {
-        self.sent
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push((session.to_string(), text.to_string()));
-        if let Some(message) = &*self.failure.lock().unwrap_or_else(|e| e.into_inner()) {
-            return Err(message.clone());
-        }
-        let replay = self
-            .replay
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let sender = self
-            .sender
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        if let (Some(recording), Some(sender)) = (replay, sender) {
-            let session = session.to_string();
-            // A plain thread, as a provider's stream would arrive: the model drains the channel
-            // on its own task. Only `--fixture --dev` sets a replay.
-            std::thread::spawn(move || {
-                for event in recording.events_for(&session) {
-                    std::thread::sleep(crate::thread::recording::REPLAY_STEP);
-                    if sender.send(event).is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-        Ok(())
+        let prompt = Prompt {
+            admission_id: "replay".into(),
+            text: text.to_string(),
+            ..Prompt::default()
+        };
+        self.submit_prompt(session, text, prompt)
     }
 
     fn is_running(&self, session: &str) -> bool {
-        self.controls
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(session)
-            .is_some_and(|c| c.running)
+        self.player.plays(session)
+            || self
+                .controls
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(session)
+                .is_some_and(|c| c.running)
     }
 
     fn controls(&self, session: &str) -> Result<Controls, String> {
@@ -4057,13 +4105,15 @@ impl Backend for FixtureBackend {
             .unwrap_or_else(|e| e.into_inner())
             .entry(session.to_string())
             .or_default() += 1;
-        Ok(self
+        let mut controls = self
             .controls
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(session)
             .cloned()
-            .unwrap_or_else(Self::default_controls))
+            .unwrap_or_else(Self::default_controls);
+        controls.running |= self.player.plays(session);
+        Ok(controls)
     }
 
     fn draft_controls(&self) -> Result<Controls, String> {
@@ -4134,12 +4184,7 @@ impl Backend for FixtureBackend {
         if let Some(message) = self.scripted_failure() {
             return Err(message);
         }
-        let running = self
-            .controls
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get(session)
-            .is_some_and(|c| c.running);
+        let running = self.is_running(session);
         if running && request.steer {
             return Ok(Sent::Steered);
         }
@@ -4165,7 +4210,7 @@ impl Backend for FixtureBackend {
             return Ok(Sent::Queued);
         }
         // Not running: it starts (a replay set with `replay_on_submit` plays out).
-        self.submit(session, &request.text)?;
+        self.submit_prompt(session, &request.text, Self::prompt_of(request))?;
         Ok(Sent::Started)
     }
 
@@ -4319,6 +4364,7 @@ impl Backend for FixtureBackend {
         if let Some(message) = self.scripted_failure() {
             return Err(message);
         }
+        self.player.stop(session);
         Ok(())
     }
 
@@ -4478,6 +4524,16 @@ impl Backend for FixtureBackend {
         if let Some(message) = self.scripted_failure() {
             return Err(message);
         }
+        // "Send now" while a replayed turn plays: it is stopped and the prompt runs.
+        let next = match op {
+            QueueOp::SendNow(id) if self.player.plays(session) => self
+                .controls
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(session)
+                .and_then(|c| c.queue.iter().find(|q| &q.id == id).cloned()),
+            _ => None,
+        };
         self.update_controls(session, |c| match op {
             QueueOp::Remove(id) => {
                 if let Some(at) = c.queue.iter().position(|q| &q.id == id) {
@@ -4515,6 +4571,16 @@ impl Backend for FixtureBackend {
         self.emit(CoreEvent::QueueChanged {
             session_id: session.to_string(),
         });
+        if let Some(queued) = next {
+            self.player.interrupt(session);
+            let prompt = Prompt {
+                admission_id: queued.id,
+                text: queued.text,
+                skills: queued.skills,
+                ..Prompt::default()
+            };
+            self.player.start(session, prompt);
+        }
         Ok(())
     }
 

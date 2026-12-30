@@ -38,6 +38,52 @@ fn open(cx: &mut HeadlessAppContext, window: (f32, f32), state: UiState) -> AnyW
     any
 }
 
+/// [`open`] over a model of the test's own.
+fn open_over(
+    cx: &mut HeadlessAppContext,
+    window: (f32, f32),
+    state: UiState,
+    data: Option<std::path::PathBuf>,
+    model: impl FnOnce(&mut gpui_kit::Context<AppModel>) -> AppModel + 'static,
+) -> AnyWindowHandle {
+    cx.update(|cx| {
+        crate::theme::apply_theme(ThemeChoice::T3Dark, cx);
+        keymap::bind(cx);
+        palette::bind(cx);
+    });
+    let handle = open_window(cx, win(window), move |window, cx| {
+        let model = cx.new(model);
+        cx.new(|cx| Workspace::with_model(state, data, model, window, cx))
+    });
+    let any: AnyWindowHandle = handle.into();
+    with(cx, any, |ws, _, _| ws.skip_welcome());
+    cx.run_until_parked();
+    draw(cx, any);
+    any
+}
+
+/// A data folder that would not open: the screen names what to do and offers the folder
+/// (CP12.14). The button is not pressed: it would open Explorer.
+#[core::prelude::v1::test]
+fn the_failure_screen_offers_the_data_folder() {
+    let data = athena_testdir::tempdir().unwrap();
+    for (folder, offered) in [(Some(data.path().to_path_buf()), true), (None, false)] {
+        let mut cx = headless_app();
+        let handle = open_over(&mut cx, SMALL, UiState::default(), folder, |cx| {
+            let mut model = AppModel::starting();
+            model.fail("the database is locked".into(), cx);
+            model
+        });
+        let l = layout(&mut cx, handle);
+        assert_eq!(l.get("open-failed-folder").is_ok(), offered);
+        if offered {
+            let mut check = l.check();
+            check.inside("open-failed-folder", "open-failed");
+            check.assert();
+        }
+    }
+}
+
 /// [`open`] with a data folder, so the frame writes `native-ui.json` there.
 fn open_in(
     cx: &mut HeadlessAppContext,
@@ -236,9 +282,15 @@ fn the_frame_lays_out_at_small_medium_and_large_sizes() {
         for right in [false, true] {
             let state = state_with(right, true);
             let handle = open(&mut cx, window, state.clone());
-            let layout = layout(&mut cx, handle);
             let f = frame_layout(win(window), &state);
             let ctx = format!("{window:?} right {right}");
+            if right && f.right == 0. {
+                // Left open in a wider window, it does not cover the conversation in a narrow one
+                // until it is asked for.
+                assert!(layout(&mut cx, handle).get("right-panel").is_err(), "{ctx}");
+                press(&mut cx, handle, "ctrl-alt-b");
+            }
+            let layout = layout(&mut cx, handle);
             let mut check = layout.check();
             check
                 .same_row("sidebar", "content")
@@ -273,7 +325,20 @@ fn the_frame_lays_out_at_small_medium_and_large_sizes() {
                 "{ctx}"
             );
             if right {
-                assert_eq!(layout.get("right-panel").is_ok(), f.right > 0., "{ctx}");
+                // With no room beside the conversation it lies over it, against the right edge.
+                assert!(layout.get("right-panel").is_ok(), "{ctx}");
+                assert_eq!(layout.get("right-panel-over").is_ok(), f.right == 0., "{ctx}");
+                if f.right == 0. {
+                    assert_eq!(
+                        layout.bounds("right-panel").right().as_f32(),
+                        window.0,
+                        "{ctx}"
+                    );
+                    assert!(
+                        layout.bounds("right-panel").left().as_f32() >= f.sidebar - 0.5,
+                        "{ctx}"
+                    );
+                }
                 if f.right > 0. {
                     assert_eq!(width(&layout, "right-panel"), f.right, "{ctx}");
                     assert_eq!(
@@ -744,7 +809,7 @@ fn a_thread_result_opens_the_thread_and_the_title_bar_names_it() {
 // --- toasts ----------------------------------------------------------------------------------
 
 #[core::prelude::v1::test]
-fn toasts_stack_bottom_right_newest_lowest_and_expire() {
+fn toasts_stack_top_right_newest_lowest_and_expire() {
     let mut cx = headless_app();
     let handle = open(&mut cx, MEDIUM, UiState::default());
     let ids: Vec<_> = (0..4)
@@ -773,8 +838,9 @@ fn toasts_stack_bottom_right_newest_lowest_and_expire() {
         assert_eq!((pair[1].top() - pair[0].bottom()).as_f32(), toast::GAP);
     }
     let last = boxes.last().unwrap();
+    // Nothing at the right: at the window's edge.
     assert_eq!(last.right().as_f32(), MEDIUM.0 - toast::INSET);
-    assert_eq!(last.bottom().as_f32(), MEDIUM.1 - toast::INSET);
+    assert_eq!(boxes[0].top().as_f32(), crate::titlebar::HEIGHT + toast::TOP_GAP);
     assert!(boxes.iter().all(|b| b.size.width.as_f32() == toast::WIDTH));
     let mut check = l.check();
     check.inside("toasts", "workspace").no_overflow("toasts");
@@ -815,6 +881,156 @@ fn toasts_stack_bottom_right_newest_lowest_and_expire() {
     });
     draw(&mut cx, handle);
     assert!(layout(&mut cx, handle).get("toasts").is_err());
+}
+
+/// A notice stands beside the right panel and the thread's card, not over their rows and tabs,
+/// and never over the sidebar (CP12.14).
+#[core::prelude::v1::test]
+fn toasts_keep_clear_of_the_panel_the_card_and_the_sidebar() {
+    for (window, panel) in [(SMALL, false), (MEDIUM, false), (LARGE, false), (LARGE, true)] {
+        let mut cx = headless_app();
+        let mut state = UiState::default();
+        state.right_panel.open = panel;
+        let handle = open(&mut cx, window, state);
+        with(&mut cx, handle, |ws, _, cx| {
+            let id = ws.model().read(cx).snapshot().threads[0].id.clone();
+            ws.model().clone().update(cx, |m, cx| m.open(&id, cx));
+            ws.push_toast(ToastSpec::new(toast::Kind::Info, "Notice"), cx);
+        });
+        cx.run_until_parked();
+        draw(&mut cx, handle);
+        draw(&mut cx, handle);
+        let l = layout(&mut cx, handle);
+        let toasts = l.bounds("toasts");
+        let mut clear_of = vec!["sidebar"];
+        if window == LARGE && !panel {
+            clear_of.push("details-box");
+        }
+        if panel {
+            clear_of.push("right-panel");
+        }
+        for other in clear_of {
+            let bounds = l.bounds(other);
+            assert!(
+                !toasts.intersects(&bounds),
+                "{window:?} panel {panel}: {toasts:?} lies over {other} {bounds:?}"
+            );
+        }
+        assert!(toasts.right().as_f32() <= window.0, "{window:?}: {toasts:?}");
+    }
+}
+
+/// A window made narrow shows the conversation, not the panel that was beside it; asked for
+/// there, the panel lies over, and it and the details card never lie over each other (CP12.14).
+#[core::prelude::v1::test]
+fn the_panel_lies_over_the_conversation_only_when_asked_for() {
+    let mut cx = headless_app();
+    let handle = open(&mut cx, MEDIUM, state_with(true, true));
+    with(&mut cx, handle, |ws, _, cx| {
+        let id = ws.model().read(cx).snapshot().threads[0].id.clone();
+        ws.model().clone().update(cx, |m, cx| m.open(&id, cx));
+    });
+    cx.run_until_parked();
+    let resize = |cx: &mut HeadlessAppContext, to: (f32, f32)| {
+        with(cx, handle, |ws, _, cx| {
+            ws.set_frame_size(Some(win(to)));
+            cx.notify();
+        });
+        draw(cx, handle);
+    };
+    let there = |cx: &mut HeadlessAppContext, name: &str| layout(cx, handle).get(name).is_ok();
+    draw(&mut cx, handle);
+    assert!(there(&mut cx, "right-panel") && !there(&mut cx, "right-panel-over"));
+    resize(&mut cx, SMALL);
+    assert!(!there(&mut cx, "right-panel"), "the conversation is what is seen");
+    press(&mut cx, handle, "ctrl-alt-b");
+    assert!(there(&mut cx, "right-panel-over"));
+    // The details card takes its place, and the other way round.
+    with(&mut cx, handle, |ws, _, cx| ws.toggle_details(cx));
+    draw(&mut cx, handle);
+    assert!(there(&mut cx, "details-box") && !there(&mut cx, "right-panel"));
+    press(&mut cx, handle, "ctrl-alt-b");
+    assert!(there(&mut cx, "right-panel-over") && !there(&mut cx, "details-box"));
+    // Another thread is picked: its conversation is seen.
+    with(&mut cx, handle, |ws, _, cx| {
+        let id = ws.model().read(cx).snapshot().threads[1].id.clone();
+        ws.model().clone().update(cx, |m, cx| m.open(&id, cx));
+    });
+    cx.run_until_parked();
+    draw(&mut cx, handle);
+    assert!(!there(&mut cx, "right-panel"));
+    // Wide again, it is back beside the text.
+    resize(&mut cx, MEDIUM);
+    assert!(there(&mut cx, "right-panel") && !there(&mut cx, "right-panel-over"));
+}
+
+/// What is pressed at the top right stays in reach under a notice: the settings' close button,
+/// the find bar, the open tabs (CP12.14).
+#[core::prelude::v1::test]
+fn toasts_keep_clear_of_the_buttons_at_the_top_right() {
+    for window in [SMALL, MEDIUM, LARGE] {
+        let mut cx = headless_app();
+        let mut state = UiState::default();
+        state.thread_tabs = true;
+        let handle = open(&mut cx, window, state);
+        with(&mut cx, handle, |ws, _, cx| {
+            let id = ws.model().read(cx).snapshot().threads[0].id.clone();
+            ws.model().clone().update(cx, |m, cx| m.open(&id, cx));
+            ws.push_toast(ToastSpec::new(toast::Kind::Info, "Notice"), cx);
+        });
+        cx.run_until_parked();
+        draw(&mut cx, handle);
+        let clear = |cx: &mut HeadlessAppContext, other: &str| {
+            draw(cx, handle);
+            draw(cx, handle);
+            let l = layout(cx, handle);
+            let (toasts, other_box) = (l.bounds("toasts"), l.bounds(other));
+            assert!(
+                !toasts.intersects(&other_box),
+                "{window:?}: {toasts:?} lies over {other} {other_box:?}"
+            );
+        };
+        clear(&mut cx, "tab-bar");
+        with(&mut cx, handle, |ws, window, cx| ws.find_in_thread(window, cx));
+        clear(&mut cx, "find-bar-box");
+        with(&mut cx, handle, |ws, window, cx| ws.open_settings(None, window, cx));
+        clear(&mut cx, "settings-close");
+    }
+}
+
+/// An ordinary start is over before the page says that it is loading.
+#[core::prelude::v1::test]
+fn only_a_slow_start_says_so() {
+    let mut cx = headless_app();
+    let handle = open_over(&mut cx, SMALL, UiState::default(), None, |_| AppModel::starting());
+    assert!(layout(&mut cx, handle).get("starting").is_err());
+    cx.advance_clock(OPEN_HOLD * 2);
+    cx.run_until_parked();
+    draw(&mut cx, handle);
+    assert!(layout(&mut cx, handle).get("starting").is_ok());
+}
+
+/// The first run's two buttons stay inside their column in a small window at a large text size:
+/// they go one under the other (CP12.14).
+#[core::prelude::v1::test]
+fn the_first_runs_buttons_wrap_where_they_have_no_room() {
+    use crate::design::tokens::scale::{self, Kind};
+    let text = ui_state::TextPrefs::default().stepped(40);
+    let mut cx = headless_app();
+    let mut state = UiState::default();
+    state.text = text;
+    let handle = open_over(&mut cx, SMALL, state, None, |cx| {
+        let empty = crate::model::fixture::empty();
+        let backend = crate::model::FixtureBackend::new(empty.clone());
+        AppModel::with_snapshot(backend as _, empty, cx)
+    });
+    assert_eq!(scale::size(Kind::Ui), text.get(Kind::Ui));
+    let l = layout(&mut cx, handle);
+    let mut check = l.check();
+    check.inside("add-project-hero", "no-projects");
+    check.inside("start-without-project", "no-projects");
+    check.inside("no-projects", "main");
+    check.assert();
 }
 
 #[core::prelude::v1::test]

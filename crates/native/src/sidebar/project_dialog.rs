@@ -794,11 +794,14 @@ impl Render for ProjectDialog {
                     .gap(px(8.))
                     .when(editing, |d| {
                         d.child(
-                            Button::new("remove-project", "Remove project")
-                                // The question it asks says what is lost.
-                                .variant(Variant::GhostMuted)
-                                .size(button::Size::Sm)
-                                .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
+                            // Its words on the line of the fields above (CP12.14, look 1).
+                            div().ml(px(-button::Size::Sm.inset(false))).child(
+                                Button::new("remove-project", "Remove project")
+                                    // The question it asks says what is lost.
+                                    .variant(Variant::GhostMuted)
+                                    .size(button::Size::Sm)
+                                    .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
+                            ),
                         )
                     })
                     .child(div().flex_1())

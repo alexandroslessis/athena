@@ -9,7 +9,7 @@
 //! what it is in muted text), the highlighted one filled. A bare `/` lists "Commands", then
 //! "Skills" (the ones used recently first); typed, it is one list, best match first, a skill
 //! with a badge (CP12.9). At most 288 px
-//! tall and scrolling, "No matching files or folders." / "No matching command." when nothing
+//! tall and scrolling, "No matching files or folders" / "No matching command" when nothing
 //! fits. t3code anchors it to the composer (not to the caret), over the card's width; so do we.
 //! Picking a file or folder with Enter or a click makes a chip (the text under it is the
 //! reference the runtime reads, `@file:src/a.rs`); Tab on a folder walks into it (`@src/`), so
@@ -602,12 +602,12 @@ impl ComposerView {
             Trigger::Mention { .. } => match model.mentions() {
                 Some(m) if m.loading => "Searching workspace files...",
                 Some(m) if m.error.is_some() => "Could not search the files.",
-                _ => "No matching files or folders.",
+                _ => "No matching files or folders",
             },
             _ if model.commands_loading() || model.commands_refreshing() => {
                 "Reading the commands..."
             }
-            _ => "No matching command.",
+            _ => "No matching command",
         };
         div()
             .id("suggest-empty")
@@ -676,12 +676,7 @@ fn entry_parts(entry: &Entry) -> (IconName, String, String, Option<&'static str>
             (glyph, item.label.clone(), item.description.clone(), None)
         }
         Entry::Command(spec) => {
-            let glyph = match spec.origin {
-                CommandOrigin::Skill => IconName::Wrench,
-                CommandOrigin::Report => IconName::ChartColumn,
-                CommandOrigin::App => IconName::Command,
-                CommandOrigin::Builtin => IconName::Terminal,
-            };
+            let glyph = command_icon(&spec.name, spec.origin);
             (
                 glyph,
                 // What to write after it is said once it is picked (the ghost hint).
@@ -690,6 +685,28 @@ fn entry_parts(entry: &Entry) -> (IconName, String, String, Option<&'static str>
                 spec.origin.badge(),
             )
         }
+    }
+}
+
+/// A command's glyph: its own for the app's and the reports' (one chart for all of them said
+/// nothing, and `IconName::Command` is the Mac's key; CP12.14, look 1).
+fn command_icon(name: &str, origin: CommandOrigin) -> IconName {
+    match (origin, name) {
+        (CommandOrigin::Skill, _) => IconName::Wrench,
+        (_, "compact") => IconName::Shrink,
+        (_, "model") => IconName::Cpu,
+        (_, "new") => IconName::SquarePen,
+        (_, "settings") => IconName::Settings,
+        (_, "status") => IconName::Info,
+        (_, "context") => IconName::CircleGauge,
+        (_, "usage") => IconName::Coins,
+        (_, "insights") => IconName::ChartColumn,
+        (_, "diff") => IconName::FileDiff,
+        (_, "tools") => IconName::Terminal,
+        (_, "memory") => IconName::Brain,
+        (_, "refine") => IconName::Sparkles,
+        (CommandOrigin::Report, _) => IconName::ChartColumn,
+        _ => IconName::Terminal,
     }
 }
 

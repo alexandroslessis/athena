@@ -29,6 +29,8 @@ pub mod onboarding;
 pub mod palette;
 pub mod panel;
 #[cfg(test)]
+mod replay_tests;
+#[cfg(test)]
 mod scale_tests;
 pub mod select;
 pub mod settings;

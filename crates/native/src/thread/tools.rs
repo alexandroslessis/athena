@@ -303,11 +303,19 @@ impl SubTool {
         words.to_string()
     }
 
+    /// Its words, and that it failed: the red alone does not say it (CP12.14).
+    pub fn head(&self) -> String {
+        match self.failed {
+            true => format!("{} \u{b7} failed", self.words()),
+            false => self.words(),
+        }
+    }
+
     /// Its words and what they were about, as the line reads.
     pub fn line(&self) -> String {
         match self.preview.is_empty() {
-            true => self.words(),
-            false => format!("{}  {}", self.words(), self.preview),
+            true => self.head(),
+            false => format!("{}  {}", self.head(), self.preview),
         }
     }
 }

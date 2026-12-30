@@ -60,6 +60,21 @@ fn id(text: String) -> SharedString {
 const STAT_CELL: f32 = 112.;
 const STAT_GAP: f32 = 24.;
 
+/// The line of a row's small words (description, note, status): one for the three, at every text
+/// size.
+fn small_line() -> gpui_kit::Pixels {
+    let factor = crate::design::tokens::scale::factor(crate::design::tokens::scale::Kind::Ui);
+    px((18. * factor).round())
+}
+
+/// From the settings' top edge to the end of the page's header (its title and the close button).
+pub(crate) fn header_height() -> f32 {
+    PAGE_PAD + text::XL.line_height().as_f32().max(control::SM.as_f32())
+}
+
+/// The room of the word after a number field ("requests / day" is the longest).
+const UNIT_WIDTH: f32 = 88.;
+
 /// How many figures stand side by side: the most that fit and leave no hole in the last row.
 fn stat_columns(page_width: f32, figures: usize) -> u16 {
     let factor = scale::factor(scale::Kind::Ui);
@@ -278,6 +293,7 @@ impl SettingsView {
             .bg(palette.sidebar.hsla())
             .border_r_1()
             .border_color(palette.sidebar_border.hsla())
+            .rounded_l(px(self.corner))
             .child(if rail {
                 icon_button("nav-search", IconName::Search, "Search settings")
                     .variant(Variant::GhostMuted)
@@ -673,8 +689,16 @@ impl SettingsView {
                             .probe(),
                     )
                     .when_some(spec.unit.clone(), |d, unit| {
+                        // One width for every unit word, so that fields of a group start at one
+                        // place (CP12.14, look 1).
+                        let numbers = spec.kind == FieldKind::Number && !stacked;
+                        let width = UNIT_WIDTH
+                            * crate::design::tokens::scale::factor(
+                                crate::design::tokens::scale::Kind::Ui,
+                            );
                         d.child(
                             div()
+                                .when(numbers, |d| d.w(px(width)).flex_shrink_0())
                                 .text_size(text::XS.size())
                                 .text_color(palette.muted_foreground.hsla())
                                 .child(unit),
@@ -1242,7 +1266,7 @@ impl SettingsView {
                                         .id(id(format!("desc:{}", spec.id)))
                                         .max_w(px(672.))
                                         .text_size(text::XS.size())
-                                        .line_height(px(18.))
+                                        .line_height(small_line())
                                         .text_color(palette.muted_foreground.hsla())
                                         .child(spec.description.clone())
                                         .when_some(spec.description_tip.clone(), |d, tip| {
@@ -1259,6 +1283,7 @@ impl SettingsView {
                                         .id(id(format!("note:{}", spec.id)))
                                         .max_w(px(672.))
                                         .text_size(text::XS.size())
+                                        .line_height(small_line())
                                         .text_color(palette.muted_foreground.hsla())
                                         .child(note)
                                         .when_some(spec.note_tip.clone(), |d, tip| {
@@ -1275,6 +1300,7 @@ impl SettingsView {
                                         .id(id(format!("status:{}", spec.id)))
                                         .max_w(px(672.))
                                         .text_size(text::XS.size())
+                                        .line_height(small_line())
                                         .text_color(color.hsla())
                                         .child(message)
                                         .probe(),
@@ -1424,7 +1450,7 @@ impl SettingsView {
             move |_, cx| scrim.update(cx, |this, cx| this.cancel_confirm(cx)),
             cx,
         );
-        Some(layer.probe().into_any_element())
+        Some(layer.rounded(px(self.corner)).probe().into_any_element())
     }
 
     /// The close button at the panel's top right (t3code's `AppRouteModalClose`), beside the
@@ -1519,6 +1545,12 @@ impl SettingsView {
                     EmptyState::new("load-failed", if section.reads_own_data() { "This page could not be read" } else { "The settings could not be read" })
                         .icon(IconName::CircleAlert)
                         .description(why)
+                        .child(
+                            Button::new("page-retry", "Try again")
+                                .variant(Variant::Outline)
+                                .size(button::Size::Sm)
+                                .on_click(cx.listener(|this, _, _, cx| this.retry_page(cx))),
+                        )
                         .into_any_element(),
                 ),
                 Load::Ready => {
@@ -1676,6 +1708,7 @@ impl Render for SettingsView {
             .flex()
             .size_full()
             .overflow_hidden()
+            .rounded(px(self.corner))
             .bg(palette.background.hsla())
             .text_color(palette.foreground.hsla())
             .text_size(text::SM.size())

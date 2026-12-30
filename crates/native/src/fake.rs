@@ -228,7 +228,7 @@ pub fn notices() -> Vec<crate::design::ToastSpec> {
     use crate::design::toast::{Kind, ToastSpec};
     vec![
         ToastSpec::new(Kind::Success, "Review finished").description("2 memory notes were saved."),
-        ToastSpec::new(Kind::Warning, "A queued prompt could not start")
+        ToastSpec::new(Kind::Warning, "A queued message could not start")
             .description("Another turn is running.")
             .action("Open thread"),
         ToastSpec::new(Kind::Error, "The turn failed").description("Connection refused."),

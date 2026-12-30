@@ -92,8 +92,11 @@ pub const DIFF_LINES: usize = 8;
 /// The most the whole drawer takes (`max-h-[min(24rem,40dvh)]`): a question with a long text
 /// scrolls inside it.
 pub const BODY_MAX: f32 = 384.;
+/// What a subagent's question keeps of its text and choices in a low pane, before the whole card
+/// scrolls.
+const LEAST_QUESTION: f32 = 64.;
 /// What the answer field says when there are choices, and when there are none (t3code's words).
-pub const FIELD_HINT: &str = "Type your own answer, or leave this blank to use the selected option";
+pub const FIELD_HINT: &str = "Or type your own answer";
 pub const FIELD_ONLY: &str = "Type your answer";
 /// The first in the right panel, which is too narrow for all of it.
 pub const FIELD_HINT_SHORT: &str = "Or type your own answer";
@@ -1079,6 +1082,9 @@ impl ComposerView {
             .flex()
             .flex_col()
             .w_full()
+            // In a low pane the question and its choices scroll: the field and Send stay in
+            // sight (CP12.14).
+            .when(self.of_child, |d| d.min_h_0())
             .child(self.header(
                 "question-header",
                 IconName::MessageCircleQuestionMark,
@@ -1093,6 +1099,7 @@ impl ComposerView {
                     .id("ask-body")
                     .flex()
                     .flex_col()
+                    .when(self.of_child, |d| d.min_h(px(LEAST_QUESTION)))
                     .max_h(px(self.tallest_question()))
                     .overflow_y_scroll()
                     // Its children: the question and a row for each choice

@@ -398,7 +398,8 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
 - **Resize handles of our own.** The frame does not use Kit's `h_resizable`: a handle is an
   absolutely positioned 6 px `div` with `on_drag` and one `on_drag_move` on the root that sets
   *one* size (`Workspace::drag_border`), so no other pane can move. Sizes are decided by the pure
-  `frame_layout` (the right panel hides when the window is too narrow, the sidebar gives way first).
+  `frame_layout` (with too little room the sidebar gives way first, then the right panel has no place
+  beside the conversation; asked for there, it lies over it: `Workspace::right_shown`, CP12.14).
   The handle itself is `design::resize::handle` (the cursor, the drag, a double click to reset).
 - **The wheel goes to every scroll area under the pointer** (found 2026-12-10, v0.5.1's report). In the GPUI we
   pin, a scrolling `div`, a `uniform_list` and a `list` move by every wheel event over them and never stop it:
@@ -437,6 +438,16 @@ The editor agent (`crates/acp`, `athena-acp.exe`, [docs/acp/](acp/README.md)):
   in `render`, never in a `const` or on a background thread (it reads 100 % there). A fixed row
   height that holds text must grow with it (`thread/cards.rs` `line_h()`: a fixed 18 px row cut
   the 140 % step's 17 px text); a layout test at the largest step finds the rest.
+- **GPUI's ellipsis measures every character in the element's own font** (CP12.14). A line of two fonts (a
+  name, then a command in the code font) lost its end with no "…". `cut_line` in `thread/now.rs` cuts such a line
+  by hand.
+- **GPUI clips children to a rectangle, not to rounded corners** (CP12.14). What paints to the edge of a rounded
+  box rounds its own corners (`SettingsView::set_corner`).
+- **GPUI Kit's tables measure their columns for 12 px of cell padding but draw it in rems** (CP12.14), so at a
+  large text size short words broke. The padding is set in pixels (`thread/markdown.rs`).
+- **What lies at the conversation's top right moves with what is there** (CP12.14): notices start under the title
+  bar, the open tabs, the find bar or the settings' close button, and beside the right panel and the details card.
+  Something new that is pressed in that corner is added to the notices' place in `workspace.rs`.
 - **Hover holds toasts.** While the pointer is over the toast stack none expires (t3code's
   behaviour); a test that ticks the clock must move the pointer away first. Dismissing the last
   toast under the pointer removes the stack, so no "pointer left" arrives: `Toasts::dismiss` ends

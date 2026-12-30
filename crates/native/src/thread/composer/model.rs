@@ -1078,7 +1078,7 @@ impl ComposerModel {
         let Some(session) = self.session().map(str::to_string) else {
             cx.emit(ComposerEvent::Notice {
                 title: "Nothing to compact yet".to_string(),
-                why: "Send a message first: /compact summarizes a thread's conversation."
+                why: "Send a message first: /compact summarises a thread's conversation."
                     .to_string(),
             });
             return;

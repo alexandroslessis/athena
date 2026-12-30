@@ -469,6 +469,9 @@ impl ThreadNow {
             .w_full()
             .h(text::XS.line_height())
             .overflow_hidden()
+            // Without it the first name stayed on the line at its least width, clipped with no
+            // "…" where there was less room than that (CP12.14, look 1).
+            .child(div().w(px(0.)).h_full())
             .children(names)
             .probe();
         let names = div()
@@ -627,6 +630,59 @@ fn more_names(widths: Vec<f32>, color: Hsla, window: &Window) -> AnyElement {
     .into_any_element()
 }
 
+/// The names on one line, cut with "…" where they stop having room. Painted by hand: GPUI's own
+/// ellipsis measures every character in the element's font, so a command in the code font lost
+/// its last characters with no mark.
+fn cut_line(
+    shown: SharedString,
+    parts: Vec<(usize, bool)>,
+    color: Hsla,
+    mono: SharedString,
+) -> AnyElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            let style = window.text_style();
+            let run = |len: usize, code: bool| {
+                let mut run = style.to_run(len);
+                run.color = color;
+                if code {
+                    run.font.family = mono.clone();
+                }
+                run
+            };
+            let (size, line_h) = (text::XS.size(), text::XS.line_height());
+            let system = window.text_system();
+            let runs: Vec<_> = parts.iter().map(|(len, code)| run(*len, *code)).collect();
+            let mut line = system.shape_line(shown.clone(), size, &runs, None);
+            // A pixel of give: the place is measured rounded.
+            if line.width > bounds.size.width + px(1.) {
+                let mark = "\u{2026}";
+                let measured = system.shape_line(mark.into(), size, &[run(mark.len(), false)], None);
+                let room = (bounds.size.width - measured.width).max(px(0.));
+                let end = line.index_for_x(room).unwrap_or(0);
+                let kept = shown[..end]
+                    .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
+                let mut left = kept.len();
+                let mut runs = Vec::new();
+                for (len, code) in &parts {
+                    let len = (*len).min(left);
+                    left -= len;
+                    if len > 0 {
+                        runs.push(run(len, *code));
+                    }
+                }
+                runs.push(run(mark.len(), false));
+                let cut = SharedString::from(format!("{kept}{mark}"));
+                line = system.shape_line(cut, size, &runs, None);
+            }
+            let _ = line.paint(bounds.origin, line_h, TextAlign::Left, None, window, cx);
+        },
+    )
+    .size_full()
+    .into_any_element()
+}
+
 /// The names of the jobs after the title, a command's in the code font.
 fn names_text<'a>(
     names: impl Iterator<Item = (&'a str, bool)>,
@@ -635,12 +691,16 @@ fn names_text<'a>(
 ) -> AnyElement {
     let mut all = String::new();
     let (mut colors, mut fonts) = (Vec::new(), Vec::new());
+    // Each name and comma with its length and whether it is in the code font, for `cut_line`.
+    let mut parts = Vec::new();
     for (name, command) in names {
         if !all.is_empty() {
             all.push_str(", ");
+            parts.push((2, false));
         }
         let start = all.len();
-        all.push_str(name);
+        all.push_str(&name.replace('\n', " "));
+        parts.push((all.len() - start, command));
         // A highlight of its own for each name makes it a run of its own, which the font
         // override needs.
         colors.push((start..all.len(), HighlightStyle::color(color)));
@@ -661,9 +721,8 @@ fn names_text<'a>(
         .flex_shrink(1.)
         .flex_basis(px(least))
         .min_w(px(least))
-        .truncate()
-        .text_color(color)
-        .child(text())
+        .overflow_hidden()
+        .child(cut_line(shown.clone(), parts, color, mono))
         .probe_text(shown.clone());
     // With less room than that they go to the second line, which is not shown: a lone "…" says
     // nothing. The empty box is what the first line holds then. The hidden text gives the place

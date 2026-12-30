@@ -449,6 +449,8 @@ pub struct SettingsView {
     pub(crate) pin_end: bool,
     /// The width the frame gives the screen.
     pub(crate) width: f32,
+    /// See [`Self::set_corner`].
+    pub(crate) corner: f32,
     /// The section list shown over the page in compact mode.
     pub(crate) nav_open: bool,
     pub(crate) focus: FocusHandle,
@@ -528,6 +530,7 @@ impl SettingsView {
             nav_reveal: true,
             pin_end: false,
             width: 1100.,
+            corner: 0.,
             nav_open: false,
             focus: cx.focus_handle(),
             nav_focus: cx.focus_handle().tab_stop(true),
@@ -570,6 +573,17 @@ impl SettingsView {
         }
     }
 
+    /// "Try again" on a page that could not be read: reads it once more.
+    pub(crate) fn retry_page(&mut self, cx: &mut Context<Self>) {
+        if self.section.reads_own_data() {
+            self.load_own(self.section, cx);
+        } else {
+            self.load = Load::Loading;
+            self.reload(cx);
+        }
+        cx.notify();
+    }
+
     /// Opens on a section of the Athena group too (a card's "Open memory").
     pub fn section(&self) -> Section {
         self.section
@@ -608,9 +622,23 @@ impl SettingsView {
         self.width = width;
     }
 
+    /// The radius of the frame the settings are drawn in (0: none). What paints to the edges
+    /// rounds its own corners: GPUI clips children to a rectangle only.
+    pub fn set_corner(&mut self, corner: f32) {
+        self.corner = corner;
+    }
+
     /// Keeps the page scrolled to its end (stories).
     pub fn pin_page_to_end(&mut self) {
         self.pin_end = true;
+    }
+
+    /// Shows the screen while its data is read, or after a read that failed (stories): a read on
+    /// its way is dropped.
+    pub fn show_load(&mut self, load: Load, cx: &mut Context<Self>) {
+        self.reads += 1;
+        self.load = load;
+        cx.notify();
     }
 
     /// The clock the ages are told from (fixtures: a fixed one).
@@ -1983,6 +2011,8 @@ impl SettingsView {
     /// Gives the screen what the core would have said, without reading (the gallery's stories and
     /// the snapshot harness draw a frame twice and must not wait for a background read).
     pub fn show_data(&mut self, data: Data, models: Vec<ModelOpt>, cx: &mut Context<Self>) {
+        // The read the screen began with would put its own data over this one.
+        self.reads += 1;
         self.data = Some(data);
         self.load = Load::Ready;
         self.models = models;

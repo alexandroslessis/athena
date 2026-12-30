@@ -55,6 +55,7 @@ pub mod backend;
 pub mod fixture;
 pub mod import;
 pub mod models;
+pub mod replay;
 pub mod update;
 
 pub use backend::{Backend, CoreBackend, FixtureBackend};
@@ -1323,7 +1324,7 @@ impl AppModel {
                 session_id, error, ..
             } => {
                 let title = self.title_of(&session_id);
-                let spec = ToastSpec::new(Kind::Warning, "A queued prompt could not start")
+                let spec = ToastSpec::new(Kind::Warning, "A queued message could not start")
                     .description(format!("{title}: {error}"))
                     .action("Open thread");
                 self.toast(spec, Some(ToastLink::Thread(session_id)), cx);

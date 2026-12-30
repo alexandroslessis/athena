@@ -473,7 +473,8 @@ fn everything_fits_the_narrowest_panel_and_the_lowest_window() {
                 let area = layout.bounds("subagent-composer-area");
                 assert!(part.left() >= area.left() + px(12.), "{name} {part:?} {area:?}");
                 assert!(part.right() <= area.right() - px(24.), "{name} {part:?} {area:?}");
-                if height > low {
+                // A question's field and Send stay in sight in the lowest window too (CP12.14).
+                if height > low || *name == "ask-send" {
                     check.inside(name, "subagent-composer-area").apart(name, "subagent-composer");
                 }
             }

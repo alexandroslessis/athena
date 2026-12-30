@@ -93,7 +93,7 @@ apps**, in the taskbar's settings.)
 
 ### Undo
 
-What can be brought back is done at once, without a question, and a notice at the bottom right says
+What can be brought back is done at once, without a question, and a notice at the top right says
 what happened, with **Undo** for 8 seconds: archiving a thread, removing a project, archiving a
 skill, and taking a queued message out of the queue. **Undo** puts the thread back with its pin and
 tab, the project with everything that was in it, the queued message at its place in the queue (it
@@ -180,7 +180,7 @@ double-click the title to rename it. The menu (also a right click there) has **R
   formatting inside it (`the parser` where only "parser" is bold) is not found as one phrase;
   each word is. A folded code block in a message with a match is opened. `Esc` closes the bar
   and leaves the thread where you are; the next `Ctrl+F` brings back the same words.
-- **When the context was compacted:** when Athena summarizes a long conversation to free up
+- **When the context was compacted:** when Athena summarises a long conversation to free up
   context (on its own near the window, or with `/compact`), the thread shows "Compacting context"
   with a fold icon while it works (the same line says when it is done), then leaves a thin line across
   the thread where it happened:
@@ -223,7 +223,7 @@ double-click the title to rename it. The menu (also a right click there) has **R
   Once the thread has skills, a **Skills** row follows with their number. Click it for a list of each
   one's name and how it came in: **automatically** (attached because it fit a message), **by you** (named
   with `/`) or **by the agent**. Click a name to read the skill in the right panel. A skill whose
-  text a compaction summarized away is no longer listed.
+  text a compaction summarised away is no longer listed.
 
   In both lists the arrow keys move, `Enter` opens the marked row and `Esc` closes the list.
 - **Switching branches:** click the branch row of the details card (its name or its arrow). A list

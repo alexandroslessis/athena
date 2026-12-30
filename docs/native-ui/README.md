@@ -22,12 +22,12 @@ in v0.5.8, and its third (CP11.11 to CP11.16) came out as v0.5.9 (2026-12-23);
 its fourth (CP11.17 to CP11.20) came out as v0.5.10 (2026-12-23);
 its fifth (CP11.21 to CP11.23) came out as v0.5.11 (2026-12-24);
 its sixth and last (CP11.24 to CP11.26) came out as v0.5.12 on 2026-12-24.
-Phase 12 (subagents in the right panel, and a polished interface) is under way: its first window
+Phase 12 (subagents in the right panel, and a polished interface) is done (2026-12-30): its first window
 (CP12.6, CP12.1, CP12.2) came out as v0.5.13 on 2026-12-25; its second (CP12.3, CP12.4, CP12.5) came
 out as v0.5.14 on 2026-12-25; its third (CP12.7, CP12.8, CP12.9) came
 out as v0.5.15 on 2026-12-26. v0.5.16 (2026-12-26) is six fixes outside the checkpoints (PHASES.md, "Fixes in
-v0.5.16"); its fourth window is built (CP12.10, CP12.11) and ships together with the fifth as
-v0.5.17.
+v0.5.16"); its fourth window (CP12.10, CP12.11) and its fifth and last (CP12.12 to CP12.14) are built and
+ship together as v0.5.17.
 
 ## The goal
 
@@ -185,6 +185,8 @@ pixels: a 400x200 crop is about 100, a full window about 2,800).
    headless wgpu renderer with the real DirectWrite text, no window), crop it, and compare with the
    baselines in `crates/native/snapshots/`. A difference writes `.actual.png` and `.diff.png` into
    `target/claude/snapshots/`; only those are looked at. `check.ps1 -Update` accepts them.
+   For a look at every screen and state at once there is `scripts/native/renders.ps1`, with the
+   alignment check over the element dump (`dev/align.rs`; docs/TESTING.md, "Renders for a looker").
 3. **A subagent looks at the images** and answers in text ("row 3: icon 2px below the label"), so
    images never enter the orchestrating session. A diff is accepted only after a verdict of
    "expected: what changed and why".
@@ -200,7 +202,9 @@ powershell -NoProfile -File scripts/native/a11y-check.ps1       # Windows UI Aut
 - The scripts build into `target/claude`, never the user's `target/debug`, and run with
   `ATHENA_HOME=target/native-test`. Captures and dumps are of **our own instance only**, never the
   user's app or `%APPDATA%`; only stop processes whose path is under `target\claude`.
-- `athena.exe --fixture` runs the app on the fake backend (no data folder needed); `--dev`,
+- `athena.exe --fixture` runs the app on the fake backend (no data folder needed). With `--dev` a
+  sent message plays the recorded turn (`model/replay.rs`): the message is shown, **Stop** ends the
+  turn, and a queued message runs after it. `--dev`,
   `--dev-provider`, `--dev-send` and `--dev-answer` drive a turn against a mock provider;
   `--theme`, `--quit-after` and `--no-stream` do what they say. A build with `--features dev`
   writes the element dump with `--dump <file>` (half a second after start) or F12

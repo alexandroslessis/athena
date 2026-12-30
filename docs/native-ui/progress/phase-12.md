@@ -2328,3 +2328,569 @@ New tests: one for each of 1 to 4 and 6 to 10 (5 and the overlapping reads of 10
 accepted: the 24 above and `project-dialog-t3-light`/`-dark` (the ellipsis). `palette`, `sidebar-remove`, `usage` and
 `project-dialog` were looked at again after the fixes, the others are on the visual check's word.
 `scripts/native/check.ps1` is green after it.
+
+## CP12.14 — Every screen in every state
+
+Model: Sonnet 5.6, effort high (subagent)
+
+First pass: the two helps, the states, the renders and the certain flaws. The look beside t3code is the next agent's.
+
+### The two helps
+
+- **Alignment check** (`crates/native/src/dev/align.rs`, 6 tests): from the element dump, neighbours whose left edges,
+  content edges, heights, centres or gaps differ by 1 to 4 px. Heights of things in a column are compared only for the
+  same kind of row, side by side only for things with a box or a role. Not a test: most of what it lists is on purpose.
+- **A replay true to a turn** (`crates/native/src/model/replay.rs`, `replay_tests.rs`, 4 tests through the real frame):
+  with `--fixture --dev` a sent message is shown, **Stop** is there while the recorded turn plays and ends it, a queued
+  message runs after, **Send now** interrupts, and the thread keeps what was said.
+
+### Inventory
+
+"Screens" are drawn as the app draws them (`crates/native/src/gallery/renders.rs`, 53 of them, in `base/`, `sheets/`,
+`all/`); "stories" are the gallery's (`stories/<story>--<theme>--t<size>-s<scale>.png`, one sheet of its states). New
+in this checkpoint: the nine `states-*` stories (`gallery/states.rs`).
+
+| Area | Screens | Stories and the states they add |
+|---|---|---|
+| Frame, title bar, start | start, start-no-projects, app-starting, app-failed | app-frame, app-details-over, app-frame-tabs, tab-bar, title-bar, empty-states, taskbar-count; **states-app** (starting, failed) |
+| Sidebar | sidebar-many, sidebar-delete-question, sidebar-project-dialog | sidebar (hover, selected, waiting, failed, done), sidebar-more (rename), sidebar-corners, sidebar-waiting, sidebar-remove, sidebar-containers, project-dialog; **states-sidebar** (40 threads, long names, keyboard focus) |
+| Conversation | thread, thread-long, thread-turn-{thinking,running,done,queued,failed}, thread-empty, thread-load-failed, thread-find | thread, thread-live, thread-turn, thread-timeline, thread-files, -skills, -edit, -loaded, -navigator, -compaction, -edge, -retry, -subagents, -subagents-waiting, -background, -now, -background-told, -find, -readable, thread-tools-{command,edit,lookup,agent,group,long}, thread-activity, thread-live-output, thread-tools-footer; **states-thread** (load failed) |
+| Questions | thread-ask-{approval,edit,choices} | composer-asks, composer-reason, composer-subagent-asks |
+| Message box | composer-long, composer-model-picker, composer-mode-menu, composer-slash-menu, composer-at-menu | composer, composer-menus, composer-new, composer-queue, composer-agents, composer-drop, composer-mentions, composer-commands, composer-skills, composer-attachments, composer-models; **states-composer** (models loading, failed, none match) |
+| New thread | new-thread | new-thread |
+| Header, details card | details-card | thread-header, thread-details, -skills, -todos, -subagents, -agent, branch-selector, python-selector |
+| Palette, finder | palette, palette-no-match, panel-finder | palette, file-finder; **states-palette** (searching, long titles) |
+| Files tab | panel-files, panel-file | panel-files, panel-files-edit, panel-folders, panel-skill; **states-files** (loading, read failed, empty folder, long names, file loading, file too large) |
+| Subagents tab | panel-subagents | panel-subagents, panel-subagent, panel-subagents-narrow |
+| Settings | settings-<each of the 18 sections> | settings, settings-modal, settings-modal-narrow, settings-updates, settings-import, athena-memory, -skills, -agents, -staging, -learned; **states-settings** (keybindings, data, loading, failed, archived empty, memory loading and failed, no skills, staging loading) |
+| Usage | settings-usage | usage (populated, whole, narrow, loading, empty, failed) |
+| Welcome | welcome | welcome (new, ready, narrow); **states-welcome** (loading, failed) |
+| Toasts | toasts | toast (every kind, loading, action, undo); **states-toast** (long, stacked) |
+| Menus and parts | | context-menus, tool-selection, tree-menus, button-states, button-{default,outline,ghost,ghost-muted,destructive} (hover, pressed, focused, disabled), button-sizes, icon-button, list-row, thread-row, thread-row-status, section-header, panel, badge, kbd, tooltip, empty-state, middle-truncate, tokens-swatches |
+
+Hover, focus and pressed are shown where a component's or a screen's story sets them; not every control of every screen
+has its own picture of them. The diff page (`panel-diff`) has its stories but no screen render.
+
+### Renders
+
+One command, about 20 minutes: `powershell -NoProfile -File scripts/native/renders.ps1` (`-Only <text>`,
+`-Part screens|stories|findings`). Output, not committed, in `C:\Users\alexandros\repos\athena-n12\target\claude\renders\`.
+**6068 pictures** (about 1 GB): 106 in `base\`, 212 screen sheets, 952 story sheets (520 story states), and the single
+screen pictures in `all\`. `index.txt` names the screens and stories.
+
+Look in this order, so that not every picture is opened:
+
+1. `findings.txt` (cut labels and alignment, per place).
+2. `base\<screen>--<theme>.png`: each screen once (1280x800, text 14, 100%), 106 pictures.
+3. `sheets\<screen>--<theme>--s<100|150>.png`: three widths (640, 1280, 1920) across, text 12, 14, 18 down, at half
+   size, 212 sheets. Start with `t3-dark--s100`; open a light or a 150% sheet to check what you saw.
+4. `stories\<story>--<theme>--t<12|14|18>-s<100|150>.png` (only t14 is drawn at 150%): start with
+   `t3-dark--t14-s100`, 119 sheets.
+5. `all\<screen>\<theme>-w<width>-t<text>-s<scale>.png` for a detail at full size.
+
+### t3code references (`docs/native-ui/reference/t3code/`)
+
+Dark only; there is none for Settings, toasts, the empty states or the light theme.
+
+| For | Images |
+|---|---|
+| Frame, sidebar | app-empty-dark.png, app-sidebar_closeup-dark.png, app-sidebar_collapsed.png, sidebar.png, button-sidebar_toggle-hover.png, buttons-sidebar-down.png, button-session-variants-{default,hover,selected}.png |
+| Conversation | app-thread-dark.png, app-codeblock_closeup-dark.png, app-hover_reply_closeup-dark.png, app-message_navigator-hover-dark.jpg, background-line-details.png |
+| Message box | composer-model-picker.png, composer-model-picker-{favourites,permission}.png, composer-slash-commands.png, composer-footer_branch-dark.jpg, new-thread-composer-row.png |
+| Details card | app-thread-options.png, thread-details-card-dark.jpg, app-thread-details_open-maximized-dark.jpg, sidebar-thread-details.png, sidebar-thread-details-hover.png, details-*.png |
+| Panel, palette | sidebar-right.png, sidebar-filetree.png, subagents-*.png, palette-actions.png |
+
+### Fixed here
+
+1. **The model list in a small window** went under the sidebar, which hid the models' names (640 px wide). The picker
+   now takes its room from the main column (`thread/composer/view.rs`; test in `scale_tests.rs`).
+2. **Titles too long for the command palette and the file finder** stopped in the middle of a letter: the bold matches
+   were separate boxes, so no ellipsis. One run of text now (`palette.rs`, `highlighted`; test beside it).
+3. **The probe** measured text at its parent's size, so time labels read as cut (`dev/probe.rs`).
+
+### Alignment findings, not changed
+
+Seen in the pictures or in `findings.txt`, and left because it is on purpose or not certain:
+
+- Footer: the model chip is 28 px beside a 32 px Send and Stop (t3code too).
+- Files toolbar: 24 px icon buttons beside a 28 px search field. Find bar, diff bar and the queue's **Send now** (at
+  text 18) mix 24 and 27 or 28 px in the same way.
+- Changed files head: the fold button is 20 px, **Open diff** 24 px. Subagent header: back 24 px, avatar 20 px.
+- Command block: the wrap and Copy buttons' centres are 3 px under the command's first line.
+- A failed turn and a compaction note: the icon's centre is 2 px above the text's (text 14 and up); a toast's **✕**
+  is 2 px off its text.
+- Usage tables: a row with a share bar has its name 4 px off the figures (the bar is under the name).
+- Settings list at narrow widths and the header's crumbs: unequal gaps that are headings or a button's padding.
+- Sidebar rows: folder rows 32 px, thread rows 36 px (deliberate).
+
+### For the reviewer
+
+- **Tables break short words at text size 18** ("chec/k", "layou/t", "11/ms"): `all\thread-long\t3-dark-w1280-t18-s100.png`.
+  The kit's column widths come out too narrow under the app's root; setting the table's text size did not help. Open.
+- At 640 px the title bar's crumbs shrink to the monogram, "/" and "…": caption buttons and four icons leave about
+  90 px (`sheets\thread--t3-dark--s100.png`, left column).
+- At 640 px the right panel's button shows as on, and no panel appears: there is no room, and nothing says so
+  (`sheets\panel-file--t3-light--s100.png`).
+- Keyboard focus in the sidebar draws a ring around the whole list as well as around the row
+  (`stories\states-sidebar--t3-dark--t14-s100.png`).
+- The welcome screen with unreadable settings has no way to try again (`stories\states-welcome--*`).
+- At 640 px the welcome form is indented three levels, which leaves little width.
+- Python picker: the headings "Select Virtual Environment Path" and "Scope" stand 8 px in, the fields under them 18 px;
+  the Subproject row's words are cut.
+- "cut:" lines in `findings.txt` include deliberate ellipses (long names); the ones to judge are those with no "…".
+
+### Checks
+
+`scripts/native/check.ps1`: build ok, `cargo test -p athena` **1528 passed, 0 failed, 6 ignored**, names and docs checks ok,
+`cargo build -p athena` without `dev` has no warning. The snapshot step **fails, on purpose: 22 differ, none accepted.**
+Images in `C:\Users\alexandros\repos\athena-n12\target\claude\snapshots\`.
+
+- Changed (4), each `<name>.diff.png` beside `<name>.actual.png`: `palette-t3-dark`, `palette-t3-light`,
+  `file-finder-t3-dark`, `file-finder-t3-light`. Looked at (the dark two, cropped): expected, the letters after a bold
+  match move by a fraction of a pixel now that a title is one run of text.
+- New, no baseline (18): `states-{app,composer,files,palette,settings,sidebar,thread,toast,welcome}-t3-{dark,light}.actual.png`.
+
+### Checklist for the user
+
+1. `cargo run --bin athena -- --fixture --dev`, open a thread, send a message: it shows, and Stop appears.
+2. Send a second one while the reply plays: it waits under the first and runs after it.
+3. Send again and press Stop: the reply ends there.
+4. Make the window as narrow as it goes and open the model list in the message box: the whole list is in view.
+5. `Ctrl+K` with a thread whose title is very long: the row ends in "…".
+
+### Look 1 (Sonnet 5.6)
+
+A look only: no code changed, no snapshot accepted. Paths are under `target\claude\`. 10 bad, 36 minor.
+
+**Bad**
+
+1. Tables, text 18, every width: short words break ("chec/k", "layou/t", "Befor/e", "11/ms").
+   `renders\all\thread-long\3-dark-w1280-t18-s100.png`, `renders\sheets\thread-turn-done--t3-light--s100.png`.
+2. Table at 640 px: wider than the column, the header "How long it takes on thi" is cut at the right border.
+   `renders\all\thread-long\3-dark-w640-t12-s100.png`.
+3. Title bar at 640 px, every thread screen: the crumbs become "ST/ …" (the monogram touches the slash; project and
+   title are gone); new thread reads "athena / Ne...". `renders\sheets\thread--t3-dark--s100.png`,
+   `renders\sheets\new-thread--t3-dark--s150.png`.
+4. 640 px: the right panel's button shows as on and there is no panel, so files cannot be reached and nothing says
+   why. `renders\sheets\panel-file--t3-light--s100.png`, `renders\sheets\panel-files--t3-light--s100.png`.
+5. Thread details card at text 18, "1 waiting for you": the label "Subagents" is cut to "Su...".
+   `renders\stories\thread-details-subagents--t3-light--t18-s100.png`.
+6. Settings, light theme, all sections: square corners stick out past the modal's rounded border.
+   `renders\base\settings-general--t3-light.png`, `renders\base\settings-budget--t3-light.png`.
+7. App could not open its data: the sidebar says "No threads yet. Add a project to start.", the error is raw and
+   wraps inside the path ("(C:" / "\Users…"), and there is no next step or button.
+   `renders\base\app-failed--t3-dark.png`.
+8. Toasts cover the message box, hiding Send and the model chip. `renders\base\toasts--t3-dark.png`,
+   `snapshots\states-toast-t3-dark.actual.png`.
+9. Confirm dialogs are not one design (CP12.11 item 4): thread delete and project remove are narrow pop-ups in the
+   sidebar (title broken as `Delete "Fix the sidebar / width"?`), the Recycle Bin question is a bottom banner with a
+   blue button, the rest are centred with a red one. `renders\base\sidebar-delete-question--t3-light.png`,
+   `renders\stories\panel-files-edit--t3-light--t14-s100.png`, `renders\stories\athena-memory--t3-light--t14-s100.png`.
+10. The "running / waiting" line clips text with no "…": a name ends as "Fr" before **Open approval** (narrow,
+    text 18), and the command ends "127.0.0." before **Details** (wide). `renders\stories\thread-now--t3-dark--t18-s100.png`.
+
+**Minor**
+
+11. Long message in the box: the last line is cut through the letters above the footer.
+    `renders\base\composer-long--t3-dark.png`.
+12. Slash menu: `/compact`, `/model`, `/new`, `/settings` show the Mac ⌘ sign; `/context`, `/diff`, `/insights`,
+    `/memory`, `/refine` share one chart icon. `renders\stories\composer-commands--t3-dark--t14-s100.png`.
+13. Spelling and names are mixed: "Summarize" (`/compact`) beside "Summarises", "Colour", "Licence"; "Compact" beside
+    "Compression".
+14. Settings, Models: the side-job descriptions have no full stop, other rows do.
+15. Settings, Budget: the four limit fields start at four places (the unit words differ in width).
+    `renders\base\settings-budget--t3-light.png`.
+16. A card's note under a description has a looser line height than the description, clear at text 18 when it wraps
+    (Profile; Usage's "Partial cost" beside "Counted from"). `renders\all\settings-budget\t3-dark-w1280-t18-s100.png`,
+    `renders\all\settings-usage\t3-light-w640-t18-s100.png`.
+17. Settings, Memory: a path in lower case with forward slashes; the intro names "memory.db's history".
+18. Review results: raw commit subjects ("agent: patch release-checklist") with hashes.
+    `renders\base\settings-learning--t3-dark.png`.
+19. Keybindings shows internal ids (`commandPalette.toggle`, `chat.new`).
+    `renders\all\settings-keybindings\t3-light-w640-t18-s100.png`.
+20. Skills: category headings in lower case, toolset names in Title Case, "← All skills" is a text arrow, the Curator
+    line is jargon.
+21. Settings, Data: the row "Show in Explorer" has the buttons "Open folder" and "Copy path".
+22. Dates in two forms: "Nov 20, 10:30" (Maintenance) and "Thu 17 Dec" (Usage).
+23. About: "debug · windows · x86_64" in lower case; Updates badges repeat their titles ("Athena is up to date" +
+    "Up to date"). Appearance says "t3code's themes".
+24. Settings at 640 px: the icon rail is cut at the bottom (the Data group is out of sight with no sign of more); when
+    scrolled, the top icon is half faded under search. `renders\all\settings-general\3-dark-w640-t14-s100.png`.
+25. Thread could not be loaded: the error starts in lower case, has no **Try again**, and the message box stays on.
+    `renders\base\thread-load-failed--t3-dark.png`.
+26. App starting: an empty main area with no sign of loading, under "No active thread".
+    `snapshots\states-app-t3-dark.actual.png`.
+27. New thread: the folder chip's text starts about 5 px left of the message box's text, and the crumb has no project
+    monogram. `renders\base\new-thread--t3-dark.png`.
+28. File finder and palette: the last row is cut through the letters by the footer (palette at text 18, "Toggle right
+    panel"); the finder's footer has no key chips. `renders\sheets\panel-finder--t3-light--s100.png`,
+    `renders\sheets\palette--t3-dark--s100.png`.
+29. Files tree: the chevrons stand about 5 px off the refresh icon. `renders\base\panel-files--t3-dark.png`.
+30. Project dialog: "Remove project" is indented about 10 px from the other left edges.
+    `renders\base\sidebar-project-dialog--t3-dark.png`.
+31. Welcome: three right edges (1096, 1112, 1128 px); the logo is 6 px right of the heading; three levels of indent
+    at 640; unreadable settings show a raw JSON error, "Set up one endpoint to start." and no retry.
+    `snapshots\states-welcome-t3-dark.actual.png`.
+32. Queued message: the "…" floats far from the last word. `renders\stories\composer-queue--t3-dark--t14-s100.png`.
+33. Question card at 640 px: the free-text placeholder is cut with no "…".
+    `renders\sheets\thread-ask-choices--t3-light--s100.png`.
+34. Approval at 640 px, text 18: the buttons stack into four right-aligned lines.
+    `renders\stories\composer-asks--t3-dark--t18-s100.png`.
+35. "Worked for 1.3s · 11 steps ×": a red × with nothing to say what it means.
+    `renders\stories\thread-tools-group--t3-light--t14-s100.png`.
+36. Details card at text 18: the word "Uncommitted" is dropped.
+37. Model picker: "Reasoning effort: Medium" wraps at text 18; "Extra High" in Title Case.
+38. Primary buttons differ: **Add endpoint** is blue, **New skill** and **Add folder** are outlined.
+39. Narrow message box: "Accept edits" becomes "Accept…" and the model "fi…-model".
+    `renders\stories\composer-menus--t3-dark--t14-s100.png`.
+40. Python picker: Title Case titles, headings about 10 px off the fields' text, the Subproject row's words cut.
+    `renders\stories\python-selector--t3-dark--t14-s100.png`.
+41. Empty results are punctuated three ways: "No branches found", "No model matches.", "No matching files."
+42. Toasts: a failure ("A queued prompt could not start") has the blue info icon; "queued prompt" and "Open thread"
+    against "queued message" and "Open the thread". `renders\stories\toast--t3-light--t14-s100.png`.
+43. Skills pop-up: "by you, by the agent" and "automatically" read oddly.
+    `renders\stories\thread-details-skills--t3-dark--t14-s100.png`.
+44. Sidebar with keyboard focus: a ring around the whole list as well as around the row.
+    `snapshots\states-sidebar-t3-dark.actual.png`.
+45. Control heights mixed in one row: files toolbar 24 beside search 28; find bar and queue **Send now** at text 18
+    (24, 27, 28); changed files' fold button 20 beside **Open diff** 24.
+46. Centres 2 to 3 px off: the icon of a failed turn and of a compaction note, a toast's ✕, a command block's wrap and
+    Copy buttons.
+
+**The implementer's doubts.** Agreed: tables (1), crumbs (3), panel button (4), sidebar ring (44), welcome retry and
+indent (31), Python picker (40). The `findings.txt` "cut:" lines without "…" that I checked in the sidebar, chips and
+tab titles do end in "…" in the images; the real clips are 2, 10, 11, 28 and 33.
+
+**The open alignment findings.** Worth fixing: 45, 46. Fine as they are: the 28 px model chip beside 32 px Send (t3code
+does the same), the 24 px back button beside the 20 px avatar, the usage row with a share bar, the unequal gaps in the
+narrow settings list and crumbs, the 32/36 px sidebar rows (deliberate).
+
+**Snapshot diffs.** `palette` and `file-finder`: only the matched letters and their neighbours change. Fine.
+
+**Not looked at.** The diff page (out of scope). Most stories at text 12 and 18, and nearly all story renders at 150%.
+Most 150% sheets, and the light sheets of many settings sections. The single 1920 px images, except a few. Component
+stories (buttons, badges, keys, tooltips), `thread-live`, `thread-compaction`, `thread-retry`, `thread-edit`,
+`thread-timeline`, `thread-loaded`, `settings-modal`, `tab-bar`, `panel-skill`, `panel-folders`. Of the t3code images
+only the thread, empty, sidebar, palette, slash list, new-thread row, details card and subagents list; not the hover,
+picker, subagent-pane, tree or navigator images. `composer-at-menu` shows no menu (the render types "@" and nothing
+opens), so that screen is unjudged there; the menu looks right in its stories.
+
+### Second pass (Sonnet 5.6, effort high): what each flaw of Look 1 got
+
+Bad:
+1. Fixed: a table's cells keep 12 px a side at every text size (Kit measures its columns for that); test
+   `a_tables_short_words_do_not_break_at_a_large_chat_size`.
+2. GAPS 3.35 (Kit's 160 px a long column and no scrollbar; t3code scrolls sideways too).
+3. Fixed: under 110 px of room the header has no project crumb and slash, and a new thread's bar says "New thread";
+   header tests updated.
+4. Fixed: with no room beside the conversation the right panel lies over it (t3code's narrow sheet); tested in
+   the workspace size tests.
+5. Fixed: the row says "1 waiting" (amber); its spoken name keeps "for you".
+6. Fixed: what paints to the settings modal's edges rounds its corners.
+7. Fixed: the screen says what to do, shows the error as a sentence in a wider column and has **Open data folder**;
+   the sidebar says "Threads could not be read."
+8. Fixed: notices stand top right, under the title bar; test and user guide follow.
+9. Partly: the delete question is "Delete this thread?" with the name in its text. One design for all three: GAPS 3.35.
+10. Fixed: the first name of the request's line goes to the hidden line where it has under 48 px, instead of being
+    clipped.
+
+Minor, fixed: 12 (an icon each for the app's and report commands), 13 ("Summarise"; "Compact" stays, it is the
+command's name), 14, 15 (unit words one width), 16 (one line height for description, note and status), 17 (the
+"memory.db" words only), 19 (no ids; still searched), 21 ("Open or copy"), 23, 25 (**Try again**, a capital),
+26 ("Loading…"), 27 (the folder chip), 29 (with the toolbar's buttons at 28 px), 30, 33, 35 ("a step failed"),
+37 ("Effort: Medium", "Extra high"), 38 (**Add endpoint** outlined), 41, 42, 43, 44, 45 (files toolbar, changed
+files' fold button), 46 (failed turn's icon, a notice's ✕, the command block's wrap and Copy).
+
+Minor, GAPS 3.35: 11, 17 (the project's path), 18, 20, 22, 24, 28, 31, 32, 34, 39, 40, 45 (find bar and Send now
+at large text), and 25's message box, 27's monogram. 36 is as CP12.8 decided (the word moves to a second line that
+is not drawn).
+
+Harness: `composer-at-menu` now types into the box, and its render shows the menu.
+
+**Checks after the second pass.** `cargo test -p athena`: 1529 passed, 0 failed, 6 ignored, after the four tests that read the old words
+were updated (the delete question, "1 waiting" twice, the icon list); one more test (`sentence`, a file name keeps
+its case) was added after and run on its own. `scripts/native/check.ps1`: build and layout
+tests pass, check-names ok, check-docs ok (37 documents, 1008 links); it fails on the snapshots only. **No
+baseline was accepted.** New, without a baseline: `states-{app,composer,files,palette,settings,sidebar,thread,
+toast,welcome}-t3-{dark,light}.actual.png`. Changed (each `.diff.png` and `.actual.png` in
+`target\claude\snapshots\`), in `-t3-dark` and `-t3-light`:
+`athena-{agents,learned,memory,skills,staging}`, `composer-{asks,commands,menus,models,subagent-asks}`,
+`file-finder`, `new-thread`, `palette`, `panel-{files,files-edit,folders,skill,subagent,subagents-narrow}`,
+`project-dialog`, `settings`, `settings-modal`, `settings-modal-narrow`, `settings-updates`, `sidebar-more`,
+`thread`, `thread-{activity,background,details-skills,details-subagents,edge,live,live-output,readable}`,
+`thread-tools-{command,edit,group,long}`, `toast`, `welcome`; and `thread-delta.diff.png`,
+`thread-activity-delta.diff.png`, `thread-live-output-delta.diff.png`. Looked at (dark): thread, athena-memory,
+sidebar-more, new-thread, project-dialog, composer-asks, welcome, panel-subagents-narrow, thread-tools-group,
+thread-readable, thread-details-subagents, composer-commands, toast, thread-background: the changes are the
+fixes above.
+
+For the user, added to the checklist: at 640 px open the right panel (it lies over the conversation, the same
+button closes it); delete a thread (the new question); a notice appears top right; `/` shows an icon per command.
+
+### Visual check (Sonnet 5.6)
+
+All 101 differences looked at (83 changed, 18 new), from the images of the first run after the second pass.
+99 are expected, 2 are not (`states-app`, made before the last capitalisation fix).
+
+- athena-agents-t3-dark: expected — status and note line height evened; rows below move a few px
+- athena-agents-t3-light: expected — status and note line height evened; rows below move a few px
+- athena-learned-t3-dark: expected — same line-height shift
+- athena-learned-t3-light: expected — same line-height shift
+- athena-memory-t3-dark: expected — "memory.db's history" is now "its history"; line-height shift
+- athena-memory-t3-light: expected — "memory.db's history" is now "its history"; line-height shift
+- athena-skills-t3-dark: expected — line-height shift; the error text and Save/Cancel move up
+- athena-skills-t3-light: expected — line-height shift; the error text and Save/Cancel move up
+- athena-staging-t3-dark: expected — line-height shift
+- athena-staging-t3-light: expected — line-height shift
+- composer-asks-t3-dark: expected — placeholder now "Or type your own answer"
+- composer-asks-t3-light: expected — placeholder now "Or type your own answer"
+- composer-commands-t3-dark: expected — "Summarise"; an icon per command in place of the ⌘ and chart signs
+- composer-commands-t3-light: expected — "Summarise"; an icon per command in place of the ⌘ and chart signs
+- composer-menus-t3-dark: expected — "Effort: Medium/Minimal", "Extra high"
+- composer-menus-t3-light: expected — "Effort: Medium/Minimal", "Extra high"
+- composer-models-t3-dark: expected — "Extra high"
+- composer-models-t3-light: expected — "Extra high"
+- composer-subagent-asks-t3-dark: expected — placeholder now "Or type your own answer"
+- composer-subagent-asks-t3-light: expected — placeholder now "Or type your own answer"
+- file-finder-t3-dark: expected — "No matching files" without the full stop; sub-pixel shift at the bold match
+- file-finder-t3-light: expected — "No matching files" without the full stop; sub-pixel shift at the bold match
+- new-thread-t3-dark: expected — folder chip moved to line up with the box's text; branch pop-up unchanged
+- new-thread-t3-light: expected — folder chip moved to line up with the box's text; branch pop-up unchanged
+- palette-t3-dark: expected — sub-pixel shift after the bold match
+- palette-t3-light: expected — sub-pixel shift after the bold match
+- panel-files-edit-t3-dark: expected — toolbar icon buttons now 28 px
+- panel-files-edit-t3-light: expected — toolbar icon buttons now 28 px
+- panel-files-t3-dark: expected — toolbar icon buttons now 28 px
+- panel-files-t3-light: expected — toolbar icon buttons now 28 px
+- panel-folders-t3-dark: expected — toolbar icon buttons now 28 px
+- panel-folders-t3-light: expected — toolbar icon buttons now 28 px
+- panel-skill-t3-dark: expected — table cells padded 12 px
+- panel-skill-t3-light: expected — table cells padded 12 px
+- panel-subagent-t3-dark: expected — command block 8 px shorter (wrap/Copy centred); bottom-anchored content shifts with it
+- panel-subagent-t3-light: expected — command block 8 px shorter (wrap/Copy centred); bottom-anchored content shifts with it
+- panel-subagents-narrow-t3-dark: expected — same command-block shift
+- panel-subagents-narrow-t3-light: expected — same command-block shift
+- project-dialog-t3-dark: expected — "Remove project" now on the left edge
+- project-dialog-t3-light: expected — "Remove project" now on the left edge
+- settings-modal-narrow-t3-dark: expected — new built-in themes wording
+- settings-modal-narrow-t3-light: expected — new built-in themes wording
+- settings-modal-t3-dark: expected — even line height at large text; new theme wording
+- settings-modal-t3-light: expected — even line height at large text; new theme wording
+- settings-t3-dark: expected — unit words one width, so some descriptions wrap differently ("(1 to / 3,650)."); "Open or copy"; line heights
+- settings-t3-light: expected — unit words one width, so some descriptions wrap differently ("(1 to / 3,650)."); "Open or copy"; line heights
+- settings-updates-t3-dark: expected — "Up to date" badge gone; "Debug · Windows · x86_64"
+- settings-updates-t3-light: expected — "Up to date" badge gone; "Debug · Windows · x86_64"
+- sidebar-more-t3-dark: expected — "Delete this thread?" with the name in the text
+- sidebar-more-t3-light: expected — "Delete this thread?" with the name in the text
+- states-app-t3-dark: unexpected — "Loading…" is right; the failure screen says "Sessions.db" (capital), made before the last capitalisation fix: render again before accepting. It has no **Open data folder** button because the fixture has no data folder.
+- states-app-t3-light: unexpected — "Loading…" is right; the failure screen says "Sessions.db" (capital), made before the last capitalisation fix: render again before accepting. It has no **Open data folder** button because the fixture has no data folder.
+- states-composer-t3-dark: expected — new: model picker loading, failed and no match
+- states-composer-t3-light: expected — new: model picker loading, failed and no match
+- states-files-t3-dark: expected — new: loading, read failed, empty folder, long names, file loading, too large
+- states-files-t3-light: expected — new: loading, read failed, empty folder, long names, file loading, too large
+- states-palette-t3-dark: expected — new: palette states
+- states-palette-t3-light: expected — new: palette states
+- states-settings-t3-dark: expected — new: keybindings, data, loading, could not read, archived, memory loading and failed, no skills, staging loading (the two failure screens have no Try again: Look 2, 10)
+- states-settings-t3-light: expected — new: keybindings, data, loading, could not read, archived, memory loading and failed, no skills, staging loading (the two failure screens have no Try again: Look 2, 10)
+- states-sidebar-t3-dark: expected — new: sidebar states
+- states-sidebar-t3-light: expected — new: sidebar states
+- states-thread-t3-dark: expected — new: thread could not be loaded, with Try again
+- states-thread-t3-light: expected — new: thread could not be loaded, with Try again
+- states-toast-t3-dark: expected — new: long and stacked notices top right, over the user's bubble
+- states-toast-t3-light: expected — new: long and stacked notices top right, over the user's bubble
+- states-welcome-t3-dark: expected — new: welcome states (raw JSON error and no retry are GAPS 3.35)
+- states-welcome-t3-light: expected — new: welcome states (raw JSON error and no retry are GAPS 3.35)
+- thread-activity-delta: expected — tighter command block (delta theme)
+- thread-activity-t3-dark: expected — tighter command block, buttons moved up
+- thread-activity-t3-light: expected — tighter command block, buttons moved up
+- thread-background-t3-dark: expected — tighter command blocks
+- thread-background-t3-light: expected — tighter command blocks
+- thread-delta: expected — table cell padding (delta theme)
+- thread-details-skills-t3-dark: expected — "by you and the agent"
+- thread-details-skills-t3-light: expected — "by you and the agent"
+- thread-details-subagents-t3-dark: expected — "1 waiting"
+- thread-details-subagents-t3-light: expected — "1 waiting"
+- thread-edge-t3-dark: expected — tighter command blocks; failed-turn icon centred
+- thread-edge-t3-light: expected — tighter command blocks; failed-turn icon centred
+- thread-live-output-delta: expected — tighter command block (delta theme)
+- thread-live-output-t3-dark: expected — tighter command block, buttons moved up
+- thread-live-output-t3-light: expected — tighter command block, buttons moved up
+- thread-live-t3-dark: expected — table cell padding
+- thread-live-t3-light: expected — table cell padding
+- thread-readable-t3-dark: expected — Field/Value table padding
+- thread-readable-t3-light: expected — Field/Value table padding
+- thread-t3-dark: expected — table cell padding
+- thread-t3-light: expected — table cell padding
+- thread-tools-command-t3-dark: expected — command block line gap tighter, buttons moved up
+- thread-tools-command-t3-light: expected — command block line gap tighter, buttons moved up
+- thread-tools-edit-t3-dark: expected — diffs shift by a few px
+- thread-tools-edit-t3-light: expected — diffs shift by a few px
+- thread-tools-group-t3-dark: expected — "· a step failed" in place of the red ×
+- thread-tools-group-t3-light: expected — "· a step failed" in place of the red ×
+- thread-tools-long-t3-dark: expected — long path wraps one segment earlier; Open diff and copy icons shift
+- thread-tools-long-t3-light: expected — long path wraps one segment earlier; Open diff and copy icons shift
+- toast-t3-dark: expected — "queued message"; warning triangle on the failure
+- toast-t3-light: expected — "queued message"; warning triangle on the failure
+- welcome-t3-dark: expected — endpoint descriptions wrap a little differently
+- welcome-t3-light: expected — endpoint descriptions wrap a little differently
+
+### Look 2 (Sonnet 5.6)
+
+Paths are under `target\claude\renders\` unless they start with `snapshots\`.
+
+**Look 1's fixes in the renders.** Seen: 1 (tables at text 18), 3 (header without the crumb), 4 (panel over the
+conversation at 640), 5 ("1 waiting"), 6 (rounded corners, light Settings), 8 (notices top right), 9 ("Delete this
+thread?"), 10's cut name. Not fully: 10 (flaw 1 below). 7: the text shows; **Open data folder** is in no render, story,
+snapshot or test (the fixture has no data folder), so only the code (`workspace.rs`) says it is there.
+
+**The three layout choices.** Notices: the title bar's buttons stay clear; what is under them does not (flaw 3).
+Panel over the conversation: fine, its button stays reachable. Narrow header without the crumb: fine.
+
+**Bad**
+
+1. Thread, the "waiting" line at text 18: the command loses its last character with no "…" ("ping -n 60 127.0.0."
+   before **Details**; whole at text 14). This is the second half of Look 1's flaw 10.
+   `stories\thread-now--t3-dark--t18-s100.png` and `--t3-light--`, first state.
+2. First run with no project, 640 px at text 18: **Add project** and **Start without a project** are wider than their
+   column; the blue one touches the sidebar's edge and the other's right border is off the window.
+   `all\start-no-projects\t3-light-w640-t18-s150.png` (`sidebar/empty.rs`, the row does not wrap).
+
+**Minor**
+
+3. Notices cover the thread details card's rows (**Open in**, branch, **Push**) for 5 to 10 s, a loading one until it
+   is done. With the panel open they would cover its tabs and toolbar (from the code; no render has both). At 640 px a
+   notice reaches a few px over the sidebar's edge. `sheets\toasts--t3-light--s150.png`,
+   `all\toasts\t3-dark-w640-t14-s100.png`.
+4. Subagent pane, a low pane at text 18: the question card's **Send** is half under the message box, with no sign that
+   the card scrolls. `stories\panel-subagent--t3-dark--t18-s100.png`, second row, first state.
+5. Subagent pane, an earlier subagent with names only: a failed step is marked by red alone ("Ran a command").
+   The same image, last state.
+6. "summarizing" and "summarizes" beside "Summarise": the compaction status line, `/compact`'s refusal and
+   `/context`'s text (`core/src/stream.rs`, `core/src/commands.rs`, `thread/composer/model.rs`).
+   `stories\thread-compaction--t3-dark--t18-s100.png`.
+7. Retry line at text 18: "Trying again in 12 seconds · Attempt 2…" is cut where it could wrap.
+   `stories\thread-retry--t3-dark--t18-s100.png`.
+8. Python picker at text 18: the search hint is cut mid-word with no "…" ("…for the project roo").
+   `stories\python-selector--t3-light--t18-s100.png`.
+9. Settings, Providers at text 18: an endpoint's second line wraps so that it starts with the "·".
+   `stories\settings--t3-light--t18-s100.png`, second row.
+10. "The settings could not be read" and "This page could not be read" offer nothing to do next (no **Try again**).
+    `snapshots\states-settings-t3-dark.actual.png`.
+
+**Not covered.** The diff page. Most stories at text 12; at 150% only a few stories and about half the screen sheets
+(dark Settings sheets not). Only some of the 1920 singles. The t3code hover, picker, subagent-pane, tree and navigator
+images were not compared side by side. Hover and focus states were hardly judged. Nothing was re-rendered, and the
+running app was not driven (so motion and scrolling are unjudged).
+
+### Third pass (Sonnet 5.6, effort high): what each flaw of Look 2 got
+
+All ten fixed.
+
+1. The names of the waiting line are painted with their own "…": GPUI's ellipsis measures every character in the
+   element's font, so a command in the code font lost its end with no mark (`thread/now.rs`, `cut_line`).
+2. An empty screen's row of buttons wraps (`design/empty_state.rs`); test at 640 px and the largest text.
+3. Notices stand beside the right panel and the thread details card, narrower (down to 280 px) and closer to the edge
+   where the conversation is small. Where there is no room beside, they still lie over (GAPS 3.35). Test.
+4. A subagent's question and choices scroll; the field and **Send** stay in sight, in the lowest window too (the pane's
+   test checks it there now).
+5. A failed step of a names-only subagent says "· failed".
+6. "summarising", "summarises" everywhere the app says it, and in the user guide.
+7. The retry line wraps.
+8. The Python list is wider at a larger text size, never wider than the window.
+9. The spaces before an endpoint's "·" do not break.
+10. Both failure pages of Settings have **Try again**. Test.
+
+**Open data folder** now shows in a render (`app-failed`) and a story state (`states-app`, failed): both name a data
+folder that is only shown, nothing is written to it. A workspace test asserts the button with a data folder and its
+absence without. The visual check's two "unexpected" (`states-app`) are of the capitalisation fix, in these pictures.
+
+**Checks after the third pass.** Renders: 6068. `cargo test -p athena` (in `check.ps1`): 1534 passed, 0 failed,
+6 ignored; `cargo test -p athena_core`: 494 passed, 0 failed, 2 ignored. `scripts/native/check.ps1`: build, layout
+tests, check-names and check-docs ok; it fails on the snapshots only. **No baseline was accepted.** The list of
+differences is the second pass's (the one the visual check read) with these changes:
+
+- newly differing: `thread-compaction-t3-{dark,light}` ("summarising");
+- other pixels than the visual check saw: `panel-subagent-t3-{dark,light}` ("· failed" only),
+  `states-settings-t3-{dark,light}` (**Try again** on the two failure states), `states-app-t3-{dark,light}` (**Open
+  data folder**, "sessions.db" in lower case);
+- every other image is pixel for pixel the one the visual check read.
+
+For the user, added to the checklist: with the thread details card shown, a notice stands left of it; at the largest
+text in a small window, a project-less start screen's two buttons stand one under the other.
+
+### Review (Opus 5.6)
+
+Main had moved (Phases 13 and 14 planned): merged into the branch first, one conflict in PHASES.md. Found
+(`/code-review medium`, reading, and the renders) and fixed:
+
+1. **A notice lay over Settings' ✕**, and over the find bar and the open tabs. It starts under each of them now.
+2. **The right panel covered the conversation when a window was made narrow.** It lies over it only when asked for
+   (`Workspace::right_over`): the button or key opens it there, another thread or a found line puts it away, and it
+   stands beside the conversation again when there is room.
+3. **The thread details card opened under that panel.** Opening one closes the other.
+4. **Try again on a thread that could not be read** did not read its index, skills, to-dos and header again.
+5. **The sidebar had no focus ring at all** when the cursor's row was in a closed folder: the list shows its own then.
+6. **"Loading…" flashed on every start.** It is said after 150 ms only.
+7. **The story of an empty archive showed two archived threads:** the screen's first read put its data over the
+   story's. The state's test asks for the empty line now.
+8. **A failed start broke the data folder's path** after "(C:". It goes to the next line whole.
+9. Two misplaced doc comments, a header that named a file that does not exist, a US spelling in the user guide.
+
+**The done criteria.** The alignment check has six tests on made-up dumps with known faults. The replay is in the
+fixture backend only: the app without `--fixture` never makes one. Every state of the inventory has a story. The flaws
+of Look 1 and Look 2 were checked by reading the fixes and in a sample of the renders; what is left is GAPS 3.35.
+
+**The three layout choices** (the panel over the conversation, notices beside the card, the panel's file list) look
+right in the sheets; the first is kept with fix 2.
+
+New tests: `the_panel_lies_over_the_conversation_only_when_asked_for`, `toasts_keep_clear_of_the_buttons_at_the_top_right`,
+`only_a_slow_start_says_so`, `a_cursor_in_a_closed_folder_is_on_no_row`, `try_again_reads_the_whole_thread`.
+
+**Results:** `cargo test -p athena` 1539 passed, 6 ignored; `athena_core` 494; `athena_runtime` 306 and `turns` 387;
+`athena-acp` 94 and 68; `cargo build --workspace --locked` ok. 103 images were accepted. Against the pictures of the
+third pass only `states-app`, `states-settings` (fixes 7 and 8) and `settings-updates` (the version) changed, and one
+theme of each was looked at again; of the others a sample was, the rest are on the visual check's word.
+`scripts/native/check.ps1` is green after it. Not done: the renders of `renders.ps1` were not drawn again after these
+fixes, and nothing was tried in the running app.
+
+## Window 5 (v0.5.17): checklist for the user
+
+CP12.12, CP12.13 and CP12.14 together, in the real app with a real model. It replaces the three lists above. Window 4's
+list (before CP12.12) belongs to the same release.
+
+The agent's work:
+
+1. Ask for a long task in steps: a checklist in the conversation, the step at work named under it, and **To-do list**
+   "n of m" in the thread details, whose arrow lists the steps.
+2. Ask for a command that prints more than 20 lines: its end shows; **Show all N lines** opens it. Press
+   **Wrap long lines** beside **Copy**: the lines scroll instead, also after a restart.
+3. Ask for a long file as a code block: it is folded. `Ctrl+F` for a word near its end: it opens.
+4. Start a dev server in the background: **Open** in the line under the last message opens the browser, and so does a
+   click on the address in the output. Nothing opens by itself.
+5. Put a wrong API key in **Providers** and send: "The provider refused the API key.", **Open Providers**, **Retry**,
+   and the provider's words under **Details**. Put the right key back.
+
+Finding your way:
+
+6. Let a thread finish while you are in another: the sidebar's top says "1 needs you". Press `F8`.
+7. `Ctrl+K` and a word you remember saying: pick a line under **In threads**; the thread opens there.
+8. In a long thread, rest on the ring beside the model's name, click it, **Compact now**.
+9. **Settings ▸ Usage**: bars for 30 days; switch **Cost** / **Tokens**; point at a bar.
+10. Change a file, open **Files** (`Alt+1`): the file has a letter, its folder a dot.
+
+Undo:
+
+11. Archive the thread you are in: the start page has **New thread** and your five newest threads. Press **Undo**.
+12. Remove a project, **Undo**. While a reply runs, queue a message, **Remove from queue**, **Undo**.
+
+Every screen in every state:
+
+13. Make the window as narrow as it goes with the right panel open: the conversation stays in view. `Ctrl+Alt+B` lays
+    the panel over it, and closes it again. Widen the window: the panel is beside the conversation.
+14. In that narrow window open the model list in the message box: all of it is in view.
+15. With the thread details shown, archive another thread: the notice stands left of the card.
+16. Open **Settings** right after such a notice: **✕** is free.
+17. Set **Appearance ▸ Interface text** to 18 and go through the sidebar, a thread and Settings: no words are cut
+    without "…".
+18. Optional, from the source: `cargo run --bin athena -- --fixture --dev`, send a message: it shows, **Stop** appears
+    and ends the reply; a second one sent meanwhile waits and runs after it.

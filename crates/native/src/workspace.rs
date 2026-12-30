@@ -53,6 +53,7 @@ use crate::{
         Button, EmptyState, Panel, Toasts,
         button::{self, Variant, icon_button},
         panel::Edge,
+        empty_state::sentence,
         toast::{self, ToastId, ToastSpec},
         tokens::{Appearance, radius, text},
     },
@@ -126,6 +127,8 @@ pub fn bind(cx: &mut App) {
 /// The title bar's left block while the sidebar is collapsed: padding and the sidebar's toggle (no
 /// icon since v0.5.1, no name since v0.5.16; the collapse test in `workspace_tests` pins it).
 const TOGGLE_BLOCK: f32 = 38.;
+/// The narrowest a notice is drawn beside the panel or the thread's card, before it lies over them.
+const TOAST_LEAST: f32 = 280.;
 
 /// The sizes of the regions for one window size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -143,7 +146,8 @@ pub struct FrameLayout {
 /// - The sidebar keeps its width, clamped to its limits and to what leaves the middle its minimum.
 /// - The right panel takes what is left over the middle minimum; if even its minimum does not fit,
 ///   the sidebar gives up width down to its own minimum first; if it still does not fit, the panel
-///   is not shown (its state is kept: it comes back when the window is wide enough).
+///   has no place beside (its state is kept: it comes back when the window is wide enough). Asked
+///   for there, it lies over the conversation ([`Workspace::right_shown`]).
 pub fn frame_layout(window: Size<Pixels>, state: &UiState) -> FrameLayout {
     let w = window.width.as_f32();
     let mut sidebar = if state.sidebar.open {
@@ -259,6 +263,9 @@ fn where_drawn(into: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
 pub struct Workspace {
     state: UiState,
     data_dir: Option<PathBuf>,
+    /// The folder the failed start's "Open data folder" shows: `data_dir`, or a story's, which
+    /// nothing is written to.
+    shown_data_dir: Option<PathBuf>,
     maximized: bool,
     toasts: Toasts,
     started: Instant,
@@ -325,6 +332,14 @@ pub struct Workspace {
     details_subscription: Option<Subscription>,
     /// The card is open over the conversation: there is no room beside it (CP12.8).
     details_over: bool,
+    /// The right panel was asked for in a window with no room beside the conversation: it lies
+    /// over it (CP12.14). Not kept: a window made narrow, or opened so, shows the conversation.
+    right_over: bool,
+    /// Whether the panel stood beside the conversation at the last frame.
+    right_beside: bool,
+    /// The data has been opening for longer than [`OPEN_HOLD`]: the page says so. An ordinary
+    /// start is shorter, and must not flash the word.
+    slow_start: bool,
     /// Where that card and the title bar's toggle were last drawn: a press on neither closes it.
     details_card_bounds: Rc<Cell<Bounds<Pixels>>>,
     details_toggle_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -446,6 +461,7 @@ impl Workspace {
         let listed = !matches!(model.read(cx).phase(), crate::model::Phase::Starting);
         let mut this = Self {
             state,
+            shown_data_dir: data_dir.clone(),
             data_dir,
             maximized: window.is_maximized(),
             toasts: Toasts::new(),
@@ -488,6 +504,9 @@ impl Workspace {
             left_rows: Vec::new(),
             details_subscription: None,
             details_over: false,
+            right_over: false,
+            right_beside: false,
+            slow_start: false,
             details_card_bounds: Rc::default(),
             details_toggle_bounds: Rc::default(),
             main_width: 0.,
@@ -513,6 +532,13 @@ impl Workspace {
         // A backend that is there from the start (not the real app, whose core comes later).
         this.sync_model_memory(cx);
         this.check_first_run(window, cx);
+        if !listed {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(OPEN_HOLD).await;
+                let _ = this.update(cx, |this, cx| this.say_starting(cx));
+            })
+            .detach();
+        }
         // The tabs of the last run, when the list is already there (a fixture).
         this.sync_tabs(cx);
         this
@@ -699,6 +725,8 @@ impl Workspace {
             return self.show_found(window, cx);
         }
         self.details_over = false;
+        // Another thread was picked: its conversation is what is wanted, not the panel over it.
+        self.right_over = false;
         // A menu or a selection of the thread left behind is not this one's.
         crate::menu::close(window, cx);
         crate::select::clear(cx);
@@ -1098,8 +1126,17 @@ impl Workspace {
         }
     }
 
+    /// Whether the right panel is on screen: beside the conversation, or over it.
+    pub fn right_shown(&self) -> bool {
+        self.state.right_panel.open && (self.right_beside || self.right_over)
+    }
+
     /// Opens the right panel when it is closed.
     fn open_right_panel(&mut self, cx: &mut Context<Self>) {
+        // Where it fits beside, the next frame takes this back.
+        self.right_over = true;
+        // Two things over the conversation would hide each other.
+        self.details_over = false;
         if !self.state.right_panel.open {
             self.state.right_panel.open = true;
             self.changed(cx);
@@ -1714,6 +1751,17 @@ impl Workspace {
         }
     }
 
+    /// A story's data folder for the failed start's button: shown, never written to.
+    pub(crate) fn name_data_folder(&mut self, dir: PathBuf) {
+        self.shown_data_dir = Some(dir);
+    }
+
+    /// The data has been opening for long ([`OPEN_HOLD`]; stories call it).
+    pub(crate) fn say_starting(&mut self, cx: &mut Context<Self>) {
+        self.slow_start = true;
+        cx.notify();
+    }
+
     /// Collapses or opens the sidebar.
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.state.sidebar.open = !self.state.sidebar.open;
@@ -1722,7 +1770,17 @@ impl Workspace {
 
     /// Opens or closes the right panel.
     pub fn toggle_right_panel(&mut self, cx: &mut Context<Self>) {
-        self.state.right_panel.open = !self.state.right_panel.open;
+        if self.right_shown() {
+            self.close_right_panel(cx);
+        } else {
+            self.open_right_panel(cx);
+            cx.notify();
+        }
+    }
+
+    fn close_right_panel(&mut self, cx: &mut Context<Self>) {
+        self.state.right_panel.open = false;
+        self.right_over = false;
         self.changed(cx);
     }
 
@@ -1767,12 +1825,14 @@ impl Workspace {
     pub fn toggle_details(&mut self, cx: &mut Context<Self>) {
         if self.new_thread.is_some() {
             self.details_over = !self.details_over && self.draft_has_card(cx);
+            self.right_over &= !self.details_over;
             cx.notify();
             return;
         }
         if !self.details_fit() {
             // No thread, no card.
             self.details_over = !self.details_over && self.thread_details.is_some();
+            self.right_over &= !self.details_over;
             cx.notify();
             return;
         }
@@ -1847,6 +1907,7 @@ impl Workspace {
             return;
         }
         if let Some(view) = self.thread_view.clone() {
+            self.right_over = false;
             view.update(cx, |view, cx| view.open_find(window, cx));
         }
     }
@@ -1854,10 +1915,9 @@ impl Workspace {
     /// JetBrains' tool windows (`Alt+1`, `Alt+0`): the right panel on `tab`; when it already shows
     /// that tab, the panel closes. The files tab gets the keyboard.
     pub fn toggle_panel_tab(&mut self, tab: crate::panel::Tab, cx: &mut Context<Self>) {
-        let showing = self.state.right_panel.open && self.right_panel.read(cx).active_tab() == tab;
+        let showing = self.right_shown() && self.right_panel.read(cx).active_tab() == tab;
         if showing {
-            self.state.right_panel.open = false;
-            self.changed(cx);
+            self.close_right_panel(cx);
             return;
         }
         self.open_right_panel(cx);
@@ -2047,7 +2107,11 @@ impl Workspace {
         let inset = modal_inset(w);
         let panel_w = (w - 2. * inset.side).min(MODAL_MAX.0);
         let panel_h = (h - inset.top - inset.bottom).min(MODAL_MAX.1);
-        view.update(cx, |v, _| v.set_width(panel_w));
+        view.update(cx, |v, _| {
+            v.set_width(panel_w);
+            // Inside the 16 px corner and its 1 px border.
+            v.set_corner(if inset.full { 0. } else { 15. });
+        });
         let dark = cx.design_theme().appearance.is_dark();
         div()
             .id("settings-layer")
@@ -2320,6 +2384,7 @@ impl Workspace {
         let session = view.read(cx).model().read(cx).session().to_string();
         if self.show_find.as_deref() == Some(session.as_str()) {
             self.show_find = None;
+            self.right_over = false;
             view.update(cx, |view, cx| view.open_find(window, cx));
         }
     }
@@ -2443,7 +2508,6 @@ impl Workspace {
     // --- drawing --------------------------------------------------------------------------
 
     fn panel_toggles(&self, with_details: bool, with_usage: bool, cx: &mut Context<Self>) -> AnyElement {
-        let s = &self.state;
         let divider = cx.design_theme().palette.border.hsla();
         div()
             .id("panel-toggles")
@@ -2512,7 +2576,7 @@ impl Workspace {
                 )
                 .variant(Variant::Ghost)
                 .size(button::Size::Sm)
-                .selected(s.right_panel.open)
+                .selected(self.right_shown())
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_right_panel(cx))),
             )
             .probe()
@@ -2602,15 +2666,47 @@ impl Workspace {
                 )
             }
             // The thread of the last run is being read: nothing was drawn yet that could stay.
+            // While the data is opened it says so, once that takes long (CP12.14, look 1).
+            Selection::None if starting && self.slow_start => div()
+                .id("starting")
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .text_color(palette.muted_foreground.hsla())
+                .child("Loading\u{2026}")
+                .probe()
+                .into_any_element(),
             Selection::None if starting || !self.listed => div().into_any_element(),
             Selection::None if matches!(model.phase(), crate::model::Phase::Failed(_)) => {
                 let why = match model.phase() {
                     crate::model::Phase::Failed(why) => why.clone(),
                     _ => String::new(),
                 };
+                // What to do next, then the reason as it came.
+                let open = self.shown_data_dir.clone().map(|dir| {
+                    Button::new("open-failed-folder", "Open data folder")
+                        .variant(Variant::Outline)
+                        .size(button::Size::Sm)
+                        .on_click(move |_, _, _| {
+                            let opened =
+                                athena_core::open_file::plan(&dir.display().to_string())
+                                    .and_then(|open| athena_core::open_file::run(&open));
+                            if let Err(why) = opened {
+                                tracing::warn!("the data folder could not be opened: {why}");
+                            }
+                        })
+                        .into_any_element()
+                });
                 EmptyState::new("open-failed", "Athena could not open its data")
                     .icon(IconName::CircleAlert)
-                    .description(why)
+                    .wide()
+                    .description(format!(
+                        "Close any other copy of Athena, then start it again.\n{}",
+                        // A path in it goes to the next line whole.
+                        crate::select::unbroken(&sentence(&why))
+                    ))
+                    .children(open)
                     .into_any_element()
             }
             Selection::None if snapshot.is_empty() => {
@@ -2803,6 +2899,11 @@ impl Render for Workspace {
             !welcome && matches!(self.drawn(cx), Selection::Thread(_));
         let with_details = thread_open || (!welcome && self.draft_has_card(cx));
         self.main_width = (w - frame.sidebar - frame.right).max(0.);
+        self.right_beside = frame.right > 0.;
+        if self.right_beside {
+            // Beside the text again.
+            self.right_over = false;
+        }
         self.sidebar_hidden = frame.sidebar == 0.;
         if self.details_fit() && self.new_thread.is_none() {
             // Beside the text again: the card is shown there, or stays hidden.
@@ -2825,6 +2926,14 @@ impl Render for Workspace {
         // header kept, before Settings or a toggle is touched.
         let with_usage = !thread_open || room >= HEADER_NEEDS;
         let room = if with_usage { room } else { room + USAGE_BUTTON_WIDTH };
+        // A new thread's page in a narrow bar says just that, not half a project name.
+        let title = if room < crate::thread::header::PROJECT_NAME_ROOM
+            && matches!(self.drawn(cx), Selection::Draft(_))
+        {
+            "New thread".to_string()
+        } else {
+            title
+        };
         let header = self
             .thread_header
             .clone()
@@ -2872,6 +2981,80 @@ impl Render for Workspace {
                         )),
                 )
         });
+        // Asked for in a window with no room beside the conversation, the panel lies over it
+        // (t3code's right panel is a sheet when narrow; CP12.14, look 1).
+        let over = !self.right_beside && self.right_shown() && !welcome;
+        let right_over = over.then(|| {
+            let width = self
+                .state
+                .right_panel
+                .size
+                .clamp(ui_state::right_panel::MIN, ui_state::right_panel::MAX)
+                .min(w - frame.sidebar);
+            div()
+                .id("right-panel-over")
+                .probe()
+                .occlude()
+                .absolute()
+                .right_0()
+                .top(px(titlebar::HEIGHT))
+                .bottom_0()
+                .w(px(width))
+                .shadow_lg()
+                .child(
+                    Panel::pane("right-panel", Edge::Left)
+                        .size_full()
+                        .child(crate::design::motion::embed(
+                            self.right_panel.clone(),
+                            gpui_kit::StyleRefinement::default().size_full(),
+                            window,
+                            cx,
+                        )),
+                )
+        });
+        // Notices stand beside what is at the right (the panel, the thread's card), so that its
+        // rows and tabs stay in reach; over it only where there is no room beside (CP12.14).
+        let settings_open = welcome || self.settings.is_some();
+        let card = (thread_open && self.details_shown()) || self.details_over();
+        let card = if card {
+            crate::thread::details::GAP + crate::thread::details::WIDTH
+        } else {
+            0.
+        };
+        let beside = if settings_open { 0. } else { frame.right + card };
+        let area = w - frame.sidebar;
+        let beside = if area - beside < TOAST_LEAST + 2. * toast::GAP {
+            0.
+        } else {
+            beside
+        };
+        let room = area - beside;
+        let inset = if room < toast::WIDTH + 2. * toast::INSET {
+            toast::GAP
+        } else {
+            toast::INSET
+        };
+        let toast_width = toast::WIDTH.min(room - 2. * inset).max(0.);
+        // Under what stands at the top right and is pressed there: the settings' close button,
+        // the open tabs, the find bar.
+        let top = if self.settings.is_some() && !welcome {
+            // The panel is centred between its insets, where it has its largest size.
+            let inset = modal_inset(w);
+            let spare = (h - inset.top - inset.bottom - MODAL_MAX.1).max(0.);
+            inset.top + spare / 2. + crate::settings::render::header_height()
+        } else {
+            let tabs = if self.state.thread_tabs && !welcome {
+                crate::tabs::bar::HEIGHT
+            } else {
+                0.
+            };
+            let finding = thread_open
+                && self
+                    .thread_view
+                    .as_ref()
+                    .is_some_and(|v| v.read(cx).model().read(cx).find_state().is_open());
+            titlebar::HEIGHT + tabs + if finding { crate::thread::find::BAND } else { 0. }
+        };
         let toasts = (!self.toasts.is_empty()).then(|| {
             let this = cx.entity();
             div()
@@ -2880,8 +3063,11 @@ impl Render for Workspace {
                 // close the settings modal.
                 .occlude()
                 .absolute()
-                .right(px(toast::INSET))
-                .bottom(px(toast::INSET))
+                // Top right, under the title bar: at the bottom they lay over Send and the
+                // model's name (CP12.14, look 1).
+                .right(px(beside + inset))
+                .top(px(top + toast::TOP_GAP))
+                .w(px(toast_width))
                 .flex()
                 .flex_col()
                 .items_end()
@@ -3209,6 +3395,7 @@ impl Render for Workspace {
                         .probe(),
                 )
             })
+            .when_some(right_over, |d, panel| d.child(panel))
             .when_some(settings_layer, |d, layer| d.child(layer))
             .when_some(toasts, |d, t| d.child(t))
             .when_some(finder_layer, |d, p| d.child(p))

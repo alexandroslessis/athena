@@ -952,7 +952,7 @@ fn models_for(count: usize) -> athena_core::CoreEvent {
     }
 }
 
-fn asks_for(name: &str) -> Vec<athena_core::CoreEvent> {
+pub(super) fn asks_for(name: &str) -> Vec<athena_core::CoreEvent> {
     use athena_core::CoreEvent::{ApprovalRequested, ClarifyRequested};
     let approval = |id: &str, command: &str, reason: &str, choices: Vec<&'static str>| {
         ApprovalRequested {

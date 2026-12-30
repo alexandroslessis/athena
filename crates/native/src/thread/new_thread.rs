@@ -643,7 +643,7 @@ impl Render for NewThreadRow {
             .w_full()
             .h(px(ROW_HEIGHT))
             .pt(px(6.))
-            .px(px(8.))
+            .px(px(12.))
             .text_size(text::XS.size())
             .child(self.folder_button(&palette, cx))
             .children(self.branch_button(&palette, cx))

@@ -7,7 +7,8 @@
 //!   wait and appear as the visible ones go.
 //! - [`Toast`] is the **view** of one notice: a glass card (`Panel::card`'s surface) with a
 //!   coloured icon, a title, an optional description, an optional action and a dismiss button.
-//!   The workspace stacks them bottom right and drives `Toasts` with a timer.
+//!   The workspace stacks them at the conversation's top right, under the title bar and beside the
+//!   right panel and the thread's card, and drives `Toasts` with a timer.
 //!
 //! The app does not use `athena_core` until Phase 3, so the source of toasts is [`ToastSpec`]: a
 //! plain value a test or [`crate::fake`] makes; Phase 3 maps `CoreEvent`s that have no other
@@ -19,7 +20,8 @@
 //! No reference screenshot exists and t3code was not run to take one (progress note); gallery
 //! story: `toast`.
 //!
-//! Not copied: the stacked-card peek animation and the swipe to dismiss.
+//! Not copied: the stacked-card peek animation, the swipe to dismiss, and the bottom corner (there
+//! they covered the message box's Send and model; CP12.14).
 
 use crate::design::tokens::TextWeight as _;
 use std::time::Duration;
@@ -48,6 +50,8 @@ pub const ERROR_TTL: Duration = Duration::from_secs(10);
 pub const WIDTH: f32 = 360.;
 /// The gap between the window's edge and the stack (`--toast-inset` at `sm:`).
 pub const INSET: f32 = 32.;
+/// Between the title bar and the first notice.
+pub const TOP_GAP: f32 = 12.;
 /// The gap between two cards.
 pub const GAP: f32 = 12.;
 
@@ -398,7 +402,13 @@ impl RenderOnce for Toast {
                 if let Some(f) = on_dismiss {
                     dismiss = dismiss.on_click(move |e, w, cx| f(e, w, cx));
                 }
-                dismiss
+                // On the title's line, as the icon is.
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .h(text::SM.line_height())
+                    .child(dismiss)
             })
             .probe()
     }

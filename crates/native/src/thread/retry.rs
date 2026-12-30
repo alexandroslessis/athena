@@ -158,7 +158,7 @@ pub fn retry_row(
                     div()
                         .id("request-retry-progress")
                         .min_w_0()
-                        .truncate()
+                        // Wraps rather than losing the attempt at a large text size (CP12.14).
                         .text_color(palette.muted_foreground.hsla())
                         .child(progress)
                         .probe(),

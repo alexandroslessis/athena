@@ -426,6 +426,7 @@ impl SettingsView {
                 // does nothing: a long list's ticks are not lost to a stray click.
                 .absolute()
                 .inset_0()
+                .rounded(px(self.corner))
                 .flex()
                 .items_center()
                 .justify_center()

@@ -1302,6 +1302,22 @@ impl ThreadModel {
 
     // --- history ------------------------------------------------------------------------------
 
+    /// Reads the thread again after its first page failed: with the page, all that is read when a
+    /// thread opens, as the same trouble will have failed those reads too.
+    pub fn reload_failed(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.phase, ThreadPhase::Failed(_)) {
+            return;
+        }
+        self.phase = ThreadPhase::Loading;
+        self.generation += 1;
+        self.load_page(None, Load::First, cx);
+        self.read_index(cx);
+        self.read_skills(cx);
+        self.read_todos(false, cx);
+        self.refresh_header(cx);
+        cx.notify();
+    }
+
     fn load_page(&mut self, before: Option<usize>, load: Load, cx: &mut Context<Self>) {
         self.load_page_of(before, load, self.page_size, cx);
     }

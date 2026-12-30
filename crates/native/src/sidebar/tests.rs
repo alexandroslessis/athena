@@ -476,6 +476,21 @@ fn arrow_keys_move_the_cursor_and_enter_opens_the_thread() {
     assert!(matches!(rig.cursor(), Some(RowKey::Folder(_))));
 }
 
+/// The list's own ring goes only where a row has one: a cursor in a closed folder has none, and
+/// the keyboard would be nowhere (CP12.14).
+#[core::prelude::v1::test]
+fn a_cursor_in_a_closed_folder_is_on_no_row() {
+    let mut rig = rig();
+    rig.with(|s, _, cx| s.set_cursor(Some(RowKey::Thread("t1".into())), cx));
+    let project = rig.snapshot().thread("t1").expect("t1").project.clone();
+    let on_a_row = |rig: &mut Rig| {
+        rig.with(|s, _, cx| crate::sidebar::render::on_a_row(s.cursor(), &s.tree(cx)))
+    };
+    assert!(on_a_row(&mut rig));
+    rig.with(|s, _, cx| s.set_folder_closed(&project, true, cx));
+    assert!(!on_a_row(&mut rig));
+}
+
 #[core::prelude::v1::test]
 fn left_and_right_close_and_open_a_folder_and_the_choice_is_reported() {
     let mut rig = rig();
@@ -567,7 +582,7 @@ fn delete_asks_first_and_only_the_answer_deletes() {
     let confirm = rig
         .with(|s, _, _| s.confirming().cloned())
         .expect("a question");
-    assert!(confirm.title.contains("Port the command palette"));
+    assert!(confirm.detail.contains("Port the command palette"));
     assert!(rig.layout().get("confirm").is_ok());
     rig.press("escape");
     assert!(rig.ops().is_empty() && rig.with(|s, _, _| s.confirming().is_none()));
@@ -826,7 +841,7 @@ fn core_events_set_the_marks_and_a_few_become_toasts() {
     assert_eq!(
         titles,
         [
-            "A queued prompt could not start",
+            "A queued message could not start",
             "The skills curator finished",
             "The skills curator failed",
             "Review finished"

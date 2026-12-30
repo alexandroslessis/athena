@@ -941,7 +941,7 @@ mod tests {
             .unwrap()
             .text
             .clone();
-        assert_eq!(said_by_row.as_deref(), Some("1 waiting for you"));
+        assert_eq!(said_by_row.as_deref(), Some("1 waiting"));
         assert!(!open(&mut cx, "details-subagents-menu"));
         click(&mut cx, "details-subagents");
         let l = layout(&mut cx, window);

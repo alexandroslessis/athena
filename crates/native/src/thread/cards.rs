@@ -269,10 +269,14 @@ fn calls_view(
             )
         })
         .when(summary.failed, |d| {
+            // In words: a lone red × did not say what failed (CP12.14, look 1).
             d.child(
                 div()
+                    .id(("work-failed", key as usize))
+                    .flex_shrink_0()
                     .text_color(palette.destructive_foreground.hsla())
-                    .child(sized(IconName::Close, 12.)),
+                    .child("\u{b7} a step failed")
+                    .probe_text("\u{b7} a step failed"),
             )
         })
         .child(sized(
@@ -858,15 +862,29 @@ fn body_inner(
                                         .child(block.code("command", command))
                                         .probe(),
                                 )
-                                .when(!running, |d| {
-                                    d.child(blocks::wrap_button(("wrap-output", key), true, cx))
-                                })
-                                .child(copy_button(
-                                    ("copy-output", key),
-                                    command,
-                                    output,
-                                    card.shell(),
-                                )),
+                                // Centred on the command's first line, which they are taller
+                                // than (CP12.14, look 1).
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .h(text::XS.line_height())
+                                        .when(!running, |d| {
+                                            d.child(blocks::wrap_button(
+                                                ("wrap-output", key),
+                                                true,
+                                                cx,
+                                            ))
+                                        })
+                                        .child(copy_button(
+                                            ("copy-output", key),
+                                            command,
+                                            output,
+                                            card.shell(),
+                                        )),
+                                ),
                         )
                     })
                     .when_some(folder, |d, folder| {
@@ -961,7 +979,7 @@ fn body_inner(
                                     Button::new(("open-diff", key), "Open diff")
                                         .icon(IconName::FileDiff)
                                         .variant(Variant::GhostMuted)
-                                        .size(button::Size::Micro)
+                                        .size(button::Size::Xs)
                                         .on_click(move |_, window, cx| {
                                             window.dispatch_action(Box::new(open.clone()), cx)
                                         }),

@@ -344,7 +344,7 @@ fn tool_line(
         ..Default::default()
     };
     // A path or a command in it goes to the next line whole (CP12.8).
-    let name_len = crate::select::unbroken(&tool.words()).len();
+    let name_len = crate::select::unbroken(&tool.head()).len();
     div()
         .min_w_0()
         .font_family(cx.theme().mono_font_family.clone())

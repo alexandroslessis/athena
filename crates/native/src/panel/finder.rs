@@ -17,7 +17,7 @@
 //! results are kept and drawn (a virtual list).
 //!
 //! t3code: `apps/web/src/components/files/ProjectFilePicker.tsx` (the dialog: "Search files...",
-//! the matched characters strong, "Indexing workspace files..." / "No matching files." states, the
+//! the matched characters strong, "Indexing workspace files..." / "No matching files" states, the
 //! "Open file" action), `ProjectFilePicker.logic.ts` (`PROJECT_FILE_PICKER_RESULT_LIMIT`),
 //! `CommandPaletteContent.tsx` (the shell). No screenshot of the picker exists. Gallery story:
 //! `file-finder`.
@@ -580,7 +580,7 @@ impl FileFinder {
             }
             Indexing::Done { .. } => {
                 if searching {
-                    "No matching files.".to_string()
+                    "No matching files".to_string()
                 } else {
                     "No files found.".to_string()
                 }

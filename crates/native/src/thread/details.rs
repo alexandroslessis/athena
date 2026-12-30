@@ -931,7 +931,8 @@ impl ThreadDetails {
         let (count, ink) = if items == Items::Todos {
             (super::todo::count(self.thread.read(cx).todos()), muted)
         } else if waiting > 0 {
-            (format!("{waiting} waiting for you"), palette.warning_foreground.hsla())
+            // Short on the row, which the label shares (in amber, waiting means for you).
+            (format!("{waiting} waiting"), palette.warning_foreground.hsla())
         } else if running > 0 {
             (format!("{running} running"), muted)
         } else {
@@ -954,7 +955,11 @@ impl ThreadDetails {
                 ),
                 IconName::Bot,
                 "Subagents",
-                format!("Subagents: {count}"),
+                if waiting > 0 {
+                    format!("Subagents: {count} for you")
+                } else {
+                    format!("Subagents: {count}")
+                },
                 "Show subagents",
             ),
             Items::Todos => (

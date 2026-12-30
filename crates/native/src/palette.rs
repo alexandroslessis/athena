@@ -29,7 +29,7 @@
 //! story: `palette`. Not copied: the thread preview pane, the sub-pages ("New thread in..." with
 //! a list of projects: the palette's own Projects group does that here).
 
-use std::time::Duration;
+use std::{ops::Range, time::Duration};
 
 use athena_core::find::{MIN_QUERY_CHARS, ThreadMatch};
 
@@ -756,32 +756,32 @@ impl Palette {
     }
 }
 
-/// The title as styled text: matched characters bold.
+/// The title as styled text: matched characters bold. One run of text, not a row of pieces, so a
+/// title that does not fit its row ends in an ellipsis (it was cut in the middle of a letter).
 pub(crate) fn highlighted(title: &str, positions: &[usize]) -> AnyElement {
-    let mut row = div().flex();
-    let mut run = String::new();
-    let mut bold = false;
-    let mut runs: Vec<(String, bool)> = Vec::new();
-    for (ix, c) in title.chars().enumerate() {
-        let is = positions.contains(&ix);
-        if is != bold && !run.is_empty() {
-            runs.push((std::mem::take(&mut run), bold));
+    StyledText::new(SharedString::from(title.to_string()))
+        .with_highlights(matched_ranges(title, positions))
+        .into_any_element()
+}
+
+/// The byte ranges of the matched characters, neighbours joined.
+fn matched_ranges(title: &str, positions: &[usize]) -> Vec<(Range<usize>, HighlightStyle)> {
+    let bold = HighlightStyle {
+        font_weight: Some(FontWeight::BOLD),
+        ..Default::default()
+    };
+    let mut ranges: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+    for (ix, (at, c)) in title.char_indices().enumerate() {
+        if !positions.contains(&ix) {
+            continue;
         }
-        bold = is;
-        run.push(c);
+        let end = at + c.len_utf8();
+        match ranges.last_mut() {
+            Some((range, _)) if range.end == at => range.end = end,
+            _ => ranges.push((at..end, bold)),
+        }
     }
-    if !run.is_empty() {
-        runs.push((run, bold));
-    }
-    for (text, bold) in runs {
-        row = row.child(
-            div()
-                .whitespace_nowrap()
-                .when(bold, |d| d.font_weight(FontWeight::BOLD))
-                .child(SharedString::from(text)),
-        );
-    }
-    row.into_any_element()
+    ranges
 }
 
 impl Render for Palette {
@@ -935,6 +935,16 @@ pub fn bind(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matched_characters_are_byte_ranges_with_neighbours_joined() {
+        // Positions count characters; the ranges are in bytes ("é" is two).
+        let ranges: Vec<_> = matched_ranges("héllo world", &[1, 2, 6])
+            .into_iter()
+            .map(|(range, _)| range)
+            .collect();
+        assert_eq!(ranges, vec![1..4, 7..8]);
+    }
 
     fn item(kind: Kind, title: &str) -> Item {
         Item {

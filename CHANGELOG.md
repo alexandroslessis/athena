@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.17 (2026-12-29)
+## 0.5.17 (2026-12-30)
 
 - **A new thread says where it will work.** Under its message box, the project is at the left and the branch of its
   folder at the right: pick another project (what you typed and attached goes along) or check out a branch before you
@@ -22,6 +22,36 @@
 - **Files:** no numbered empty line at the end of a file, and a skill's header is a small table.
 - **Smaller things:** counts read "1 thread" and "3 threads", "Colour" is spelled one way, a mistake in the project
   dialog stands under its field, and buttons keep their room at large text sizes.
+- **The agent's to-do list is a checklist** in the conversation, and a row of the thread details ("3 of 7") whose arrow
+  lists the steps. While the agent works, the step it is at is named.
+- **Addresses in a command's output can be clicked** (`http` and `https`). A background command that started a local
+  server has **Open** in the line under the last message. Nothing opens by itself.
+- **Long code and output are folded** ("Show all 214 lines"), and **Wrap long lines** beside **Copy** is remembered.
+  Finding in the thread opens the block a word is in.
+- **A failed turn says in plain words** what happened, what Athena tried and what you can do, with **Open Providers**
+  or **Retry** where they help. The provider's own text is under **Details**.
+- **`F8` goes to the next thread that needs you:** one that waits for an answer, then a failed one, then a finished one.
+  The sidebar's top shows how many there are.
+- **The command palette finds what was said:** type two letters or more, and **In threads** lists the lines found. A pick
+  opens the thread at that place.
+- **A ring beside the model's name** shows how full the context is, from 70% on; a click offers **Compact now**.
+- **Undo instead of a question** when you archive a thread or a skill, remove a project or take a message out of the
+  queue: the notice has **Undo** for 8 seconds. Deleting still asks.
+- **Usage by day is a chart** of the last 30 days, in cost or tokens, over the table.
+- **The file tree marks new and changed files** with the diff's letter and colour, and their folders with a dot.
+- **The start page** has **New thread** and your five newest threads.
+- **In a small window the model list is whole.** It no longer goes under the sidebar and loses the models' names.
+- **A title too long for the command palette or the file finder ends in "…"** instead of stopping in the middle of
+  a letter.
+- **Small windows:** the right panel opens over the conversation when you ask for it and there is no room beside it, the title bar leaves
+  the project out so the thread's name can be read, and tables keep short words whole at large text sizes.
+- **Notices stand at the top right**, no longer over **Send**, and beside the thread details card and the right
+  panel, not over them.
+- **A thread or a page of Settings that cannot be read has Try again.** When Athena cannot open its data it says what
+  to do and opens the folder.
+- **At large text sizes** the line about background work keeps its "…", the retry line and the first run's buttons
+  wrap, and a subagent's question keeps **Send** in sight. A step that failed says "failed", not only in red.
+- **The `/` menu** has its own icon for each command.
 
 ## 0.5.16 (2026-12-26)
 

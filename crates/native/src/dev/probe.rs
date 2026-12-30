@@ -176,9 +176,9 @@ mod imp {
                         .interactivity()
                         .compute_style(id, hitbox.as_ref(), window, cx);
                 let mut text_style = window.text_style();
-                if let Some(color) = style.text.color {
-                    text_style.color = color;
-                }
+                // The element's own text style over its parents': a label with a size of its
+                // own was measured at theirs, and listed as cut.
+                gpui_kit::Refineable::refine(&mut text_style, &style.text);
                 let text_width = self.text.as_ref().map(|text| {
                     let font_size = text_style.font_size.to_pixels(window.rem_size());
                     let run = text_style.to_run(text.len());
